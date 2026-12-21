@@ -65,6 +65,12 @@
                                 // depth there, so nothing farther can spread over a pixel, and a nearer object only spreads by its own
                                 // small size: no pale halo or dark rim around things just outside the sharp zone. On with Clean edges
 #endif
+#ifndef SOFT_BOOST
+#define SOFT_BOOST LENS_COC     // photo frames: the highlight boost keeps the soft shape of the disc. The plain boost makes every disc hard,
+#endif                          // and 25 hard discs in a photo look like a flower
+#ifndef BOOST_CAP
+#define BOOST_CAP 2.0           // brightness up to which a boosted light counts there; its plain light is never reduced
+#endif
 #ifndef SOLID_DISC
 #define SOLID_DISC FILL         // 1 = solid discs: the gather samples a fixed ring lattice (same for every pixel), the fill pass then
                                 // blurs with a small disc one lattice cell wide -> the gaps between taps close, no grain
@@ -334,6 +340,12 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
     float  wc   = (1.0 + HL_GAIN * max(Luma(centre.rgb) - HL_THRESHOLD, 0.0)) * OwnMask(centre.a);
     float3 acc  = centre.rgb * wc;
     float  wsum = wc;
+#if SOFT_BOOST
+    // plain disc (acc, wsum); boosted light (bAcc) with its share of the soft disc (bSoft) and of a full one (bFull)
+    wsum = OwnMask(centre.a); acc = centre.rgb * wsum;
+    float  bFull = wc - wsum, bSoft = bFull, wFlat = wsum;
+    float3 bAcc = centre.rgb * min(1.0, BOOST_CAP / max(Luma(centre.rgb), 1e-4)) * bFull;
+#endif
 #if DIAG_TAPS
     float dW = 0.0, dCoc = 0.0, dTile = 0.0;
 #endif
@@ -373,7 +385,13 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
         const float  cover  = saturate(tapR - dist + 1.0);     // scatter-as-gather: does the tap's disc reach us?
         const float  hw     = 1.0 + HL_GAIN * max(Luma(tap.rgb) - HL_THRESHOLD, 0.0);
         const float  q      = dist / max(tapR, 1.0);
+#if SOFT_BOOST
+        const float  flat   = cover * OwnMask(tap.a), w = flat * DiscProfile(float2(c, s) * -q, uv, tapR), e = hw - 1.0;
+        bAcc += tap.rgb * FringeTint(q) * (min(1.0, BOOST_CAP / max(Luma(tap.rgb), 1e-4)) * w * e);
+        bSoft += w * e; bFull += flat * e; wFlat += flat;
+#else
         const float  w      = cover * hw * OwnMask(tap.a) * DiscProfile(float2(c, s) * -q, uv, tapR);
+#endif
         acc  += tap.rgb * FringeTint(q) * w;
         wsum += w;
 #if DIAG_TAPS
@@ -390,7 +408,13 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
 #endif
 
     // nothing out of focus nearby (e.g. a sharp pixel ringed by sharp pixels): keep its own colour
+#if SOFT_BOOST
+    const float3 plain = wsum > 1e-3 ? acc / wsum : centre.rgb;
+    const float3 outc  = max(plain, (acc + bAcc + max(bFull - bSoft, 0.0) * plain) / max(wsum + bFull, 1e-3));
+    wsum = wFlat;
+#else
     const float3 outc = wsum > 1e-3 ? acc / wsum : centre.rgb;
+#endif
 #if FAR_OWN && FIELD
     g_outReal[tid.xy] = float4(outc, radius / max(RADIUS_SCALE, 1e-4));   // the fill pass uses the same size
 #else

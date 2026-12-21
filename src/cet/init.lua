@@ -241,7 +241,7 @@ local HINTS = {
     sharp_depth = "How much stays fully sharp around the focus point, as a part of the focus distance.\n20 = vanilla. Lower for a thinner focus, raise it if the nose or hair goes soft.\nThe focus point itself is set in Photo Mode, down to 0.10 m.",
     focus_view  = "Shows in green what is in focus.\nOnly visible while this overlay is open, so it never ends up in a photo.",
     quality     = "Samples per pixel. Higher = smoother discs, slightly slower.\nFast is fine for framing; Normal or High for the final shot.",
-    moving_camera = "Space photos only: the camera moves a few centimetres between the 25 frames of a photo, like light\nthrough a real lens. Cleaner hair and edges, no extra photo time. The live view stays the same.",
+    moving_camera = "Space photos only: the camera moves a few centimetres between the 25 frames of a photo, like light\nthrough a real lens. Cleaner hair and edges, no extra photo time. The live view stays the same.\nOnly one distance is fully sharp: in full-body shots far limbs go soft. Turn it off to keep them sharp.",
     eye_focus   = "A real lens is sharp at one distance only. When eyes are sharp in the live view, the photo focuses\non the nearest one. Otherwise, or when this is off, it uses Photo Mode's focus distance.",
     smooth      = "Fills discs so they look solid instead of grainy.\nLeave on; off gives slightly crisper but speckled discs.",
     clean_edges = "Stops sharp subjects leaking a pale ghost outline into the blurred background.\nVanilla has this flaw too.",

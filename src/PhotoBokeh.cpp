@@ -555,7 +555,7 @@ struct Settings
 	int photoMode = -1;              // written by the CET part: 1 open, 0 closed, -1 unknown (= always on)
 	bool movingCamera = true;        // Space photos: real lens blur from 25 camera positions
 	float gapFill = 0.6f;            // hidden: our own blur in those photos, as a part of the lens blur size
-	float gapSharp = 4.0f;           // hidden: its sharp_depth
+	float gapSharp = 1.0f;           // hidden: its sharp_depth
 	float gapGain = -1.0f;           // hidden: its highlight boost, -1 = same as live
 	float gapEdge = -1.0f;           // hidden: its disc edge; soft discs add up to an even one (25 hard ones look like a flower)
 	MvSettings mv;                   // hidden parts only; the rest is filled from the settings above
