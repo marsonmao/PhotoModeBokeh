@@ -84,6 +84,30 @@
 #endif
 #define RING_TAPS (1 + 3 * RINGS * (RINGS + 1))
 
+// ---- lens look (all 0 = plain discs)
+#ifndef CAT_EYE
+#define CAT_EYE 0.0             // 0..1: discs lose a slice towards the frame corners, like a fast lens (optical vignetting)
+#endif
+#ifndef ANAMORPHIC
+#define ANAMORPHIC 0.0          // 0..1: discs get narrower (1 = half as wide as tall)
+#endif
+#ifndef DISC_EDGE
+#define DISC_EDGE 0.0           // -1 = discs fade towards the rim, 1 = bright rim ("soap bubble")
+#endif
+#ifndef FRINGE
+#define FRINGE 0.0              // 0..1: colour fringe, red rim / blue centre; neutral over even areas
+#endif
+// ---- own focus distance
+#ifndef FOCUS_SHARP
+#define FOCUS_SHARP 0.2         // depth that stays fully sharp, as a part of the focus distance on each side (0.2 = vanilla)
+#endif
+#ifndef FOCUS_VIEW
+#define FOCUS_VIEW 0            // tint what is in focus green
+#endif
+#ifndef DIAG_CB
+#define DIAG_CB 0               // diagnostics: the composite draws the game's focus constants and the centre depth as bars
+#endif
+
 #define GOLDEN_ANGLE 2.39996323
 #define TWO_PI       6.28318531
 #define PI           3.14159265
@@ -140,6 +164,36 @@ float ShapeScale(float ang)
 // direction of tap i on ring j (1-based); odd rings are offset by half a step
 float RingAngle(uint j, uint i) { return TWO_PI * ((float)i + ((j & 1) ? 0.5 : 0.0)) / (6.0 * (float)max(j, 1)) + 0.35 * (float)j; }
 
+// squash applied to every tap offset
+static const float2 kSquash = float2(1.0 - 0.5 * ANAMORPHIC, 1.0);
+
+// light profile of one disc; q = offset from the disc centre in disc radii (before the squash)
+float DiscProfile(float2 q, float2 uv, float tapR)
+{
+    float w = 1.0;
+    const float l = length(q);
+    if (DISC_EDGE < 0.0) w *= 1.0 + DISC_EDGE * saturate(l * l);
+    if (DISC_EDGE > 0.0) w *= 1.0 + 3.0 * DISC_EDGE * smoothstep(0.6, 0.9, l);
+    if (CAT_EYE > 0.0)
+    {
+        const float2 shift = (uv - 0.5) * float2(1.743, 0.981) * (1.1 * CAT_EYE);      // length 1.1 x CAT_EYE in the corners
+        w *= saturate((1.0 - length(q - shift)) * max(tapR * 0.5, 2.0) + 0.5);
+    }
+    return w;
+}
+// mean of the profile over a disc (keeps the foreground's coverage right)
+float DiscMean(float2 uv)
+{
+    float m = DISC_EDGE < 0.0 ? 1.0 + 0.5 * DISC_EDGE : 1.0 + 1.3 * DISC_EDGE;
+    if (CAT_EYE > 0.0)
+    {
+        const float k = min(length((uv - 0.5) * float2(1.743, 0.981)) * 1.1 * CAT_EYE, 1.9);
+        m *= (2.0 * acos(k * 0.5) - k * 0.5 * sqrt(4.0 - k * k)) / PI;
+    }
+    return m;
+}
+float3 FringeTint(float l) { return 1.0 + FRINGE * 1.4 * (saturate(l) - 0.667) * float3(1.0, 0.0, -1.0); }
+
 // ---------------------------------------------------------------- gather (first pass)
 Texture2D<float4>   g_colorCoc : register(t0, space0);   // half-res colour (+CoC)
 Texture2D<float2>   g_tileCoc  : register(t1, space0);   // dilated CoC (near, far)
@@ -191,18 +245,19 @@ void GatherNearSpread(uint2 px)
         float s, c;
         sincos(ang, s, c);
         const float  dist = r01 * R;
-        const float2 suv  = saturate(uv + float2(c, s) * (dist * ShapeScale(ang)) * texel);
+        const float2 suv  = saturate(uv + float2(c, s) * kSquash * (dist * ShapeScale(ang)) * texel);
         const float4 tap  = g_colorCoc.Load(int3(min(int2(suv * layerSize), int2(layerSize) - 1), 0));
         const float  tapR = clamp(tap.a * RADIUS_SCALE, 1.0, MAX_RADIUS);
         // a tap stands for R^2/N of area and spreads its light over tapR^2
-        const float  w    = saturate(tapR - dist + 1.0) * OwnMask(tap.a) * min(R * R / ((float)RING_TAPS * tapR * tapR), 1.0);
+        const float  w    = saturate(tapR - dist + 1.0) * OwnMask(tap.a) * min(R * R / ((float)RING_TAPS * tapR * tapR), 1.0)
+                          * DiscProfile(float2(c, s) * (-dist / tapR), uv, tapR);
         const float  hw   = w * (1.0 + HL_GAIN * max(Luma(tap.rgb) - HL_THRESHOLD, 0.0));
-        fg += tap.rgb * hw; fw += hw; cov += w;
+        fg += tap.rgb * FringeTint(dist / tapR) * hw; fw += hw; cov += w;
         // clearly outside any foreground (dilated CoC = 0): what is behind it
         const float  b    = g_tileCoc.SampleLevel(g_smp, suv, 0.0).x > 0.0 ? 0.0 : 1.0 - 0.8 * r01;
         bg += tap.rgb * b; bw += b;
     }
-    cov = saturate(cov);
+    cov = saturate(cov / DiscMean(uv));
     fg  = fw > 1e-6 ? fg / fw : centre.rgb;
     bg  = bw > 1e-3 ? bg / bw : fg;
     // barely blurred pixels keep their own colour
@@ -291,7 +346,7 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
         float s, c;
         sincos(ang, s, c);
         const float  dist = r01 * radius;                       // in aperture-shape units
-        const float2 suv  = saturate(uv + float2(c, s) * (dist * ShapeScale(ang)) * texel);
+        const float2 suv  = saturate(uv + float2(c, s) * kSquash * (dist * ShapeScale(ang)) * texel);
 
 #if POINT_TAPS
         // one texel per tap: a bilinear tap straddling a sharp edge mixes the sharp colour with the
@@ -303,8 +358,9 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
         const float  tapR   = min(FieldCoc(g_tileCoc.SampleLevel(g_smp, suv, 0.0)) * RADIUS_SCALE, MAX_RADIUS);
         const float  cover  = saturate(tapR - dist + 1.0);     // scatter-as-gather: does the tap's disc reach us?
         const float  hw     = 1.0 + HL_GAIN * max(Luma(tap.rgb) - HL_THRESHOLD, 0.0);
-        const float  w      = cover * hw * OwnMask(tap.a);
-        acc  += tap.rgb * w;
+        const float  q      = dist / max(tapR, 1.0);
+        const float  w      = cover * hw * OwnMask(tap.a) * DiscProfile(float2(c, s) * -q, uv, tapR);
+        acc  += tap.rgb * FringeTint(q) * w;
         wsum += w;
 #if DIAG_TAPS
         if (Luma(tap.rgb) > DIAG_LUMA) { dW += w; dCoc += w * tap.a; dTile += w * tapR / RADIUS_SCALE; }
@@ -360,7 +416,7 @@ void main_fill(uint3 tid : SV_DispatchThreadID)
             if (++slot == 6 * ring) { slot = 0; ++ring; }
             float s, c;
             sincos(ang, s, c);
-            const float2 suv = saturate(uv + float2(c, s) * (r01 * ShapeScale(ang)) * cell);
+            const float2 suv = saturate(uv + float2(c, s) * (r01 * ShapeScale(ang)) * kSquash * cell);
             const float  w   = 1.0 - r01 * r01;
             fa += f_real.SampleLevel(g_smp, suv, 0.0) * w;
             ba += f_imag.SampleLevel(g_smp, suv, 0.0).rgb * w;
@@ -396,7 +452,7 @@ void main_fill(uint3 tid : SV_DispatchThreadID)
             if (++slot == 6 * ring) { slot = 0; ++ring; }
             float s, c;
             sincos(ang, s, c);
-            const float2 suv = saturate(uv + float2(c, s) * (r01 * ShapeScale(ang)) * cell);
+            const float2 suv = saturate(uv + float2(c, s) * (r01 * ShapeScale(ang)) * kSquash * cell);
             const float  w   = f_imag.SampleLevel(g_smp, suv, 0.0).a * (1.0 - r01 * r01);
             acc  += f_real.SampleLevel(g_smp, suv, 0.0).rgb * w;
             wsum += w;
@@ -445,6 +501,22 @@ RWTexture2D<float4>  p_near   : register(u0, space0);
 RWTexture2D<float4>  p_far    : register(u1, space0);
 RWTexture2D<float2>  p_coc    : register(u2, space0);
 
+// blur amount in front of (x) and behind (y) the focus zone for view distance z, before the CoC -> texel scale g_c2.y
+float2 NearFar(float z)
+{
+    // The game's focus constants for focus distance F and f-number N: near limit c1.y = 0.8 F, far limit c1.w = 1.2 F,
+    // far slope c1.z = 1 / N per metre, near slope c1.x = max(1 / (0.8 F), 1 / N). FOCUS_SHARP replaces the 0.2.
+    const float F = g_c1.w / 1.2;
+    const float n0 = F * (1.0 - FOCUS_SHARP), f0 = F * (1.0 + FOCUS_SHARP);
+    // A slope per metre leaves close-ups almost flat: below 2 m ease into a real lens, where blur grows with
+    // (z - F) / z. The factor 5 matches the game's own far blur at 2.7 m, f/4.
+    const float lens = (z - f0) * 5.0 * g_c1.z / max(z, 0.02);
+    const float farC = lerp(lens, (z - f0) * g_c1.z, saturate(F - 1.0));
+    return clamp(float2((n0 - z) * g_c1.x, farC), 0.0, g_c2.x);
+}
+float4 NearC4(float4 z) { return float4(NearFar(z.x).x, NearFar(z.y).x, NearFar(z.z).x, NearFar(z.w).x) * g_c2.y; }
+float4 FarC4(float4 z)  { return float4(NearFar(z.x).y, NearFar(z.y).y, NearFar(z.z).y, NearFar(z.w).y) * g_c2.y; }
+
 float4 ViewZ(float4 d)
 {
     return 1.0 / max((d * g12[26].x + g12[26].y) * g12[25].x + g12[25].y, 1e-7);
@@ -465,8 +537,8 @@ void main_prep(uint3 tid : SV_DispatchThreadID)
                             + p_colour.SampleLevel(p_lin, p * st, 0).rgb);
 
     const float4 z     = ViewZ(p_depth.GatherRed(p_pt, uv));
-    const float4 nearC = clamp((g_c1.y - z) * g_c1.x, 0.0, g_c2.x) * g_c2.y;
-    const float4 farC  = clamp((z - g_c1.w) * g_c1.z, 0.0, g_c2.x) * g_c2.y;
+    const float4 nearC = NearC4(z);
+    const float4 farC  = FarC4(z);
 
 #if PREP_SPLIT
     // the 4 colour texels in the same order as the depth Gather
@@ -492,7 +564,7 @@ void main_prep(uint3 tid : SV_DispatchThreadID)
             {
                 const float2 d = float2((k & 1) ? 1.0 : -1.0, (k & 2) ? 1.0 : -1.0);
                 const float4 zk = ViewZ(p_depth.GatherRed(p_pt, uv + d * o));
-                m = min(m, saturate(clamp((zk - g_c1.w) * g_c1.z, 0.0, g_c2.x) * g_c2.y / EDGE_SOFT));
+                m = min(m, saturate(FarC4(zk) / EDGE_SOFT));
             }
             farA *= min(min(m.x, m.y), min(m.z, m.w));
         }
@@ -513,7 +585,7 @@ void main_prep(uint3 tid : SV_DispatchThreadID)
         [unroll] for (int k = 0; k < 4; ++k)
         {
             const float2 d = float2((k & 1) ? 1.0 : -1.0, (k & 2) ? 1.0 : -1.0) / dsz;
-            const float4 n = clamp((g_c1.y - ViewZ(p_depth.GatherRed(p_pt, uv + d))) * g_c1.x, 0.0, g_c2.x) * g_c2.y;
+            const float4 n = NearC4(ViewZ(p_depth.GatherRed(p_pt, uv + d)));
             nearMax = max(nearMax, max(max(n.x, n.y), max(n.z, n.w)));
         }
     }
@@ -599,8 +671,8 @@ float ViewZ1(float d) { return 1.0 / max((d * g12[26].x + g12[26].y) * g12[25].x
 // x = far blend, y = near blend, exactly as the game computes them for one depth value
 float2 CompMask(float z)
 {
-    const float nearC = clamp((g_c1.y - z) * g_c1.x, 0.0, g_c2.x);
-    const float farC  = clamp((z - g_c1.w) * g_c1.z, 0.0, g_c2.x);
+    const float2 nf = NearFar(z);
+    const float nearC = nf.x, farC = nf.y;
     float2 m = float2(pow(abs(farC), 0.0625), pow(abs(nearC), 0.0625));
 #if NO_LEAK
     m = max(m, pow(saturate(float2(farC, nearC) / max(g_c2.x * LEAK_FULL, 1e-6)), 0.0625));
@@ -654,6 +726,23 @@ float4 main_composite(CompVSOut i) : SV_Target
     o = o * (1.0 - saturate(nearL.a)) + nearL.rgb;      // the layer brings its own coverage
 #else
     o = lerp(o, nearL.rgb, m.y);
+#endif
+#if FOCUS_VIEW
+    {
+        const float2 nf = NearFar(ViewZ1(c_depth.Sample(p_pt, uv).x)) / max(g_c2.x, 1e-6);
+        const float  sharp = saturate(1.0 - max(nf.x, nf.y) * 25.0);
+        const float  l = dot(o, float3(0.2126, 0.7152, 0.0722));
+        o = lerp(o, l * float3(0.35, 1.6, 0.5) + float3(0.0, 0.03, 0.005), 0.65 * sharp);
+    }
+#endif
+#if DIAG_CB
+    {
+        // 9 values, each as 4 bars: |v| x1000 fraction at full scales 0.1, 1, 10, 100 (white length / screen width)
+        const float v[9] = { g_c1.x, g_c1.y, g_c1.z, g_c1.w, g_c2.x, g_c2.y, g_c2.z, g_c2.w, ViewZ1(c_depth.SampleLevel(p_pt, float2(0.5, 0.5), 0.0).x) };
+        const float row = uv.y * 72.0;
+        const uint k = (uint)row;
+        if (k < 36) { const float fs[4] = { 0.1, 1.0, 10.0, 100.0 }; const float x = abs(v[k / 4]) / fs[k & 3]; o = uv.x < x ? float3(4, 4, 4) : float3(0, 0, 0); }
+    }
 #endif
     return float4(o, 1.0);
 }

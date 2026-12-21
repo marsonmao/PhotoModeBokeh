@@ -3,21 +3,44 @@
 
 local DEFAULTS = {
     enabled = true,
-    strength = 3.0,             -- blur size relative to vanilla
-    max_radius = 64,            -- cap, half-res pixels
+    strength = 4.0,             -- blur size relative to vanilla
+    max_radius = 80,            -- cap, half-res pixels
     blades = 0,                 -- 0 = round, 5..9 = polygon
     blade_rotation = 0,         -- degrees
-    highlight_gain = 1.0,       -- extra weight for bright pixels (punchier light discs)
-    highlight_threshold = 1.0,  -- brightness where the boost starts
-    quality = 96,               -- samples per pixel
+    highlight_gain = 8.0,       -- extra weight for bright pixels (punchier light discs)
+    highlight_threshold = 0.2,  -- brightness where the boost starts
+    quality = 128,              -- samples per pixel
     smooth = true,              -- solid discs (fills the gaps between samples)
     clean_edges = true,         -- sharp pixels never leak into the background blur (no ghost halo)
+    cat_eye = 0.0,              -- 0..1, discs squash towards the frame corners
+    anamorphic = 0.0,           -- 0..1, tall oval discs
+    disc_edge = 0.0,            -- -1 soft rim .. 0 even .. 1 bright rim
+    fringe = 0.0,               -- 0..1, colour fringe on the discs
+    sharp_depth = 20,           -- percent of the focus distance that stays fully sharp on each side (20 = vanilla)
+}
+
+-- looks only: focus and quality stay as they are
+local LOOK_KEYS = { "strength", "max_radius", "blades", "blade_rotation", "highlight_gain", "highlight_threshold",
+                    "cat_eye", "anamorphic", "disc_edge", "fringe" }
+local PRESETS = {
+    { name = "Default",      hint = "Big, bright, round discs.", v = {} },
+    { name = "Subtle",       hint = "Close to the game's own look, only cleaner and rounder.",
+      v = { strength = 1.5, highlight_gain = 1.0, highlight_threshold = 1.0 } },
+    { name = "Portrait",     hint = "Creamy background, slight cat-eye, lights stay calm.",
+      v = { strength = 3.0, highlight_gain = 2.0, highlight_threshold = 0.6, cat_eye = 0.4, disc_edge = -0.5 } },
+    { name = "Night lights", hint = "Maximum discs for neon and city lights.",
+      v = { strength = 5.0, max_radius = 96, cat_eye = 0.5 } },
+    { name = "Cinema",       hint = "Tall oval discs, like an anamorphic film lens.",
+      v = { anamorphic = 1.0, cat_eye = 0.3 } },
 }
 
 local S = {}
 local overlayOpen = false
 local dirty, lastSave = false, 0
 local status, lastStatusRead = {}, -10
+local focusView = false                 -- tints what is in focus, only while the overlay is open (never in a photo)
+local photoMode = false                 -- the plugin replaces the blur only while Photo Mode is open
+local lastModeCheck = -10
 
 local SHAPES = { "Round", "5 blades", "6 blades", "7 blades", "8 blades", "9 blades" }
 local SHAPE_VALUE = { 0, 5, 6, 7, 8, 9 }
@@ -40,6 +63,7 @@ local function load()
             for k, v in pairs(data) do
                 if DEFAULTS[k] == nil or type(v) == type(DEFAULTS[k]) then S[k] = v end   -- unknown keys kept (test switches)
             end
+            S.photo_mode, S.focus_view = nil, nil   -- live state, never restored
         end
     end
 end
@@ -47,7 +71,11 @@ end
 local function save()
     local f = io.open("settings.json", "w")
     if f then
-        f:write(json.encode(S))
+        local out = {}
+        for k, v in pairs(S) do out[k] = v end
+        out.photo_mode = photoMode
+        out.focus_view = focusView and overlayOpen
+        f:write(json.encode(out))
         f:close()
     end
     dirty, lastSave = false, os.clock()
@@ -66,15 +94,52 @@ local function indexOf(list, value)
     return 1
 end
 
+-- Photo Mode's own focus distance slider: the game stops it at 1 m, but its focus works closer than that
+local FOCUS_ATTRIBUTE = 3
+local FOCUS_MIN = 0.1
+local focusItem = nil                   -- the slider's menu row while Photo Mode is open
+
 registerForEvent("onInit", function()
     load()
     save()   -- writes defaults on first run; the plugin picks the file up
+
+    Override("gameuiPhotoModeMenuController", "OnSetupScrollBar",
+        function(this, attribute, start, lo, hi, step, display, wrapped)
+            if attribute == FOCUS_ATTRIBUTE and lo > FOCUS_MIN then
+                lo = FOCUS_MIN
+                pcall(function() focusItem = this:GetMenuItem(attribute) end)
+            end
+            return wrapped(attribute, start, lo, hi, step, display)
+        end)
 end)
 
-registerForEvent("onOverlayOpen", function() overlayOpen = true end)
-registerForEvent("onOverlayClose", function() overlayOpen = false end)
+-- the game moves that slider 1 cm per frame, so 8 m to 0.5 m takes 25 s: after a second of holding, speed up
+local function speedUpFocus(dt)
+    local dir = focusItem.inputDirection
+    if dir == 0 or focusItem.inputHoldTime < 1.0 then return end
+    local v = focusItem.SliderValue
+    focusItem:ForceValue(math.max(FOCUS_MIN, math.min(100.0, v + dir * v * 0.8 * dt)), true)
+end
 
-registerForEvent("onUpdate", function()
+registerForEvent("onOverlayOpen", function() overlayOpen = true; if focusView then save() end end)
+registerForEvent("onOverlayClose", function() overlayOpen = false; if focusView or dirty then save() end end)
+
+local function inPhotoMode()
+    local ok, on = pcall(function() return GetSingleton("gamePhotoModeSystem"):IsPhotoModeActive() end)
+    return ok and on == true
+end
+
+registerForEvent("onUpdate", function(dt)
+    if os.clock() - lastModeCheck > 0.1 then
+        lastModeCheck = os.clock()
+        local on = inPhotoMode()
+        if on ~= photoMode then
+            photoMode = on
+            if not on then focusItem = nil end
+            save()
+        end
+    end
+    if focusItem and photoMode and not pcall(speedUpFocus, dt) then focusItem = nil end
     -- throttle saves while a slider is dragged (the plugin rebuilds on every save)
     if dirty and os.clock() - lastSave > 0.15 then save() end
 end)
@@ -126,12 +191,18 @@ end
 
 local HINTS = {
     enabled     = "Off = the game's own depth of field.\nHandy for quick before/after comparisons.",
-    strength    = "Blur size compared with vanilla: x1 = vanilla amount, x3 = default.\nPhoto Mode's aperture still sets the base (0 = most blur).",
+    strength    = "Blur size compared with vanilla: x1 = vanilla amount, x4 = default.\nPhoto Mode's aperture still sets the base (1.0 = most blur).",
     limit       = "Caps the biggest discs; only matters when blur would exceed it.\nLower it if far lights look too big or grainy.",
     shape       = "Shape of the light discs.\nRound = modern lens; blades give polygon discs like a stopped-down lens.",
     rotation    = "Turns the polygon discs.",
     hl_gain     = "Makes bright lights stay crisp, punchy discs instead of fading into the blur.\n0 = plain average.",
     hl_thresh   = "How bright a light must be to get the boost.\nLower = more lights turn into bright discs.",
+    cat_eye     = "Squashes the discs towards the corners of the picture, like a fast lens wide open.",
+    anamorphic  = "Tall oval discs, the look of anamorphic film lenses. 1 = half as wide as tall.",
+    disc_edge   = "How each disc is filled.\nBelow 0: fades towards the rim (creamy). Above 0: bright rim (soap bubbles).",
+    fringe      = "Warm rim and bluish centre on the light discs, like an old lens.\nSubtle; pairs well with a bright disc edge. 0 = off.",
+    sharp_depth = "How much stays fully sharp around the focus point, as a part of the focus distance.\n20 = vanilla. Lower for a thinner focus, raise it if the nose or hair goes soft.\nThe focus point itself is set in Photo Mode, down to 0.10 m.",
+    focus_view  = "Shows in green what is in focus.\nOnly visible while this overlay is open, so it never ends up in a photo.",
     quality     = "Samples per pixel. Higher = smoother discs, slightly slower.\nFast is fine for framing; Normal or High for the final shot.",
     smooth      = "Fills discs so they look solid instead of grainy.\nLeave on; off gives slightly crisper but speckled discs.",
     clean_edges = "Stops sharp subjects leaking a pale ghost outline into the blurred background.\nVanilla has this flaw too.",
@@ -147,7 +218,21 @@ registerForEvent("onDraw", function()
         ImGui.Separator()
 
         -- most used first: on/off, blur amount
+        for i, p in ipairs(PRESETS) do
+            if i > 1 then ImGui.SameLine() end
+            if ImGui.Button(p.name) then
+                for _, k in ipairs(LOOK_KEYS) do S[k] = (p.v[k] ~= nil) and p.v[k] or DEFAULTS[k] end
+                dirty = true
+            end
+            if ImGui.IsItemHovered() then ImGui.SetTooltip(p.hint) end
+        end
         S.strength = stepper("Strength", S.strength, 0.25, 6.0, 0.25, "x%.2f", false, HINTS.strength)
+
+        ImGui.Spacing()
+        ImGui.Text("Focus")
+        ImGui.Separator()
+        S.sharp_depth = stepper("Sharp depth", S.sharp_depth, 0, 40, 5, "%.0f %%", false, HINTS.sharp_depth)
+        focusView, c = ImGui.Checkbox("Show what is in focus", focusView); changed(c); help(HINTS.focus_view)
 
         -- look of the light discs
         ImGui.Spacing()
@@ -163,6 +248,11 @@ registerForEvent("onDraw", function()
             S.blade_rotation = stepper("Blade rotation", S.blade_rotation, 0, 360, 5, "%.0f deg", false, HINTS.rotation)
         end
 
+        S.cat_eye    = stepper("Cat-eye", S.cat_eye, 0.0, 1.0, 0.1, "%.1f", false, HINTS.cat_eye)
+        S.anamorphic = stepper("Anamorphic", S.anamorphic, 0.0, 1.0, 0.1, "%.1f", false, HINTS.anamorphic)
+        S.disc_edge  = stepper("Disc edge", S.disc_edge, -1.0, 1.0, 0.1, "%.1f", false, HINTS.disc_edge)
+        S.fringe     = stepper("Colour fringe", S.fringe, 0.0, 1.0, 0.1, "%.1f", false, HINTS.fringe)
+
         -- set-and-forget options, collapsed by default
         ImGui.Spacing()
         if ImGui.CollapsingHeader("Advanced") then
@@ -171,7 +261,7 @@ registerForEvent("onDraw", function()
             local nq, qc = ImGui.Combo("Quality", qi - 1, QUALITIES, #QUALITIES)
             if qc then S.quality = QUALITY_VALUE[nq + 1]; dirty = true end
             help(HINTS.quality)
-            S.smooth, c = ImGui.Checkbox("Smooth sampling noise", S.smooth); changed(c); help(HINTS.smooth)
+            S.smooth, c = ImGui.Checkbox("Solid discs", S.smooth); changed(c); help(HINTS.smooth)
             S.max_radius = stepper("Blur size limit", S.max_radius, 16, 96, 4, nil, true, HINTS.limit)
         end
 
@@ -179,8 +269,8 @@ registerForEvent("onDraw", function()
         if ImGui.Button("Reset to defaults") then S = copyDefaults(); dirty = true end
 
         ImGui.Separator()
-        ImGui.TextDisabled("Blur also follows Photo Mode's aperture (0 = most blur).\nDoF must be on. Press Space as usual.")
-        ImGui.Text(string.format("Status: %s   passes %s/7   build %s ms",
+        ImGui.TextDisabled("Blur also follows Photo Mode's aperture (1.0 = most blur).\nDoF must be on. Press Space as usual.")
+        ImGui.Text(string.format("Status: %s   shaders %s/6   build %s ms",
             tostring(status.state or "?"), tostring(status.passes_found or 0), tostring(status.compile_ms or "-")))
         if status.error and status.error ~= "" then ImGui.TextWrapped("Shader error: " .. status.error) end
     end
