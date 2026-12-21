@@ -264,7 +264,7 @@ void GatherNearSpread(uint2 px)
         const float  tapR = clamp(tap.a * RADIUS_SCALE, 1.0, MAX_RADIUS);
         // a tap stands for R^2/N of area and spreads its light over tapR^2
         const float  w    = saturate(tapR - dist + 1.0) * OwnMask(tap.a) * min(R * R / ((float)RING_TAPS * tapR * tapR), 1.0)
-                          * DiscProfile(float2(c, s) * (-dist / tapR), uv, tapR);
+                          * DiscProfile(float2(c, s) * (dist / tapR), uv, tapR);   // foreground discs are upside down: the cut is on the other side
         const float  hw   = w * (1.0 + HL_GAIN * max(Luma(tap.rgb) - HL_THRESHOLD, 0.0));
         fg += tap.rgb * FringeTint(dist / tapR) * hw; fw += hw; cov += w;
         // clearly outside any foreground (dilated CoC = 0): what is behind it

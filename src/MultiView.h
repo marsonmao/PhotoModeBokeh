@@ -13,9 +13,9 @@ struct DofInfo { float focus, coc, scale, ndcPerTexel, farSlope; };   // from th
 struct MvSettings
 {
 	bool on = false;
-	float strength = 3, maxRadius = 64, gain = 1, bladeRot = 0, anamorphic = 0, discEdge = 0, fringe = 0;
+	float strength = 3, maxRadius = 64, gain = 1, bladeRot = 0, anamorphic = 0, discEdge = 0, fringe = 0, catEye = 0;
 	int blades = 0;
-	float scale = 0.85f;       // hidden: camera move as a part of the lens radius; the gap filler adds the rest
+	float scale = 1.0f;        // hidden: camera move as a part of the lens radius. 1 with gap_fill 0.5: discs as wide as in the live view (within 2 %)
 	float white = -1.0f;       // hidden: how bright a clipped white counts (-1 = from the highlight boost)
 	int total = 1, index = 0;  // hidden: photo `index` of a set of `total` that together cover total x 25 lens points (reference shots)
 	bool light = true;         // hidden: 0 = the game's own averaging
@@ -34,6 +34,7 @@ static float g_photoCoc = 0;                       // its blur at infinity, in t
 static float g_photoZone = 0;                      // its sharp zone, as a part of the focus distance
 static struct { float uv[64][2]; int num, passes; char log[400]; } g_frames = {};   // picture shift (uv) of the photo's frames, in order
 static struct { int pos[3]; float q[4], fov, aspect; ULONGLONG at; } g_liveCam = {};  // camera of the last normal frame
+static float g_photoAspect = 0;                    // picture width / height of the running photo
 static float g_photoFocus = 0;                     // focus distance of the running photo, 0 = no photo
 static std::atomic<bool> g_mvReady{ false };       // hooks in place
 
@@ -44,7 +45,8 @@ static bool photo_running() { const ULONGLONG t = g_photoAt.load(std::memory_ord
 constexpr int kFrames = 25;
 
 // ---------------------------------------------------------------- lens points
-struct LensPoint { float x, y, l; };               // offset on the lens (x right, y up, radius 1) and radius before shaping
+struct LensPoint { float x, y, l, qx, qy; };       // offset on the lens (x right, y up, radius 1), radius before shaping; q = where this
+                                                   // point's light lands in a background disc, before shaping (y down, as in the shader)
 static LensPoint lens_point(const MvSettings &s, int n)
 {
 	const int N = kFrames * s.total, j = n * s.total + s.index;
@@ -57,7 +59,7 @@ static LensPoint lens_point(const MvSettings &s, int n)
 		shape = cos(3.141592653589793 / s.blades) / cos(b - seg * 0.5);
 	}
 	// same orientation as the live blur: it reads at +offset, so its discs are the mirrored shape (screen y points down)
-	return { (float)(-cos(a) * l * shape * (1.0 - 0.5 * s.anamorphic)), (float)(sin(a) * l * shape), (float)l };
+	return { (float)(-cos(a) * l * shape * (1.0 - 0.5 * s.anamorphic)), (float)(sin(a) * l * shape), (float)l, (float)(-cos(a) * l), (float)(-sin(a) * l) };
 }
 static double smooth01(double a, double b, double x) { x = (x - a) / (b - a); x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 * x); }
 static double lens_profile(const MvSettings &s, double l)
@@ -77,6 +79,36 @@ static void lens_weights(const MvSettings &s, int n, float w[3])
 			sum += v; if (i == n) own = v;
 		}
 		w[c] = (float)(own * kFrames / sum);
+	}
+}
+// Cat-eye: towards the corners of the picture a part of the lens is hidden (DiscProfile in the shader), so frames taken from
+// there count less in that part of the picture. A grid of weights per colour channel; between its points they are linear.
+constexpr int kGx = 64, kGy = 36;
+struct CatGrid { float w[kGy + 1][kGx + 1][3]; };
+static void cat_grid(const MvSettings &s, int n, const float w[3], CatGrid &g)
+{
+	const LensPoint p = lens_point(s, n);
+	for (int j = 0; j <= kGy; ++j) for (int i = 0; i <= kGx; ++i)
+	{
+		const float sx = ((float)i / kGx - 0.5f) * 1.743f * 1.1f * s.catEye, sy = ((float)j / kGy - 0.5f) * 0.981f * 1.1f * s.catEye;
+		float m = (1.0f - hypotf(p.qx - sx, p.qy - sy)) * 2.5f + 0.5f; m = m < 0 ? 0 : m > 1 ? 1 : m;   // soft: 25 points must not switch on and off
+		for (int c = 0; c < 3; ++c) g.w[j][i][c] = m * w[c];
+	}
+}
+// calls f(first pixel, count, value at the first pixel [3], step per pixel [3]) for every grid cell of picture row y
+template <class F> static void cat_row(const CatGrid &g, int W, int H, int y, F f)
+{
+	const float v = (y + 0.5f) / H * kGy; const int j = (int)v < kGy ? (int)v : kGy - 1; const float fy = v - j, k = (float)kGx / W;
+	for (int i = 0, x = 0; i < kGx; ++i)
+	{
+		const int e = i == kGx - 1 ? W : (int)((int64_t)(i + 1) * W / kGx);
+		float a[3], d[3];
+		for (int c = 0; c < 3; ++c)
+		{
+			const float l = g.w[j][i][c] * (1 - fy) + g.w[j + 1][i][c] * fy, r = g.w[j][i + 1][c] * (1 - fy) + g.w[j + 1][i + 1][c] * fy;
+			d[c] = (r - l) * k; a[c] = l + ((x + 0.5f) * k - i) * (r - l);
+		}
+		f(x, e - x, a, d); x = e;
 	}
 }
 // Lens radius in metres. The live blur grows with depth and then stops at a maximum; a lens keeps growing up to
@@ -199,6 +231,7 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 	const LensPoint p = lens_point(g_mv, n);
 	if (!g_photoFocus)
 	{
+		g_photoAspect = aspect;
 		int eye; g_photoFocus = photo_focus(g_mv, g_dofInfo, s->org, q, fov, aspect, eye);
 		g_photoCoc = lens_coc(g_mv, g_dofInfo); g_photoZone = sharp_zone(g_mv, g_dofInfo);
 		logf("moving camera: focus %.3f m%s (game %.3f m, %d eyes known), sharp zone %.1f %%, aperture %.1f", g_photoFocus, eye < 0 ? "" : " on an eye", g_dofInfo.focus, g_mv.eyeNum, g_photoZone * 100, 1 / g_dofInfo.farSlope);
@@ -286,6 +319,7 @@ struct LightCurve
 };
 static LightCurve g_curve;
 static float g_accLut[3][256];
+static struct { bool on; int W, H; CatGrid sum; } g_cat = {};                 // cat-eye of the photo being summed
 static MvSettings g_accSet;                                                    // settings at the start of the sum
 static struct { float *data; uint32_t count; } g_accTrack = {};                // the image being summed as light
 
@@ -296,6 +330,35 @@ static void acc_add(float *dst, const uint8_t *src, size_t px, const float lut[3
 		dst[0] += lut[0][src[0]]; dst[1] += lut[1][src[1]]; dst[2] += lut[2][src[2]];
 		dst[3] += src[3] * (1.0f / 255.0f);
 	}
+}
+static void acc_add_cat(float *dst, const uint8_t *src, int W, int H, const float lut[3][256], const CatGrid &g)
+{
+	auto run = [&](int y0, int y1) {
+		for (int y = y0; y < y1; ++y)
+			cat_row(g, W, H, y, [&](int x, int n, const float *a, const float *k) {
+				float *d = dst + ((size_t)y * W + x) * 4; const uint8_t *s = src + ((size_t)y * W + x) * 4;
+				for (int i = 0; i < n; ++i, d += 4, s += 4)
+				{
+					d[0] += lut[0][s[0]] * (a[0] + k[0] * i); d[1] += lut[1][s[1]] * (a[1] + k[1] * i); d[2] += lut[2][s[2]] * (a[2] + k[2] * i);
+					d[3] += s[3] * (1.0f / 255.0f);
+				}
+			});
+	};
+	std::thread th[4]; for (int i = 0; i < 4; ++i) th[i] = std::thread(run, H * i / 4, H * (i + 1) / 4);
+	for (auto &x : th) x.join();
+}
+// every pixel back to an average weight of 1
+static void acc_even(float *dst, int W, int H, uint32_t count, const CatGrid &sum)
+{
+	auto run = [&](int y0, int y1) {
+		for (int y = y0; y < y1; ++y)
+			cat_row(sum, W, H, y, [&](int x, int n, const float *a, const float *k) {
+				float *d = dst + ((size_t)y * W + x) * 4;
+				for (int i = 0; i < n; ++i, d += 4) for (int c = 0; c < 3; ++c) d[c] *= count / fmaxf(a[c] + k[c] * i, 1e-3f);
+			});
+	};
+	std::thread th[4]; for (int i = 0; i < 4; ++i) th[i] = std::thread(run, H * i / 4, H * (i + 1) / 4);
+	for (auto &x : th) x.join();
 }
 // sum of light -> sum of display values (the game divides by the count afterwards)
 static void acc_finish(float *dst, size_t px, uint32_t count, const LightCurve &c)
@@ -327,20 +390,34 @@ static bool h_AccAdd(Acc *acc, void *src)
 	AccEntry &e = acc->entries[acc->num - 1];
 	if (e.count == 0)
 	{
-		g_accTrack = {};
+		g_accTrack = {}; g_cat = {};
 		std::lock_guard<std::mutex> lk(g_mvMx);
 		if (g_run && g_mv.light)
 		{
 			g_accSet = g_mv; g_accTrack = { e.img->data, 0 };
 			g_curve.set(g_mv.white >= 1 ? g_mv.white : 1.0 + 0.75 * g_mv.gain);
 			logf("moving camera: averaging light, white counts %.2f, image %p, %u rows x %u bytes", g_curve.white, (void *)e.img->data, e.img->rows, e.img->pitch);
+			if (g_accSet.catEye > 0)
+			{
+				// the buffer is one long line: its shape comes from the camera
+				const size_t px = (size_t)e.img->rows * e.img->pitch / 16; const int W = (int)lround(sqrt((double)px * g_photoAspect)), H = W > 0 ? (int)(px / W) : 0;
+				g_cat.on = W >= kGx && H >= kGy && (size_t)W * H == px; g_cat.W = W; g_cat.H = H;
+				logf("moving camera: cat-eye %.2f, picture %d x %d%s", g_accSet.catEye, W, H, g_cat.on ? "" : " does not fit, weaker cat-eye");
+			}
 		}
 	}
 	if (!g_accTrack.data || g_accTrack.data != e.img->data || g_accTrack.count != e.count) return o_AccAdd(acc, src);
 	float w[3] = { 1, 1, 1 };
 	if (e.count < kFrames) lens_weights(g_accSet, (int)e.count, w);
-	for (int c = 0; c < 3; ++c) for (int i = 0; i < 256; ++i) g_accLut[c][i] = (float)(g_curve.fwd(i / 255.0) * w[c]);
-	acc_add(e.img->data, *reinterpret_cast<const uint8_t **>(static_cast<uint8_t *>(src) + 8), (size_t)e.img->rows * e.img->pitch / 16, g_accLut);
+	for (int c = 0; c < 3; ++c) for (int i = 0; i < 256; ++i) g_accLut[c][i] = (float)(g_curve.fwd(i / 255.0) * (g_cat.on ? 1 : w[c]));
+	const uint8_t *pic = *reinterpret_cast<const uint8_t **>(static_cast<uint8_t *>(src) + 8);
+	if (g_cat.on)
+	{
+		static CatGrid g; cat_grid(g_accSet, (int)e.count, w, g);
+		for (int i = 0; i < (kGy + 1) * (kGx + 1) * 3; ++i) (&g_cat.sum.w[0][0][0])[i] += (&g.w[0][0][0])[i];
+		acc_add_cat(e.img->data, pic, g_cat.W, g_cat.H, g_accLut, g);
+	}
+	else acc_add(e.img->data, pic, (size_t)e.img->rows * e.img->pitch / 16, g_accLut);
 	++e.count; g_accTrack.count = e.count;
 	return true;
 }
@@ -353,6 +430,7 @@ static bool h_AccFinish(Acc *acc, void *a, void *b, void *c)
 			AccEntry &e = acc->entries[i];
 			if (e.img->data != g_accTrack.data || !e.count || e.count != g_accTrack.count) continue;
 			const ULONGLONG t = GetTickCount64();
+			if (g_cat.on) acc_even(e.img->data, g_cat.W, g_cat.H, e.count, g_cat.sum);
 			acc_finish(e.img->data, (size_t)e.img->rows * e.img->pitch / 16, e.count, g_curve);
 			logf("moving camera: %u frames averaged, converted back in %llu ms", e.count, GetTickCount64() - t);
 		}

@@ -36,7 +36,7 @@ struct R4PluginInfo { R4SemVer sdk; const wchar_t *name; const wchar_t *author; 
 static const wchar_t *kName = L"Photo Mode Bokeh";
 #define PB_VERSION_MAJOR 1
 #define PB_VERSION_MINOR 2
-#define PB_VERSION_PATCH 0
+#define PB_VERSION_PATCH 1
 
 // ------------------------------------------------------------------------------------------------ logging
 static std::wstring g_dir;          // ...\red4ext\plugins\PhotoBokeh\  (trailing slash)
@@ -554,7 +554,7 @@ struct Settings
 	bool focusView = false;          // tint what is in focus (only while the CET overlay is open)
 	int photoMode = -1;              // written by the CET part: 1 open, 0 closed, -1 unknown (= always on)
 	bool movingCamera = true;        // Space photos: real lens blur from 25 camera positions
-	float gapFill = 0.6f;            // hidden: our own blur in those photos, as a part of the lens blur size
+	float gapFill = 0.5f;            // hidden: our own blur in those photos, as a part of the lens blur size
 	float gapGain = -1.0f;           // hidden: its highlight boost, -1 = same as live
 	float gapEdge = -1.0f;           // hidden: its disc edge; soft discs add up to an even one (25 hard ones look like a flower)
 	MvSettings mv;                   // hidden parts only; the rest is filled from the settings above
@@ -626,7 +626,7 @@ static Settings load_settings(const std::wstring &path)
 	}
 	st.mv.sharpDepth = st.sharpDepth;
 	st.mv.on = st.movingCamera; st.mv.strength = st.strength; st.mv.maxRadius = st.maxRadius; st.mv.gain = st.highlightGain;
-	st.mv.blades = st.blades; st.mv.bladeRot = st.bladeRotation; st.mv.anamorphic = st.anamorphic; st.mv.discEdge = st.discEdge; st.mv.fringe = st.fringe;
+	st.mv.blades = st.blades; st.mv.bladeRot = st.bladeRotation; st.mv.anamorphic = st.anamorphic; st.mv.discEdge = st.discEdge; st.mv.fringe = st.fringe; st.mv.catEye = st.catEye;
 	return st;
 }
 

@@ -141,6 +141,28 @@ int main(int argc, char **argv)
 		}
 		std::fill(acc.begin(), acc.end(), 0.f); e.count = 0; g_run = false; for (int n = 0; n < 25; ++n) h_AccAdd(&A, holder); h_AccFinish(&A, nullptr, nullptr, nullptr);
 		CHECK(fabs(acc[1200] * 255 - 40) < 0.01, "feature not running: the game's own averaging is used");
+		// cat-eye: a far lamp near a corner and one in the middle; 25 frames, the lamp moves with the camera as in the game
+		{
+			std::fill(acc.begin(), acc.end(), 0.f); e.count = 0; g_run = true; g_mv.gain = 8; g_mv.fringe = 1; g_mv.discEdge = 0; g_mv.catEye = 1; g_photoAspect = 16 / 9.f;
+			const int R = 60, at[2][2] = { { 1920, 1080 }, { 3600, 200 } }; bool dir = true; double tAdd = 0;
+			for (int n = 0; n < 25; ++n)
+			{
+				for (size_t i = 0; i < (size_t)W * H * 4; ++i) src[i] = 100;
+				const LensPoint p = lens_point(g_mv, n); dir &= fabsf(p.qx - p.x) < 1e-5f && fabsf(p.qy + p.y) < 1e-5f;
+				for (auto &l : at) for (int y = -4; y <= 4; ++y) for (int x = -4; x <= 4; ++x) memset(&src[(((size_t)(l[1] + lroundf(-p.y * R) + y)) * W + l[0] + lroundf(p.x * R) + x) * 4], 255, 4);
+				const auto s0 = clk::now(); h_AccAdd(&A, holder); tAdd += ms(s0);
+			}
+			const auto s1 = clk::now(); h_AccFinish(&A, nullptr, nullptr, nullptr); const double tFin = ms(s1);
+			double flat = 0; for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) { bool lamp = false; for (auto &l : at) lamp |= hypot(x - l[0], y - l[1]) < R + 12; if (!lamp) for (int c = 0; c < 3; ++c) flat = fmax(flat, fabs(acc[((size_t)y * W + x) * 4 + c] * 255 - 100)); }
+			CHECK(g_cat.on && flat < 0.2 && dir, "cat-eye: even areas keep their colour everywhere (max error %.3f of 255), direction right", flat);
+			int in[2] = {}, wrong = 0; for (int k = 0; k < 2; ++k) for (int n = 0; n < 25; ++n)
+			{
+				const LensPoint p = lens_point(g_mv, n); const int x = at[k][0] + lroundf(p.x * R), y = at[k][1] + lroundf(-p.y * R); const bool lit = acc[((size_t)y * W + x) * 4 + 1] * 255 > 125; in[k] += lit;
+				const double sx = ((x + .5) / W - .5) * 1.743 * 1.1, sy = ((y + .5) / H - .5) * .981 * 1.1, d = hypot(p.qx - sx, p.qy - sy); wrong += (d < 0.75 && !lit) || (d > 1.25 && lit);
+			}
+			CHECK(in[0] >= 24 && in[1] > 6 && in[1] < 20 && !wrong, "cat-eye: %d of 25 points in the middle, %d near the corner, shape as in the live view", in[0], in[1]);
+			printf("      4K cost: add %.1f ms per frame, finish %.0f ms\n", tAdd / 25, tFin); g_mv.catEye = 0; g_mv.fringe = 0; g_run = false;
+		}
 	}
 	// 4. reading the DoF constants through real D3D12 calls
 	{
