@@ -1,0 +1,461 @@
+// Photo Mode Bokeh: replacement for CP77's photo-mode depth-of-field blur passes.
+// Compiled at runtime by the plugin (D3DCompile, cs_5_1) with the defines below; each settings change
+// recompiles. Registers mirror the game's own passes exactly (space 0), so the game's root signature,
+// descriptor tables and constants stay valid.
+//
+//   main_gather : replaces the horizontal pass of the vanilla separable DoF (far: FIELD=1, near: FIELD=0)
+//                 -> full 2D disc / polygon gather, written to u0
+//   main_fill   : replaces the vertical pass -> copies (optionally 3x3-smooths) the gather result
+//
+// Every loop has a compile-time bound.
+
+#ifndef FIELD
+#define FIELD 1                 // 1 = far field (tile .y), 0 = near field (tile .x)
+#endif
+#ifndef SAMPLE_COUNT
+#define SAMPLE_COUNT 96         // 16..128
+#endif
+#ifndef RADIUS_SCALE
+#define RADIUS_SCALE 3.0        // blur size relative to vanilla
+#endif
+#ifndef MAX_RADIUS
+#define MAX_RADIUS 64.0         // half-res texels
+#endif
+#ifndef HL_THRESHOLD
+#define HL_THRESHOLD 1.0        // luma where highlight boost starts
+#endif
+#ifndef HL_GAIN
+#define HL_GAIN 1.0             // 0 = plain average
+#endif
+#ifndef BLADES
+#define BLADES 0                // 0 = round, 5..9 = polygonal aperture
+#endif
+#ifndef BLADE_ROT
+#define BLADE_ROT 0.0           // radians
+#endif
+#ifndef FILL
+#define FILL 1                  // 1 = 3x3 smoothing in the second pass
+#endif
+#ifndef EDGE_FIX
+#define EDGE_FIX 1              // 1 = in-focus pixels (own CoC ~0) never enter the blur layer -> no ghost halo
+#endif
+#ifndef DEBUG_VIEW
+#define DEBUG_VIEW 0            // 1 = own CoC (layer alpha) as grey, 2 = dilated tile CoC as grey, 3 = no blur (layer colour as is)
+#endif
+#ifndef POINT_TAPS
+#define POINT_TAPS EDGE_FIX     // 1 = each gather tap reads exactly one texel (no bilinear mixing across edges); on with Clean edges
+#endif
+#ifndef DIAG_TAPS
+#define DIAG_TAPS 0             // diagnostics (far field): R = share of gather weight from bright taps (luma > DIAG_LUMA),
+                                // G = their mean own CoC / 8, B = their mean tile CoC / 40
+#endif
+#ifndef DIAG_LUMA
+#define DIAG_LUMA 1.0
+#endif
+#ifndef DIAG_DIMS
+#define DIAG_DIMS 0             // diagnostics: prep stores (depth w,h, colour w,h) in far-layer texel (0,0); the far gather draws
+                                // them as white bars (length = value in full-res px) with red ticks every 256 px, top-left
+#endif
+#ifndef EDGE_SOFT
+#define EDGE_SOFT 0.5           // own CoC (half-res texels) at which a pixel counts fully as out of focus
+#endif
+
+#define GOLDEN_ANGLE 2.39996323
+#define TWO_PI       6.28318531
+#define PI           3.14159265
+
+cbuffer COM : register(b6, space0)
+{
+    float4 g_c0;   // .xy = uv size of one output texel
+    float4 g_c1;
+    float4 g_c2;
+    float2 g_c3;
+};
+
+SamplerState g_smp : register(s11, space0);
+
+float FieldCoc(float2 tile)
+{
+#if FIELD
+    return tile.y;
+#else
+    return tile.x;
+#endif
+}
+
+float Ign(uint2 p)
+{
+    return frac(52.9829189 * frac(dot(float2(p), float2(0.06711056, 0.00583715))));
+}
+
+float Luma(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
+
+// weight of a tap by its own (undilated) CoC: 0 when in focus, 1 when clearly out of focus
+float OwnMask(float ownCoc)
+{
+#if EDGE_FIX
+    return saturate(ownCoc / EDGE_SOFT);
+#else
+    return 1.0;
+#endif
+}
+
+// polygon radius (1 at the corners' inscribed circle scale) for direction ang
+float ShapeScale(float ang)
+{
+#if BLADES >= 3
+    const float seg = TWO_PI / BLADES;
+    float a = ang - BLADE_ROT;
+    a = a - seg * floor(a / seg);                  // 0..seg
+    return cos(PI / BLADES) / cos(a - seg * 0.5);
+#else
+    return 1.0;
+#endif
+}
+
+// ---------------------------------------------------------------- gather (first pass)
+Texture2D<float4>   g_colorCoc : register(t0, space0);   // half-res colour (+CoC)
+Texture2D<float2>   g_tileCoc  : register(t1, space0);   // dilated CoC (near, far)
+RWTexture2D<float4> g_outReal  : register(u0, space0);
+RWTexture2D<float4> g_outImag  : register(u1, space0);
+
+[numthreads(16, 16, 1)]
+void main_gather(uint3 tid : SV_DispatchThreadID)
+{
+    const float2 texel = g_c0.xy;
+    const float2 uv    = (float2(tid.xy) + 0.5) * texel;
+    const float  tile   = FieldCoc(g_tileCoc.SampleLevel(g_smp, uv, 0.0));
+    const float4 centre = g_colorCoc.SampleLevel(g_smp, uv, 0.0);
+#if DEBUG_VIEW
+    {
+        if (DEBUG_VIEW == 3) { g_outReal[tid.xy] = float4(centre.rgb, tile); g_outImag[tid.xy] = float4(0.0, 0.0, 0.0, tile); return; }
+        const float v = DEBUG_VIEW == 1 ? centre.a : tile;
+        g_outReal[tid.xy] = float4(saturate(v * 0.05), 0.0, 1.0, tile);   // R = CoC/20, G = 0, B = 1: easy to mask
+        g_outImag[tid.xy] = float4(0.0, 0.0, 0.0, tile);
+        return;
+    }
+#endif
+
+#if DIAG_DIMS && FIELD
+    {
+        const uint band = tid.y / 30;                       // bands of 30 half-res rows; odd bands 1,3,5,7,9 hold bars
+        if (tid.x < 1900 && band >= 1 && band <= 9 && (band & 1))
+        {
+            float2 ls; g_colorCoc.GetDimensions(ls.x, ls.y);
+            const float4 d = g_colorCoc.Load(int3(0, 0, 0));
+            const float v = band == 1 ? d.x : band == 3 ? d.y : band == 5 ? d.z : band == 7 ? d.w : ls.x * 2.0;
+            const float x = tid.x * 2.0;
+            float3 c = x < v ? float3(4.0, 4.0, 4.0) : float3(0.0, 0.0, 0.0);
+            if (fmod(x, 256.0) < 4.0) c = float3(4.0, 0.0, 0.0);
+            g_outReal[tid.xy] = float4(c, tile);
+            g_outImag[tid.xy] = float4(0.0, 0.0, 0.0, tile);
+            return;
+        }
+    }
+#endif
+
+    [branch]
+    if (!(tile > 0.0))
+    {
+        g_outReal[tid.xy] = float4(centre.rgb, 0.0);
+        g_outImag[tid.xy] = float4(centre.rgb, 0.0);
+        return;
+    }
+
+    const float radius = min(tile * RADIUS_SCALE, MAX_RADIUS);
+    const float rot = Ign(tid.xy) * TWO_PI;
+
+    // The tile CoC is dilated (3x3 max), so a sharp pixel next to a blurred one gets a large tile radius and
+    // its colour would leak into the blur as a ghost copy of the silhouette. The layer's own alpha holds each
+    // pixel's undilated CoC (pass 1): pixels in focus get weight 0. If that alpha were absent it reads 1.0,
+    // the mask is then 1 everywhere and this degrades to the plain gather.
+    float2 layerSize;
+    g_colorCoc.GetDimensions(layerSize.x, layerSize.y);
+    float  wc   = (1.0 + HL_GAIN * max(Luma(centre.rgb) - HL_THRESHOLD, 0.0)) * OwnMask(centre.a);
+    float3 acc  = centre.rgb * wc;
+    float  wsum = wc;
+#if DIAG_TAPS
+    float dW = 0.0, dCoc = 0.0, dTile = 0.0;
+#endif
+
+    [loop]
+    for (uint i = 0; i < SAMPLE_COUNT; ++i)
+    {
+        const float r01 = sqrt(((float)i + 0.5) / (float)SAMPLE_COUNT);
+        const float ang = (float)i * GOLDEN_ANGLE + rot;
+        float s, c;
+        sincos(ang, s, c);
+        const float  dist = r01 * radius;                       // in aperture-shape units
+        const float2 suv  = saturate(uv + float2(c, s) * (dist * ShapeScale(ang)) * texel);
+
+#if POINT_TAPS
+        // one texel per tap: a bilinear tap straddling a sharp edge mixes the sharp colour with the
+        // neighbour's out-of-focus CoC, so neither the CoC mask nor the highlight weight can reject it
+        const float4 tap    = g_colorCoc.Load(int3(min(int2(suv * layerSize), int2(layerSize) - 1), 0));
+#else
+        const float4 tap    = g_colorCoc.SampleLevel(g_smp, suv, 0.0);
+#endif
+        const float  tapR   = min(FieldCoc(g_tileCoc.SampleLevel(g_smp, suv, 0.0)) * RADIUS_SCALE, MAX_RADIUS);
+        const float  cover  = saturate(tapR - dist + 1.0);     // scatter-as-gather: does the tap's disc reach us?
+        const float  hw     = 1.0 + HL_GAIN * max(Luma(tap.rgb) - HL_THRESHOLD, 0.0);
+        const float  w      = cover * hw * OwnMask(tap.a);
+        acc  += tap.rgb * w;
+        wsum += w;
+#if DIAG_TAPS
+        if (Luma(tap.rgb) > DIAG_LUMA) { dW += w; dCoc += w * tap.a; dTile += w * tapR / RADIUS_SCALE; }
+#endif
+    }
+#if DIAG_TAPS && FIELD
+    {
+        const float b = max(dW, 1e-6);
+        g_outReal[tid.xy] = float4(dW / max(wsum, 1e-6), saturate(dCoc / b / 8.0), saturate(dTile / b / 40.0), tile);
+        g_outImag[tid.xy] = float4(0.0, 0.0, 0.0, tile);
+        return;
+    }
+#endif
+
+    // nothing out of focus nearby (e.g. a sharp pixel ringed by sharp pixels): keep its own colour
+    const float3 outc = wsum > 1e-3 ? acc / wsum : centre.rgb;
+    g_outReal[tid.xy] = float4(outc, tile);
+    g_outImag[tid.xy] = float4(0.0, 0.0, 0.0, tile);
+}
+
+// ---------------------------------------------------------------- fill (second pass)
+Texture2D<float4>   f_real : register(t0, space0);   // gather result
+Texture2D<float2>   f_tile : register(t2, space0);   // dilated CoC
+RWTexture2D<float4> f_out  : register(u0, space0);
+
+[numthreads(16, 16, 1)]
+void main_fill(uint3 tid : SV_DispatchThreadID)
+{
+    const float2 texel = g_c0.xy;
+    const float2 uv    = (float2(tid.xy) + 0.5) * texel;
+    float3 col = f_real.SampleLevel(g_smp, uv, 0.0).rgb;
+#if FILL
+    const float tile = FieldCoc(f_tile.SampleLevel(g_smp, uv, 0.0));
+    [branch]
+    if (tile > 0.0)
+    {
+        const float  radius = min(tile * RADIUS_SCALE, MAX_RADIUS);
+        const float2 step   = 0.5 * radius * sqrt(PI / (float)SAMPLE_COUNT) * texel;
+        float3 acc = 0.0; float wsum = 0.0;
+        [unroll] for (int y = -1; y <= 1; ++y)
+        [unroll] for (int x = -1; x <= 1; ++x)
+        {
+            const float w = (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0);
+            acc  += f_real.SampleLevel(g_smp, saturate(uv + float2(x, y) * step), 0.0).rgb * w;
+            wsum += w;
+        }
+        col = acc / wsum;
+    }
+#endif
+    f_out[tid.xy] = float4(col, 0.0);
+}
+
+// ---------------------------------------------------------------- prep (replaces the game's downsample + CoC pass)
+// The game's own pass builds each half-res texel from a 4x4 full-res footprint of colour but only ONE depth
+// sample. At a silhouette, a texel then holds the sharp subject's colour labelled with the background's blur
+// size, and the blur smears that colour outward as a ghost copy of the edge (worst on bright, rim-lit edges).
+// Here every full-res sample gets its own CoC: the far layer only takes out-of-focus (far) samples, the near
+// layer only near ones, each as the plain 2x2 mean of its own samples (the game's 5-tap tent reaches one full-res
+// pixel past the depth footprint, so background texels touching a rim-lit edge would still carry its colour).
+#ifndef PREP_SPLIT
+#define PREP_SPLIT 1            // 0 = exact copy of the game's pass (for A/B)
+#endif
+#ifndef PREP_TENT
+#define PREP_TENT 0             // 1 = game's 4x4 colour tent where all 4 samples agree (reaches 1 px past the depth footprint -> rim colour leaks, speckled halo); 0 = 2x2 mean of the layer's own samples
+#endif
+#ifndef PREP_ERODE
+#define PREP_ERODE EDGE_FIX      // 1 = far-layer alpha (tap weight) drops to 0 when any depth texel within +-2 (4x4 block) is not far; on with Clean edges
+#endif
+
+cbuffer SPC : register(b12, space0) { float4 g12[157]; };   // engine SharedPixelConsts; rows 25/26 = depth -> view z
+SamplerState         p_pt     : register(s0, space0);
+SamplerState         p_lin    : register(s1, space0);
+Texture2D<float>     p_depth  : register(t0, space0);
+Texture2D<float4>    p_colour : register(t1, space0);
+RWTexture2D<float4>  p_near   : register(u0, space0);
+RWTexture2D<float4>  p_far    : register(u1, space0);
+RWTexture2D<float2>  p_coc    : register(u2, space0);
+
+float4 ViewZ(float4 d)
+{
+    return 1.0 / max((d * g12[26].x + g12[26].y) * g12[25].x + g12[25].y, 1e-7);
+}
+
+[numthreads(16, 16, 1)]
+void main_prep(uint3 tid : SV_DispatchThreadID)
+{
+    const float2 st = g_c0.xy / g_c3.xy;                  // full-res uv footprint of one half-res texel
+    const float2 p  = float2(tid.xy);
+    const float2 uv = (p + 0.5) * st;
+
+    // the game's colour filter: centre + 4 corners, each bilinear (a 2x2 box) -> smooth 4x4 tent
+    const float3 tent = 0.2 * (p_colour.SampleLevel(p_lin, uv, 0).rgb
+                            + p_colour.SampleLevel(p_lin, (p + 1.0) * st, 0).rgb
+                            + p_colour.SampleLevel(p_lin, float2(p.x, p.y + 1.0) * st, 0).rgb
+                            + p_colour.SampleLevel(p_lin, float2(p.x + 1.0, p.y) * st, 0).rgb
+                            + p_colour.SampleLevel(p_lin, p * st, 0).rgb);
+
+    const float4 z     = ViewZ(p_depth.GatherRed(p_pt, uv));
+    const float4 nearC = clamp((g_c1.y - z) * g_c1.x, 0.0, g_c2.x) * g_c2.y;
+    const float4 farC  = clamp((z - g_c1.w) * g_c1.z, 0.0, g_c2.x) * g_c2.y;
+
+#if PREP_SPLIT
+    // the 4 colour texels in the same order as the depth Gather
+    const float4 r = p_colour.GatherRed(p_pt, uv), g = p_colour.GatherGreen(p_pt, uv), b = p_colour.GatherBlue(p_pt, uv);
+    const float4 wf = saturate(farC / EDGE_SOFT);
+    const float4 wn = saturate(nearC / EDGE_SOFT);
+    const float  sf = dot(wf, 1.0), sn = dot(wn, 1.0);
+
+    float3 farCol = tent, nearCol = tent;
+    float  farA = 0.0, nearA = 0.0;
+    if (sf > 1e-4)
+    {
+        farA = dot(wf, farC) / sf;
+        if (sf < 3.999 || !PREP_TENT) farCol = float3(dot(wf, r), dot(wf, g), dot(wf, b)) / sf;   // mixed texel: far samples only
+#if PREP_ERODE
+        {
+            // one DEPTH texel: in live view depth is the render-res buffer (e.g. 1280x720, jittered per frame) while
+            // colour is the upscaled 4K image, so the depth edge can sit ~1 depth texel off the colour edge
+            float2 dsz; p_depth.GetDimensions(dsz.x, dsz.y);
+            const float2 o = 1.0 / dsz;
+            float4 m = wf;
+            [unroll] for (int k = 0; k < 4; ++k)
+            {
+                const float2 d = float2((k & 1) ? 1.0 : -1.0, (k & 2) ? 1.0 : -1.0);
+                const float4 zk = ViewZ(p_depth.GatherRed(p_pt, uv + d * o));
+                m = min(m, saturate(clamp((zk - g_c1.w) * g_c1.z, 0.0, g_c2.x) * g_c2.y / EDGE_SOFT));
+            }
+            farA *= min(min(m.x, m.y), min(m.z, m.w));
+        }
+#endif
+    }
+    if (sn > 1e-4)
+    {
+        nearA = max(max(nearC.x, nearC.y), max(nearC.z, nearC.w));
+        if (sn < 3.999 || !PREP_TENT) nearCol = float3(dot(wn, r), dot(wn, g), dot(wn, b)) / sn;
+    }
+    p_coc[tid.xy]  = float2(max(max(nearC.x, nearC.y), max(nearC.z, nearC.w)), max(max(farC.x, farC.y), max(farC.z, farC.w)));
+    p_near[tid.xy] = float4(nearCol, nearA);
+    p_far[tid.xy]  = float4(farCol, farA);
+#if DIAG_DIMS
+    if (tid.x == 0 && tid.y == 0)
+    {
+        float dw, dh, cw, ch;
+        p_depth.GetDimensions(dw, dh);
+        p_colour.GetDimensions(cw, ch);
+        p_far[tid.xy] = float4(dw, dh, cw, ch);
+    }
+#endif
+#else
+    p_coc[tid.xy]  = float2(nearC.x, farC.x);
+    p_near[tid.xy] = float4(tent, nearC.x);
+    p_far[tid.xy]  = float4(tent, farC.x);
+#endif
+}
+
+// ---------------------------------------------------------------- composite (replaces the game's full-res DoF composite, VS 0a36 + PS 91c3)
+// The game blends   out = lerp(scene, far, pow(farC, 1/16)),  then  lerp(out, near, pow(nearC, 1/16)),
+// with farC/nearC computed per output pixel from the depth buffer. pow(c, 1/16) is nearly a step, so the depth
+// buffer alone decides, pixel by pixel, what stays sharp. In live view the depth buffer is the render-res one
+// (e.g. 1280x720 under FSR Ultra Performance, jittered every frame) while the colour is the upscaled 4K image:
+// the in-focus mask is then made of 3x3 blocks that crawl every frame, so thin, dithered edges (hair) show sharp
+// background dots around them and lose strand pixels to the blurred layer.
+// Fix (COMPOSITE_FIX): when depth is coarser than the colour, upsample the MASK (not the depth) with a joint
+// bilateral filter guided by the full-res colour: each nearby depth texel votes with its mask value, weighted by
+// distance and by how close the colour at that texel is to this pixel's colour. Where depth and colour have the
+// same size (high-res Space captures) the game's exact formula is used.
+#ifndef COMPOSITE_FIX
+#define COMPOSITE_FIX EDGE_FIX
+#endif
+#ifndef JBU_SIGMA
+#define JBU_SIGMA 0.35          // colour distance (log2 units per channel) at which a texel's vote falls to ~60%
+#endif
+#ifndef JBU_RADIUS
+#define JBU_RADIUS 2.0          // spatial reach in depth texels
+#endif
+
+Texture2D<float4> c_near  : register(t0, space0);
+Texture2D<float4> c_far   : register(t1, space0);
+Texture2D<float4> c_scene : register(t2, space0);
+Texture2D<float>  c_depth : register(t3, space0);
+
+struct CompVSOut
+{
+    float4 pos : SV_Position;
+    float4 t1  : TEXCOORD1;
+    float4 t2  : TEXCOORD2;
+    float2 uv  : TEXCOORD3;
+};
+
+CompVSOut main_composite_vs(uint id : SV_VertexID)
+{
+    // the game's fullscreen triangle (posuv tables of VS 0a36)
+    const float2 pos[3] = { float2(-1.0, 3.0), float2(3.0, -1.0), float2(-1.0, -1.0) };
+    const float2 tex[3] = { float2(0.0, -1.0), float2(2.0, 1.0), float2(0.0, 1.0) };
+    const uint k = id % 3;
+    CompVSOut o;
+    o.pos = float4(pos[k], 0.5, 1.0);
+    const float2 uv = tex[k];
+    o.t1 = float4(uv - g_c0.zw, uv + g_c0.zw);
+    o.t2 = float4(uv.x + g_c0.z, uv.y - g_c0.w, uv.x - g_c0.z, uv.y + g_c0.w);
+    o.uv = uv;
+    return o;
+}
+
+float ViewZ1(float d) { return 1.0 / max((d * g12[26].x + g12[26].y) * g12[25].x + g12[25].y, 1e-7); }
+
+// x = far blend, y = near blend, exactly as the game computes them for one depth value
+float2 CompMask(float z)
+{
+    const float nearC = clamp((g_c1.y - z) * g_c1.x, 0.0, g_c2.x);
+    const float farC  = clamp((z - g_c1.w) * g_c1.z, 0.0, g_c2.x);
+    return float2(pow(abs(farC), 0.0625), pow(abs(nearC), 0.0625));
+}
+
+float3 Guide(float3 c) { return log2(1.0 + max(c, 0.0) * 4.0); }
+
+float4 main_composite(CompVSOut i) : SV_Target
+{
+    const float2 uv = i.uv;
+    const float3 scene = c_scene.Sample(p_pt, uv).rgb;
+    const float3 farL  = c_far.Sample(p_lin, uv * g_c3.xy).rgb;
+    const float3 nearL = c_near.Sample(p_lin, uv * g_c3.xy).rgb;
+
+    float2 m = CompMask(ViewZ1(c_depth.Sample(p_pt, uv).x));
+#if COMPOSITE_FIX
+    float2 dsz, ssz;
+    c_depth.GetDimensions(dsz.x, dsz.y);
+    c_scene.GetDimensions(ssz.x, ssz.y);
+    [branch]
+    if (dsz.x < ssz.x * 0.9)
+    {
+        const float2 p = uv * dsz - 0.5;
+        const float2 b = floor(p);
+        const float2 f = p - b;
+        const float3 gc = Guide(scene);
+        const int2 hi = int2(dsz) - 1;
+        float2 acc = 0.0;
+        float  ws = 0.0, wsSpatial = 0.0;
+        float2 accSpatial = 0.0;
+        [unroll] for (int y = -1; y <= 2; ++y)
+        [unroll] for (int x = -1; x <= 2; ++x)
+        {
+            const int2  t  = clamp(int2(b) + int2(x, y), 0, hi);
+            const float2 mt = CompMask(ViewZ1(c_depth.Load(int3(t, 0))));
+            const float2 d  = abs(float2(x, y) - f);
+            const float  sp = saturate(1.0 - d.x / JBU_RADIUS) * saturate(1.0 - d.y / JBU_RADIUS);
+            const float3 g  = Guide(c_scene.SampleLevel(p_lin, (float2(t) + 0.5) / dsz, 0.0).rgb);
+            const float3 dg = g - gc;
+            const float  w  = sp * exp(-dot(dg, dg) / (2.0 * JBU_SIGMA * JBU_SIGMA));
+            acc += w * mt; ws += w;
+            accSpatial += sp * mt; wsSpatial += sp;
+        }
+        m = ws > 1e-4 ? acc / ws : accSpatial / max(wsSpatial, 1e-6);
+    }
+#endif
+    float3 o = lerp(scene, farL, m.x);
+    o = lerp(o, nearL, m.y);
+    return float4(o, 1.0);
+}
