@@ -16,9 +16,9 @@ local DEFAULTS = {
     anamorphic = 0.0,           -- 0..1, tall oval discs
     disc_edge = 0.0,            -- -1 soft rim .. 0 even .. 1 bright rim
     fringe = 0.0,               -- 0..1, colour fringe on the discs
-    sharp_depth = 20,           -- percent of the focus distance that stays fully sharp on each side (20 = vanilla)
+    sharp_depth = 20,           -- percent of the focus distance that stays fully sharp on each side at aperture 16; aperture scales it
     moving_camera = true,       -- Space photos: real lens blur from 25 camera positions
-    eye_focus = true,           -- those photos focus on the eyes when the live view shows them sharp
+    eye_focus = true,           -- autofocus goes to the nearest eye
 }
 
 -- looks only: focus and quality stay as they are
@@ -175,7 +175,7 @@ registerForEvent("onUpdate", function(dt)
             save()
         end
     end
-    if photoMode and S.moving_camera and S.eye_focus and os.clock() - lastEyes > 0.2 then lastEyes = os.clock(); readEyes() end
+    if photoMode and S.eye_focus and os.clock() - lastEyes > 0.2 then lastEyes = os.clock(); readEyes() end
     if focusItem and photoMode and not pcall(speedUpFocus, dt) then focusItem = nil end
     -- throttle saves while a slider is dragged (the plugin rebuilds on every save)
     if dirty and os.clock() - lastSave > 0.15 then save() end
@@ -238,11 +238,11 @@ local HINTS = {
     anamorphic  = "Tall oval discs, the look of anamorphic film lenses. 1 = half as wide as tall.",
     disc_edge   = "How each disc is filled.\nBelow 0: fades towards the rim (creamy). Above 0: bright rim (soap bubbles).",
     fringe      = "Warm rim and bluish centre on the light discs, like an old lens.\nSubtle; pairs well with a bright disc edge. 0 = off.",
-    sharp_depth = "How much stays fully sharp around the focus point, as a part of the focus distance.\n20 = vanilla. Lower for a thinner focus, raise it if the nose or hair goes soft.\nThe focus point itself is set in Photo Mode, down to 0.10 m.",
+    sharp_depth = "Makes the sharp range around the focus wider or thinner, in the live view and in photos.\nPhoto Mode's aperture sets the range itself: 1 = razor thin with the biggest blur, higher = more in focus,\n100 = everything sharp. Raise this if the nose or hair goes soft; 0 = a pure lens at every aperture.",
     focus_view  = "Shows in green what is in focus.\nOnly visible while this overlay is open, so it never ends up in a photo.",
     quality     = "Samples per pixel. Higher = smoother discs, slightly slower.\nFast is fine for framing; Normal or High for the final shot.",
-    moving_camera = "Space photos only: the camera moves a few centimetres between the 25 frames of a photo, like light\nthrough a real lens. Cleaner hair and edges, no extra photo time. The live view stays the same.\nOnly one distance is fully sharp: in full-body shots far limbs go soft. Turn it off to keep them sharp.",
-    eye_focus   = "A real lens is sharp at one distance only. When eyes are sharp in the live view, the photo focuses\non the nearest one. Otherwise, or when this is off, it uses Photo Mode's focus distance.",
+    moving_camera = "Space photos only: the camera moves a few centimetres between the 25 frames of a photo, like light\nthrough a real lens. Cleaner hair and edges, no extra photo time. The live view stays the same.",
+    eye_focus   = "Photo Mode's autofocus aims a little behind the face. This moves it to the nearest eye in the picture,\nin the live view and in photos. With autofocus off, your own focus distance is used.",
     smooth      = "Fills discs so they look solid instead of grainy.\nLeave on; off gives slightly crisper but speckled discs.",
     clean_edges = "Stops sharp subjects leaking a pale ghost outline into the blurred background.\nVanilla has this flaw too.",
 }
@@ -273,10 +273,8 @@ registerForEvent("onDraw", function()
         S.sharp_depth = stepper("Sharp depth", S.sharp_depth, 0, 40, 5, "%.0f %%", false, HINTS.sharp_depth)
         focusView, c = ImGui.Checkbox("Show what is in focus", focusView); changed(c); help(HINTS.focus_view)
 
+        S.eye_focus, c = ImGui.Checkbox("Autofocus on the eyes", S.eye_focus); changed(c); help(HINTS.eye_focus)
         S.moving_camera, c = ImGui.Checkbox("Real lens blur in Space photos", S.moving_camera); changed(c); help(HINTS.moving_camera)
-        if S.moving_camera then
-            S.eye_focus, c = ImGui.Checkbox("Focus those photos on the eyes", S.eye_focus); changed(c); help(HINTS.eye_focus)
-        end
 
         -- look of the light discs
         ImGui.Spacing()

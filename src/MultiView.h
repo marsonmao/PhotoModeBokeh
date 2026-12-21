@@ -9,7 +9,7 @@
 //  3. finish: converts the average back
 #pragma once
 
-struct DofInfo { float focus, coc, scale, ndcPerTexel, farSlope; };   // from the game's own DoF constants
+struct DofInfo { float focus, coc, scale, ndcPerTexel, farSlope; bool autoFocus = true; };   // from the game's own DoF constants
 struct MvSettings
 {
 	bool on = false;
@@ -19,8 +19,9 @@ struct MvSettings
 	float white = -1.0f;       // hidden: how bright a clipped white counts (-1 = from the highlight boost)
 	int total = 1, index = 0;  // hidden: photo `index` of a set of `total` that together cover total x 25 lens points (reference shots)
 	bool light = true;         // hidden: 0 = the game's own averaging
-	float sharpDepth = 20;     // percent of the focus distance the live view keeps sharp
-	bool eyeFocus = true;      // focus the photo on the eyes when the live view shows them sharp
+	float sharpDepth = 20;     // percent of the focus distance that stays sharp at aperture 16; see sharp_zone
+	int lag = 0;               // hidden: how many frames the drawing runs behind the camera update
+	bool eyeFocus = true;      // autofocus goes to the eyes
 	int eyeNum = 0; double eyes[16][3] = {};   // world positions, written by the CET part
 };
 static std::mutex g_mvMx;                          // guards g_mv, g_dofInfo and the view table
@@ -29,6 +30,9 @@ static DofInfo g_dofInfo = {};
 static ULONGLONG g_dofAt = 0;
 extern std::atomic<int> g_focusSet;
 static float g_photoCoc = 0;                       // its blur at infinity, in the unit of the game's constants
+static float g_photoZone = 0;                      // its sharp zone, as a part of the focus distance
+static struct { float uv[64][2]; int num, passes; char log[400]; } g_frames = {};   // picture shift (uv) of the photo's frames, in order
+static struct { int pos[3]; float q[4], fov, aspect; ULONGLONG at; } g_liveCam = {};  // camera of the last normal frame
 static float g_photoFocus = 0;                     // focus distance of the running photo, 0 = no photo
 static std::atomic<bool> g_mvReady{ false };       // hooks in place
 
@@ -77,27 +81,36 @@ static void lens_weights(const MvSettings &s, int n, float w[3])
 // Lens radius in metres. The live blur grows with depth and then stops at a maximum; a lens keeps growing up to
 // infinity. The two are matched at the depth where the live blur reaches its maximum (but not nearer than twice the
 // focus distance, or far discs would get more than twice as big). See NearFar in the shader for the live curve.
-static float lens_radius(const MvSettings &s, const DofInfo &d, float fovDeg)
+static float lens_texels(const MvSettings &s, const DofInfo &d)              // blur radius at infinity, half-resolution pixels
 {
 	const float F = d.focus, t = F - 1.0f, mix = t < 0 ? 0 : t > 1 ? 1 : t;
 	auto at = [&](float depth) { const float part = 1.0f - F / depth; return d.coc / (part > 0.5f ? part : 0.5f); };
 	const float wide = at(1.2f * F + d.coc / d.farSlope);
 	const float lens = 5.0f * d.farSlope, close = lens > d.coc ? at(1.2f * F / (1.0f - d.coc / lens)) : lens;
 	float r = (close + (wide - close) * mix) * d.scale * s.strength, cap = s.maxRadius * 2.0f;
-	if (r > cap) r = cap;
-	return r * d.ndcPerTexel * F * tanf(fovDeg * 0.5f * 0.01745329252f) * s.scale;
+	return r > cap ? cap : r;
+}
+static float lens_radius(const MvSettings &s, const DofInfo &d, float fovDeg) { return lens_texels(s, d) * d.ndcPerTexel * d.focus * tanf(fovDeg * 0.5f * 0.01745329252f) * s.scale; }
+// the same blur in the unit of the game's constants
+static float lens_coc(const MvSettings &s, const DofInfo &d) { return lens_texels(s, d) / (d.scale * s.strength); }
+// Part of the focus distance that stays fully sharp on each side. Aperture 1 = a pure lens (next to nothing), then every
+// doubling of the aperture value adds the same amount; the Sharp depth setting is the value at aperture 16.
+static float sharp_zone(const MvSettings &s, const DofInfo &d)
+{
+	const float N = d.farSlope < 1.0f ? 1.0f / d.farSlope : 1.0f, z = s.sharpDepth * 0.01f * log2f(N) * 0.25f;
+	return z > 0.6f ? 0.6f : z;
 }
 
-// The live view keeps a wide zone sharp, a lens only one distance. If eyes are in the frame and sharp in the live view,
-// the photo focuses on the nearest one; otherwise on the game's focus distance.
+// The game's autofocus aims at the head bone or behind it, which is too far back for a thin sharp zone. If eyes are in the
+// frame and near that distance, the nearest one is the focus. Manual focus stays where the user put it.
 static float photo_focus(const MvSettings &s, const DofInfo &d, const int pos[3], const float q[4], float fovDeg, float aspect, int &eye)
 {
 	eye = -1; float best = d.focus;
-	if (!s.eyeFocus) return best;
+	if (!s.eyeFocus || !d.autoFocus) return best;
 	const double x = q[0], y = q[1], z = q[2], w = q[3];
 	const double r[3] = { 1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w) }, u[3] = { 2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y) };
 	const double f[3] = { 2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w) };
-	const double t = tan(fovDeg * 0.5 * 0.01745329252), zone = s.sharpDepth * 0.01;
+	const double t = tan(fovDeg * 0.5 * 0.01745329252), zone = 0.25;
 	for (int i = 0; i < s.eyeNum; ++i)
 	{
 		double a = 0, b = 0, c = 0;
@@ -129,9 +142,16 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 {
 	const float *jit = reinterpret_cast<const float *>(v + kOffJitter);
 	const int n = photo_sample(jit[0], jit[1]);
-	if (n < 0 && !g_photoAt.load(std::memory_order_relaxed)) return;          // normal frame, nothing to undo
+	const bool idle = n < 0 && !g_photoAt.load(std::memory_order_relaxed);    // normal frame, nothing to undo
+	if (idle && !active()) return;
 	std::lock_guard<std::mutex> lk(g_mvMx);
 	int *pos = reinterpret_cast<int *>(v + kOffPos);
+	if (idle)
+	{
+		memcpy(g_liveCam.pos, pos, 12); memcpy(g_liveCam.q, v + kOffQuat, 16); memcpy(&g_liveCam.fov, v + kOffFov, 4); memcpy(&g_liveCam.aspect, v + kOffAspect, 4);
+		g_liveCam.at = GetTickCount64();
+		return;
+	}
 	float *shift = reinterpret_cast<float *>(v + kOffShift);
 	ViewState *s = nullptr, *spare = nullptr;
 	for (auto &e : g_views) { if (e.view == v) s = &e; else if (!e.view && !spare) spare = &e; }
@@ -151,7 +171,7 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 		if (!any)
 		{
 			g_photoAt = 0;
-			if (g_run) logf("moving camera: photo done, %d frame updates, focus set in %d passes", g_runFrames, g_focusSet.exchange(0));
+			if (g_run) logf("moving camera: photo done, %d frame updates, focus set in %d passes; passes before each frame:%s, after %d", g_runFrames, g_focusSet.exchange(0), g_frames.log, g_frames.passes);
 			for (auto &e : g_views) e.view = nullptr;
 			g_run = false; g_runAt = 0; g_photoFocus = 0;
 		}
@@ -161,7 +181,7 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 	g_lastSample = n;
 	if (now - g_runAt > kPhotoGap || newPhoto)                                                 // first frame of a photo
 	{
-		g_runFrames = 0; g_photoFocus = 0;
+		g_runFrames = 0; g_photoFocus = 0; g_frames.num = g_frames.passes = 0; g_frames.log[0] = 0;
 		const bool fresh = g_dofAt && now - g_dofAt < 3000;
 		g_run = g_mv.on && active() && g_photoSet.load(std::memory_order_acquire) && fresh;
 		if (g_mv.on) logf("moving camera: photo starts, %s (mod active %d, photo shaders %d, focus known %d)", g_run ? "on" : "off", (int)active(), (int)g_photoSet.load(), (int)fresh);
@@ -178,7 +198,8 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 	if (!g_photoFocus)
 	{
 		int eye; g_photoFocus = photo_focus(g_mv, g_dofInfo, s->org, q, fov, aspect, eye);
-		logf("moving camera: focus %.3f m%s (game %.3f m, %d eyes known)", g_photoFocus, eye < 0 ? "" : " on an eye", g_dofInfo.focus, g_mv.eyeNum);
+		g_photoCoc = lens_coc(g_mv, g_dofInfo); g_photoZone = sharp_zone(g_mv, g_dofInfo);
+		logf("moving camera: focus %.3f m%s (game %.3f m, %d eyes known), sharp zone %.1f %%, aperture %.1f", g_photoFocus, eye < 0 ? "" : " on an eye", g_dofInfo.focus, g_mv.eyeNum, g_photoZone * 100, 1 / g_dofInfo.farSlope);
 	}
 	// same disc size as with the game's focus distance
 	const float F = g_photoFocus, R = lens_radius(g_mv, g_dofInfo, fov) * F / g_dofInfo.focus, a = p.x * R, b = p.y * R;
@@ -188,7 +209,12 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 	for (int i = 0; i < 3; ++i) pos[i] = s->org[i] + (int)lroundf((right[i] * a + up[i] * b) * 131072.0f);
 	const float k = 1.0f / (tanf(fov * 0.5f * 0.01745329252f) * F);
 	shift[0] = s->orgShift[0] + a * k / aspect; shift[1] = s->orgShift[1] + b * k;
-	g_photoCoc = R / (g_mv.scale > 0 ? g_mv.scale : 1) * k / (g_dofInfo.ndcPerTexel * g_dofInfo.scale * g_mv.strength);
+	{
+		// far away the picture moved by this much (uv); the shader moves the sharp zone back by its part of it
+		auto &f = g_frames; float *t = f.uv[f.num++ & 63]; t[0] = 0.5f * a * k / aspect; t[1] = -0.5f * b * k;
+		const size_t l = strlen(f.log); if (l < sizeof f.log - 12) snprintf(f.log + l, sizeof f.log - l, " %d", f.passes);
+		f.passes = 0;
+	}
 	memcpy(s->last, pos, 12); memcpy(s->lastShift, shift, 8);
 	if (!g_runFrames++) logf("moving camera: lens radius %.4f m, FOV %.1f, view %p", R, fov, v);
 	g_photoAt = now;

@@ -35,7 +35,7 @@ struct R4PluginInfo { R4SemVer sdk; const wchar_t *name; const wchar_t *author; 
 
 static const wchar_t *kName = L"Photo Mode Bokeh";
 #define PB_VERSION_MAJOR 1
-#define PB_VERSION_MINOR 1
+#define PB_VERSION_MINOR 2
 #define PB_VERSION_PATCH 0
 
 // ------------------------------------------------------------------------------------------------ logging
@@ -410,7 +410,7 @@ static void STDMETHODCALLTYPE h_SetPSO(ID3D12GraphicsCommandList *cl, ID3D12Pipe
 	if (pso)
 		for (int t = 0; t < kNumTargets; ++t)
 			if (g_slots[t].orig.load(std::memory_order_relaxed) == pso) { tl_target = t; break; }
-	if (tl_target >= 0 && photo_running()) read_dof_constants();                // every pass of a photo frame gets the photo's focus
+	if (tl_target >= 0) read_dof_constants();                                   // every pass gets our lens values
 	if (pso && active())
 	{
 		for (int t = 0; t < kNumTargets; ++t)
@@ -444,7 +444,7 @@ static void STDMETHODCALLTYPE h_Dispatch(ID3D12GraphicsCommandList *cl, UINT x, 
 	const int t = tl_target;
 	if (t >= 0)
 	{
-		if (kTargets[t].kind == PREP) read_dof_constants();
+		read_dof_constants();
 		if (kTargets[t].kind == PREP && g_logFrameTime.load(std::memory_order_relaxed)) frame_time_tick();
 		const unsigned key = (x << 16) | (y & 0xffff);
 		if (g_lastGrid[t].exchange(key, std::memory_order_relaxed) != key)
@@ -555,7 +555,6 @@ struct Settings
 	int photoMode = -1;              // written by the CET part: 1 open, 0 closed, -1 unknown (= always on)
 	bool movingCamera = true;        // Space photos: real lens blur from 25 camera positions
 	float gapFill = 0.6f;            // hidden: our own blur in those photos, as a part of the lens blur size
-	float gapSharp = 1.0f;           // hidden: its sharp_depth
 	float gapGain = -1.0f;           // hidden: its highlight boost, -1 = same as live
 	float gapEdge = -1.0f;           // hidden: its disc edge; soft discs add up to an even one (25 hard ones look like a flower)
 	MvSettings mv;                   // hidden parts only; the rest is filled from the settings above
@@ -609,7 +608,7 @@ static Settings load_settings(const std::wstring &path)
 	if (json_num(s, "prep_split", v)) st.prepSplit = clampv((int)v, -1, 1);
 	if (json_num(s, "moving_camera", v)) st.movingCamera = v != 0;
 	if (json_num(s, "gap_fill", v)) st.gapFill = clampv((float)v, 0.0f, 1.0f);
-	if (json_num(s, "gap_sharp", v)) st.gapSharp = clampv((float)v, 0.0f, 90.0f);
+	if (json_num(s, "mv_lag", v)) st.mv.lag = clampv((int)v, 0, 8);
 	if (json_num(s, "gap_gain", v)) st.gapGain = clampv((float)v, -1.0f, 16.0f);
 	if (json_num(s, "gap_edge", v)) st.gapEdge = clampv((float)v, -1.0f, 1.0f);
 	if (json_num(s, "mv_scale", v)) st.mv.scale = clampv((float)v, 0.0f, 4.0f);
@@ -643,7 +642,7 @@ static bool same_shader_settings(const Settings &a, const Settings &b)
 static Settings photo_settings(Settings s)
 {
 	s.strength *= s.gapFill; s.maxRadius = clampv(s.maxRadius * s.gapFill, 2.0f, 96.0f);
-	s.sharpDepth = s.gapSharp; s.focusView = false; s.discEdge = s.gapEdge; s.lensCoc = true;
+	s.focusView = false; s.discEdge = s.gapEdge; s.lensCoc = true;
 	if (s.gapGain >= 0) s.highlightGain = s.gapGain;
 	return s;
 }

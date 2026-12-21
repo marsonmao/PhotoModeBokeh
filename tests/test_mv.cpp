@@ -1,5 +1,6 @@
 // Offline checks for the moving camera (no game needed): build + run with tests/run.sh
 #include "../src/PhotoBokeh.cpp"
+#include <array>
 static int fails = 0;
 #define CHECK(c, ...) do { const bool ok_ = (c); printf("%s  ", ok_ ? "ok  " : "FAIL"); printf(__VA_ARGS__); puts(""); fails += !ok_; } while (0)
 using clk = std::chrono::steady_clock;
@@ -156,8 +157,14 @@ int main(int argc, char **argv)
 		D3D12_CONSTANT_BUFFER_VIEW_DESC cv = { up2->GetGPUVirtualAddress() + 512, 256 }, other = { up->GetGPUVirtualAddress(), 256 }; const auto hnd = dhp->GetCPUDescriptorHandleForHeapStart();
 		g_dofInfo = {}; dev->CreateConstantBufferView(&cv, hnd); for (int i = 0; i < 5; ++i) dev->CreateConstantBufferView(&other, hnd); read_dof_constants();
 		CHECK(fabsf(g_dofInfo.focus - 3.6068f) < 0.001f && fabsf(g_dofInfo.ndcPerTexel - 2 / 1080.f) < 1e-6f, "constants from the pass's buffer view: focus %.3f", g_dofInfo.focus); 
-		g_run = true; g_photoFocus = 3.0f; g_photoCoc = 0.9f; dev->CreateConstantBufferView(&cv, hnd); read_dof_constants(); float c2[14]; memcpy(c2, (uint8_t *)m + 512, sizeof c2); g_run = false; g_photoFocus = 0;
-		CHECK(fabsf(c2[5] - 2.4f) < 1e-5f && fabsf(c2[7] - 3.6f) < 1e-5f && c2[4] == 0.9f && c2[6] == 0.9f && c2[8] == 0.9f && !memcmp(c2 + 9, c + 9, 20) && !memcmp(c2, c, 16) && fabsf(g_dofInfo.focus - 3.6068f) < 0.001f, "photo focus written into the pass's constants, live value kept"); dhp->Release();
+		auto pass = [&] { memcpy((uint8_t *)m + 512, c, sizeof c); dev->CreateConstantBufferView(&cv, hnd); read_dof_constants(); std::array<float, 14> r; memcpy(r.data(), (uint8_t *)m + 512, sizeof r); return r; };
+		g_run = true; g_photoFocus = 3.0f; g_photoCoc = 0.9f; g_photoZone = 0.1f; g_frames.num = 2; g_frames.uv[1][0] = 0.01f; g_frames.uv[1][1] = -0.02f; auto r = pass(); read_dof_constants(); auto r2 = r; memcpy(r2.data(), (uint8_t *)m + 512, sizeof r2);
+		CHECK(r[4] == 0.01f && r[5] == 3.0f && r[6] == 0.9f && r[7] == -0.02f && r[8] == 0.9f && r[9] == c[9] && r[10] == 0.1f && r[11] == -1 && !memcmp(r.data(), c, 16) && r2 == r && fabsf(g_dofInfo.focus - 3.6068f) < 0.001f, "photo: lens values written once, live focus kept");
+		g_run = false; g_photoFocus = 0; g_mv = {}; g_mv.eyeNum = 1; g_mv.eyes[0][1] = 3.2; g_liveCam = { { 0, 0, 0 }, { 0, 0, 0, 1 }, 55, 16 / 9.f, GetTickCount64() }; g_enabled = g_gate = g_complete = true; r = pass();
+		CHECK(fabsf(r[5] - 3.2f) < 1e-5f && r[4] == 0 && r[7] == 0 && fabsf(r[10] - 0.1f) < 1e-5f && r[11] == -1 && r[6] == lens_coc(g_mv, g_dofInfo), "live view: focus on the eye, zone %.3f at aperture 4, blur %.3f", r[10], r[6]);
+		g_complete = false; r = pass(); CHECK(!memcmp(r.data(), c, sizeof c), "without our shaders the game's values stay");
+		DofInfo z = { 3, .69f, 8.64f, 2 / 1080.f, 1.0f }; std::string t; for (float N : { 1.f, 2.f, 4.f, 8.f, 16.f, 32.f, 64.f, 99.f }) { z.farSlope = 1 / N; char q[40]; snprintf(q, sizeof q, "  %g: %.0f%%", N, sharp_zone(g_mv, z) * 100); t += q; }
+		z.farSlope = 1; CHECK(sharp_zone(g_mv, z) == 0, "sharp zone per aperture:%s", t.c_str()); z.autoFocus = false; int eye; const int o0[3] = {}; const float q0[4] = { 0, 0, 0, 1 }; CHECK(photo_focus(g_mv, z, o0, q0, 55, 1.7f, eye) == 3, "manual focus stays where it is"); dhp->Release();
 		up->Unmap(0, nullptr); CHECK(g_uploads.size() == 1, "unmapped buffer forgotten"); up2->Release(); hh->Release(); up->Release(); CHECK(g_uploads.empty(), "freed buffers forgotten");
 		MH_DisableHook(MH_ALL_HOOKS);
 	}

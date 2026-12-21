@@ -547,15 +547,22 @@ RWTexture2D<float4>  p_near   : register(u0, space0);
 RWTexture2D<float4>  p_far    : register(u1, space0);
 RWTexture2D<float2>  p_coc    : register(u2, space0);
 
+#define OWN_LENS (g_c2.w < 0.0)
+#define ZONE     g_c2.z
 // blur amount in front of (x) and behind (y) the focus zone for view distance z, before the CoC -> texel scale g_c2.y
 float2 NearFar(float z)
 {
-#if LENS_COC
-    // frames of a moving-camera photo: the blur of a real lens, so the gap filler keeps its share of the disc size at
-    // every depth. The plugin puts the lens blur at infinity into c1.z and c2.x (see DofConstants.h).
-    const float Fl = 0.5 * (g_c1.y + g_c1.w), c = 1.0 - Fl / max(z, 0.02);
-    return clamp(float2(-c - FOCUS_SHARP, c - FOCUS_SHARP) * g_c1.z, 0.0, g_c2.x);
-#endif
+    float2 nf;
+    // Normal case: a real lens (blur grows with 1 - F / z) with a zone of width ZONE around the focus kept sharp. The plugin
+    // wrote the values (set_lens in DofConstants.h): c1.y = focus, c1.z = c2.x = blur at infinity, c2.z = zone.
+    [branch] if (OWN_LENS)
+    {
+        const float c = 1.0 - g_c1.y / max(z, 0.02);
+        nf = float2(-c - ZONE, (c - ZONE) / (1.0 - ZONE)) * g_c1.z;
+    }
+    else
+    {
+    // Fallback when the plugin could not write them.
     // The game's focus constants for focus distance F and f-number N: near limit c1.y = 0.8 F, far limit c1.w = 1.2 F,
     // far slope c1.z = 1 / N per metre, near slope c1.x = max(1 / (0.8 F), 1 / N). FOCUS_SHARP replaces the 0.2.
     const float F = 0.5 * (g_c1.y + g_c1.w);   // middle of the sharp zone (autofocus moves both limits a little)
@@ -564,7 +571,9 @@ float2 NearFar(float z)
     // (z - F) / z. The factor 5 matches the game's own far blur at 2.7 m, f/4.
     const float lens = (z - f0) * 5.0 * g_c1.z / max(z, 0.02);
     const float farC = lerp(lens, (z - f0) * g_c1.z, saturate(F - 1.0));
-    return clamp(float2((n0 - z) * g_c1.x, farC), 0.0, g_c2.x);
+    nf = float2((n0 - z) * g_c1.x, farC);
+    }
+    return clamp(nf, 0.0, g_c2.x);
 }
 float4 NearC4(float4 z) { return float4(NearFar(z.x).x, NearFar(z.y).x, NearFar(z.z).x, NearFar(z.w).x) * g_c2.y; }
 float4 FarC4(float4 z)  { return float4(NearFar(z.x).y, NearFar(z.y).y, NearFar(z.z).y, NearFar(z.w).y) * g_c2.y; }
@@ -574,11 +583,98 @@ float4 ViewZ(float4 d)
     return 1.0 / max((d * g12[26].x + g12[26].y) * g12[25].x + g12[25].y, 1e-7);
 }
 
+// Frames of a moving-camera photo: every frame is seen from another point of the lens, so everything off the focus distance
+// moves: by SHIFT * (1 - F / z). That blurs the sharp zone too. So the zone is moved back in every frame, and what lies
+// outside keeps exactly the movement that its blur size asks for.
+#ifndef KEEP_ZONE
+#define KEEP_ZONE LENS_COC
+#endif
+#define SHIFT float2(g_c1.x, g_c1.w)
+// how far (in units of SHIFT) a surface at depth z sits from where it belongs
+float ZoneMove(float z)
+{
+    const float c = 1.0 - g_c1.y / max(z, 0.02);
+    return c > ZONE ? c - (c - ZONE) / (1.0 - ZONE) : c < -ZONE ? -ZONE : c;
+}
+// nearest surface within one pixel: the soft rim of a hair strand has the background's depth but belongs to the strand
+float NearZ(Texture2D<float> depth, float2 uv, float2 texel)
+{
+    float z = 1e9;
+    [unroll] for (int k = 0; k < 4; ++k)
+    {
+        const float4 q = ViewZ(depth.GatherRed(p_pt, uv + float2((k & 1) ? 0.5 : -0.5, (k & 2) ? 0.5 : -0.5) * texel));
+        z = min(z, min(min(q.x, q.y), min(q.z, q.w)));
+    }
+    return z;
+}
+// where to read the picture for output position uv: walk along SHIFT and take the nearest surface that lands on uv
+float2 ZoneUv(Texture2D<float> depth, float2 uv)
+{
+#if KEEP_ZONE
+    float2 sz; depth.GetDimensions(sz.x, sz.y);
+    const float len = length(SHIFT * sz);                 // pixels
+    float2 o = uv;
+    [branch] if (OWN_LENS && len * ZONE >= 0.1)
+    {
+    const int   n = clamp((int)ceil(len * ZONE * 2.0), 1, 40);
+    const float dt = ZONE / n, tol = max(0.75, len * dt * 0.75);
+    float bestZ = 1e9, best = 0.0, farZ = -1.0, far = 0.0;
+    [loop] for (int i = -n; i <= n; ++i)
+    {
+        const float t = i * dt, z = NearZ(depth, uv + SHIFT * t, 1.0 / sz), m = ZoneMove(z);
+        if (z > farZ) { farZ = z; far = m; }
+        [branch] if (abs(m - t) * len <= tol && z < bestZ)
+        {
+            // the same surface must really be there
+            const float z2 = NearZ(depth, uv + SHIFT * m, 1.0 / sz);
+            if (abs(g_c1.y / max(z2, 0.02) - g_c1.y / max(z, 0.02)) * len < 1.0) { bestZ = z; best = m; }
+        }
+    }
+    o = uv + SHIFT * (bestZ < 1e8 ? best : far);          // nothing lands here: it was hidden behind an edge, use the background
+    }
+    return o;
+#else
+    return uv;
+#endif
+}
+// Catmull-Rom, limited to the 4 nearest pixels: moving a picture by a part of a pixel must not soften it
+float3 SampleCrisp(Texture2D<float4> tex, float2 uv)
+{
+    float2 sz; tex.GetDimensions(sz.x, sz.y);
+    const float2 p = uv * sz - 0.5, b = floor(p), f = p - b;
+    const float2 w[4] = { f * (-0.5 + f * (1.0 - 0.5 * f)), 1.0 + f * f * (-2.5 + 1.5 * f), f * (0.5 + f * (2.0 - 1.5 * f)), f * f * (-0.5 + 0.5 * f) };
+    float3 s = 0.0, lo = 1e9, hi = 0.0;
+    [unroll] for (int y = 0; y < 4; ++y) [unroll] for (int x = 0; x < 4; ++x)
+    {
+        const float3 c = tex.Load(int3(clamp(int2(b) + int2(x, y) - 1, 0, int2(sz) - 1), 0)).rgb;
+        s += c * w[x].x * w[y].y;
+        if (x > 0 && x < 3 && y > 0 && y < 3) { lo = min(lo, c); hi = max(hi, c); }
+    }
+    return clamp(s, lo, hi);
+}
+
+#ifdef ZONE_TEST              // tests/zone.sh: only the moved-back picture
+[numthreads(8, 8, 1)]
+void main_zone(uint3 tid : SV_DispatchThreadID)
+{
+    float2 sz; p_colour.GetDimensions(sz.x, sz.y);
+    p_far[tid.xy] = float4(SampleCrisp(p_colour, ZoneUv(p_depth, (float2(tid.xy) + 0.5) / sz)), 1.0);
+}
+#endif
+
 [numthreads(16, 16, 1)]
 void main_prep(uint3 tid : SV_DispatchThreadID)
 {
     const float2 st = g_c0.xy / g_c3.xy;                  // full-res uv footprint of one half-res texel
-    const float2 p  = float2(tid.xy);
+    float2 p = float2(tid.xy);
+#if KEEP_ZONE
+    {
+        // whole pixels only, so the 2x2 reads below stay aligned
+        const float2 u0 = (p + 0.5) * st;
+        float2 csz; p_colour.GetDimensions(csz.x, csz.y);
+        p += round((ZoneUv(p_depth, u0) - u0) * csz) / csz / st;
+    }
+#endif
     const float2 uv = (p + 0.5) * st;
 
     // the game's colour filter: centre + 4 corners, each bilinear (a 2x2 box) -> smooth 4x4 tent
@@ -764,11 +860,17 @@ float3 Guide(float3 c) { return log2(1.0 + max(c, 0.0) * 4.0); }
 float4 main_composite(CompVSOut i) : SV_Target
 {
     const float2 uv = i.uv;
+#if KEEP_ZONE
+    const float2 suv = ZoneUv(c_depth, uv);
+    const float3 scene = any(suv != uv) ? SampleCrisp(c_scene, suv) : c_scene.Sample(p_pt, uv).rgb;
+#else
+    const float2 suv = uv;
     const float3 scene = c_scene.Sample(p_pt, uv).rgb;
+#endif
     const float3 farL  = c_far.Sample(p_lin, uv * g_c3.xy).rgb;
     const float4 nearL = c_near.Sample(p_lin, uv * g_c3.xy);
 
-    float2 m = CompMask(ViewZ1(c_depth.Sample(p_pt, uv).x));
+    float2 m = CompMask(ViewZ1(c_depth.SampleLevel(p_pt, suv, 0.0).x));
 #if COMPOSITE_FIX
     float2 dsz, ssz;
     c_depth.GetDimensions(dsz.x, dsz.y);

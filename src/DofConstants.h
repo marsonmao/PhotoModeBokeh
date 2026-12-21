@@ -70,27 +70,32 @@ static bool parse_dof(const float *c, DofInfo &o)
 	const float ratio = c[7] / c[5], slope = fmaxf(1.0f / c[5], c[6]);          // 1.5 with manual focus, a bit less with autofocus
 	if (!(ratio > 1.1f && ratio < 2.2f) || fabsf(c[4] / slope - 1.0f) > 0.02f) return false;
 	if (!(c[8] > 0 && c[8] < 50 && c[9] > 0 && c[9] < 5000 && c[13] > 0.2f && c[13] < 1.001f)) return false;
-	o = { 0.5f * (c[5] + c[7]), c[8], c[9], 2.0f * c[1] / c[13], c[6] };
+	o = { 0.5f * (c[5] + c[7]), c[8], c[9], 2.0f * c[1] / c[13], c[6], ratio < 1.499f };
 	return true;
 }
 
-// In a photo our own blur (it only fills gaps then) must use the photo's focus distance, so the pass's constants get it
-// before the graphics card reads them. The buffer is rewritten by the game for every frame.
-// The slopes become the lens blur at infinity (LENS_COC in the shader). parse_dof no longer accepts the result, so it is
-// changed once.
-static void set_focus(float *c, float F, float coc)
+// The live view and photos use one lens formula (NearFar in the shader), so a photo looks like the live view. Its values are
+// written over the game's before the graphics card reads them; the game rewrites the buffer for every frame.
+// parse_dof no longer accepts the result, so it is changed once. c[11] = -1 tells the shader; without it the shader uses
+// the game's own values.
+static void set_lens(float *c, float F, float coc, float zone, float shiftX, float shiftY)
 {
-	c[5] = 0.8f * F; c[7] = 1.2f * F; c[4] = c[6] = c[8] = coc;
+	c[4] = shiftX; c[5] = F; c[6] = coc; c[7] = shiftY; c[8] = coc; c[10] = zone; c[11] = -1;
 }
 
 std::atomic<int> g_focusSet{ 0 };            // passes that got the photo's focus distance
 static void read_dof_constants()
 {
 	if (!g_mvReady) return;
-	float want, coc; { std::lock_guard<std::mutex> lk(g_mvMx); want = g_run ? g_photoFocus : 0; coc = g_photoCoc; }
-	DofInfo d; bool ok = false; int known = 0;
+	const bool live = active() && g_complete.load(std::memory_order_acquire);   // our shaders are in place
+	float want, coc, zone, sh[2] = {}; MvSettings s; auto cam = g_liveCam;
+	{
+		std::lock_guard<std::mutex> lk(g_mvMx); want = g_run ? g_photoFocus : 0; coc = g_photoCoc; zone = g_photoZone; s = g_mv; cam = g_liveCam;
+		if (want > 0 && g_frames.num) { const int i = g_frames.num - 1 - s.lag; memcpy(sh, g_frames.uv[(i < 0 ? 0 : i) & 63], 8); ++g_frames.passes; }
+	}
+	DofInfo d, found; bool ok = false; int known = 0;
 	const unsigned have = tl_cbvNum < kRing ? tl_cbvNum : kRing;
-	for (unsigned i = 0; i < have && !ok; ++i)                                  // newest first
+	for (unsigned i = 0; i < have; ++i)                                         // newest first
 	{
 		const D3D12_GPU_VIRTUAL_ADDRESS va = tl_cbv[(tl_cbvNum - 1 - i) % kRing];
 		float c[14];
@@ -102,18 +107,23 @@ static void read_dof_constants()
 			if (off + sizeof c > it->second.size) continue;
 			memcpy(c, it->second.cpu + off, sizeof c);
 			++known;
-			if (want > 0)
+			if (!parse_dof(c, d)) continue;
+			if (!ok) { ok = true; found = d; }
+			if (want <= 0 && !live) break;
+			if (want > 0) set_lens(c, want, coc, zone, sh[0], sh[1]);
+			else
 			{
-				if (parse_dof(c, d)) { set_focus(c, want, coc); memcpy(const_cast<uint8_t *>(it->second.cpu) + off + 16, c + 4, 20); g_focusSet.fetch_add(1, std::memory_order_relaxed); }
-				continue;
+				int eye; const bool seen = GetTickCount64() - cam.at < 500 && cam.fov > 0.5f && cam.fov < 170 && cam.aspect > 0.2f && cam.aspect < 8;
+				set_lens(c, seen ? photo_focus(s, d, cam.pos, cam.q, cam.fov, cam.aspect, eye) : d.focus, lens_coc(s, d), sharp_zone(s, d), 0, 0);
 			}
+			memcpy(const_cast<uint8_t *>(it->second.cpu) + off + 16, c + 4, 32); g_focusSet.fetch_add(want > 0, std::memory_order_relaxed);
 		}
-		ok = parse_dof(c, d);
 	}
 	if (want > 0) return;                                                       // the live values stay as they were before the photo
 	static std::atomic<int> logged{ 0 };
 	if (!ok)
 	{
+		if (known && live) return;                                              // already changed by an earlier call
 		static std::atomic<int> misses{ 0 };
 		if (misses.fetch_add(1) < 3)
 		{
@@ -122,6 +132,7 @@ static void read_dof_constants()
 		}
 		return;
 	}
+	d = found;
 	if (logged.fetch_add(1) == 0) logf("DoF constants: focus %.3f m, max %.3f x %.2f, far slope %.3f", d.focus, d.coc, d.scale, d.farSlope);
 	std::lock_guard<std::mutex> lk(g_mvMx);
 	g_dofInfo = d; g_dofAt = GetTickCount64();
