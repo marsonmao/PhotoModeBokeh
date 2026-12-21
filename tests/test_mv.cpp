@@ -78,7 +78,7 @@ int main(int argc, char **argv)
 		const int home[3] = { -181434000, 166776000, 16353000 }; memcpy(pos, home, 12);
 		const float q[4] = { 0.02f, -0.03f, 0.9f, sqrtf(1 - 0.0004f - 0.0009f - 0.81f) }; memcpy(&v[kOffQuat], q, 16);
 		*F(kOffFov) = 15; *F(kOffAspect) = 16 / 9.f; F(kOffJitter)[0] = F(kOffJitter)[1] = 1;
-		g_enabled = g_gate = g_complete = g_photoSet = true; g_mv.on = true; g_mv.strength = 4.09f; g_mv.maxRadius = 80;
+		g_enabled = g_gate = g_complete = g_photoSet = true; g_mv.on = true; g_mv.strength = 4.09f; g_mv.maxRadius = 80; g_mv.scale = 1;
 		g_dofInfo = { 2.714f, 0.6857f, 8.64f, 2.0f / 1080, 0.25f }; g_dofAt = GetTickCount64();
 		pb_view_tramp = (void *)back_here;
 		CHECK(stub_check(v.data()) == 1 && !memcmp(pos, home, 12), "normal frame: untouched, registers kept");
@@ -156,8 +156,8 @@ int main(int argc, char **argv)
 		D3D12_CONSTANT_BUFFER_VIEW_DESC cv = { up2->GetGPUVirtualAddress() + 512, 256 }, other = { up->GetGPUVirtualAddress(), 256 }; const auto hnd = dhp->GetCPUDescriptorHandleForHeapStart();
 		g_dofInfo = {}; dev->CreateConstantBufferView(&cv, hnd); for (int i = 0; i < 5; ++i) dev->CreateConstantBufferView(&other, hnd); read_dof_constants();
 		CHECK(fabsf(g_dofInfo.focus - 3.6068f) < 0.001f && fabsf(g_dofInfo.ndcPerTexel - 2 / 1080.f) < 1e-6f, "constants from the pass's buffer view: focus %.3f", g_dofInfo.focus); 
-		g_run = true; g_photoFocus = 3.0f; dev->CreateConstantBufferView(&cv, hnd); read_dof_constants(); float c2[14]; memcpy(c2, (uint8_t *)m + 512, sizeof c2); g_run = false; g_photoFocus = 0;
-		CHECK(fabsf(c2[5] - 2.4f) < 1e-5f && fabsf(c2[7] - 3.6f) < 1e-5f && fabsf(c2[4] - 1 / 2.4f) < 1e-5f && c2[6] == c[6] && !memcmp(c2 + 8, c + 8, 24) && !memcmp(c2, c, 16) && fabsf(g_dofInfo.focus - 3.6068f) < 0.001f, "photo focus written into the pass's constants, live value kept"); dhp->Release();
+		g_run = true; g_photoFocus = 3.0f; g_photoCoc = 0.9f; dev->CreateConstantBufferView(&cv, hnd); read_dof_constants(); float c2[14]; memcpy(c2, (uint8_t *)m + 512, sizeof c2); g_run = false; g_photoFocus = 0;
+		CHECK(fabsf(c2[5] - 2.4f) < 1e-5f && fabsf(c2[7] - 3.6f) < 1e-5f && c2[4] == 0.9f && c2[6] == 0.9f && c2[8] == 0.9f && !memcmp(c2 + 9, c + 9, 20) && !memcmp(c2, c, 16) && fabsf(g_dofInfo.focus - 3.6068f) < 0.001f, "photo focus written into the pass's constants, live value kept"); dhp->Release();
 		up->Unmap(0, nullptr); CHECK(g_uploads.size() == 1, "unmapped buffer forgotten"); up2->Release(); hh->Release(); up->Release(); CHECK(g_uploads.empty(), "freed buffers forgotten");
 		MH_DisableHook(MH_ALL_HOOKS);
 	}

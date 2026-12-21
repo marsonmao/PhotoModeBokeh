@@ -15,7 +15,7 @@ struct MvSettings
 	bool on = false;
 	float strength = 3, maxRadius = 64, gain = 1, bladeRot = 0, anamorphic = 0, discEdge = 0, fringe = 0;
 	int blades = 0;
-	float scale = 1.0f;        // hidden: lens radius factor
+	float scale = 0.85f;       // hidden: camera move as a part of the lens radius; the gap filler adds the rest
 	float white = -1.0f;       // hidden: how bright a clipped white counts (-1 = from the highlight boost)
 	int total = 1, index = 0;  // hidden: photo `index` of a set of `total` that together cover total x 25 lens points (reference shots)
 	bool light = true;         // hidden: 0 = the game's own averaging
@@ -28,6 +28,7 @@ static MvSettings g_mv;
 static DofInfo g_dofInfo = {};
 static ULONGLONG g_dofAt = 0;
 extern std::atomic<int> g_focusSet;
+static float g_photoCoc = 0;                       // its blur at infinity, in the unit of the game's constants
 static float g_photoFocus = 0;                     // focus distance of the running photo, 0 = no photo
 static std::atomic<bool> g_mvReady{ false };       // hooks in place
 
@@ -187,6 +188,7 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 	for (int i = 0; i < 3; ++i) pos[i] = s->org[i] + (int)lroundf((right[i] * a + up[i] * b) * 131072.0f);
 	const float k = 1.0f / (tanf(fov * 0.5f * 0.01745329252f) * F);
 	shift[0] = s->orgShift[0] + a * k / aspect; shift[1] = s->orgShift[1] + b * k;
+	g_photoCoc = R / (g_mv.scale > 0 ? g_mv.scale : 1) * k / (g_dofInfo.ndcPerTexel * g_dofInfo.scale * g_mv.strength);
 	memcpy(s->last, pos, 12); memcpy(s->lastShift, shift, 8);
 	if (!g_runFrames++) logf("moving camera: lens radius %.4f m, FOV %.1f, view %p", R, fov, v);
 	g_photoAt = now;

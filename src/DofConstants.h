@@ -76,16 +76,18 @@ static bool parse_dof(const float *c, DofInfo &o)
 
 // In a photo our own blur (it only fills gaps then) must use the photo's focus distance, so the pass's constants get it
 // before the graphics card reads them. The buffer is rewritten by the game for every frame.
-static void set_focus(float *c, float F)
+// The slopes become the lens blur at infinity (LENS_COC in the shader). parse_dof no longer accepts the result, so it is
+// changed once.
+static void set_focus(float *c, float F, float coc)
 {
-	c[5] = 0.8f * F; c[7] = 1.2f * F; c[4] = fmaxf(1.0f / c[5], c[6]);
+	c[5] = 0.8f * F; c[7] = 1.2f * F; c[4] = c[6] = c[8] = coc;
 }
 
 std::atomic<int> g_focusSet{ 0 };            // passes that got the photo's focus distance
 static void read_dof_constants()
 {
 	if (!g_mvReady) return;
-	float want; { std::lock_guard<std::mutex> lk(g_mvMx); want = g_run ? g_photoFocus : 0; }
+	float want, coc; { std::lock_guard<std::mutex> lk(g_mvMx); want = g_run ? g_photoFocus : 0; coc = g_photoCoc; }
 	DofInfo d; bool ok = false; int known = 0;
 	const unsigned have = tl_cbvNum < kRing ? tl_cbvNum : kRing;
 	for (unsigned i = 0; i < have && !ok; ++i)                                  // newest first
@@ -102,7 +104,7 @@ static void read_dof_constants()
 			++known;
 			if (want > 0)
 			{
-				if (parse_dof(c, d)) { set_focus(c, want); memcpy(const_cast<uint8_t *>(it->second.cpu) + off + 16, c + 4, 16); g_focusSet.fetch_add(1, std::memory_order_relaxed); }
+				if (parse_dof(c, d)) { set_focus(c, want, coc); memcpy(const_cast<uint8_t *>(it->second.cpu) + off + 16, c + 4, 20); g_focusSet.fetch_add(1, std::memory_order_relaxed); }
 				continue;
 			}
 		}

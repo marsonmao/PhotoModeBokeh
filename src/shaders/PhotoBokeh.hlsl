@@ -60,6 +60,11 @@
 #define EDGE_SOFT 0.5           // own CoC (half-res texels) at which a pixel counts fully as out of focus
 #endif
 
+#ifndef FAR_OWN
+#define FAR_OWN EDGE_FIX        // 1 = behind the focus every pixel blurs with its own size instead of the largest one nearby. Blur grows with
+                                // depth there, so nothing farther can spread over a pixel, and a nearer object only spreads by its own
+                                // small size: no pale halo or dark rim around things just outside the sharp zone. On with Clean edges
+#endif
 #ifndef SOLID_DISC
 #define SOLID_DISC FILL         // 1 = solid discs: the gather samples a fixed ring lattice (same for every pixel), the fill pass then
                                 // blurs with a small disc one lattice cell wide -> the gaps between taps close, no grain
@@ -312,7 +317,12 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
         return;
     }
 
+#if FAR_OWN && FIELD
+    // a pixel in focus (own blur 0) still looks as far as the largest blur nearby, to find what is behind it
+    const float radius = min((centre.a > 0.0 ? centre.a : tile) * RADIUS_SCALE, MAX_RADIUS);
+#else
     const float radius = min(tile * RADIUS_SCALE, MAX_RADIUS);
+#endif
     const float rot = Ign(tid.xy) * TWO_PI;
 
     // The tile CoC is dilated (3x3 max), so a sharp pixel next to a blurred one gets a large tile radius and
@@ -355,7 +365,11 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
 #else
         const float4 tap    = g_colorCoc.SampleLevel(g_smp, suv, 0.0);
 #endif
+#if FAR_OWN && FIELD
+        const float  tapR   = min(tap.a * RADIUS_SCALE, MAX_RADIUS);
+#else
         const float  tapR   = min(FieldCoc(g_tileCoc.SampleLevel(g_smp, suv, 0.0)) * RADIUS_SCALE, MAX_RADIUS);
+#endif
         const float  cover  = saturate(tapR - dist + 1.0);     // scatter-as-gather: does the tap's disc reach us?
         const float  hw     = 1.0 + HL_GAIN * max(Luma(tap.rgb) - HL_THRESHOLD, 0.0);
         const float  q      = dist / max(tapR, 1.0);
@@ -377,7 +391,11 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
 
     // nothing out of focus nearby (e.g. a sharp pixel ringed by sharp pixels): keep its own colour
     const float3 outc = wsum > 1e-3 ? acc / wsum : centre.rgb;
+#if FAR_OWN && FIELD
+    g_outReal[tid.xy] = float4(outc, radius / max(RADIUS_SCALE, 1e-4));   // the fill pass uses the same size
+#else
     g_outReal[tid.xy] = float4(outc, tile);
+#endif
 #if SOLID_DISC
     g_outImag[tid.xy] = float4(0.0, 0.0, 0.0, wsum / (float)RING_TAPS);   // total weight: lets the fill pass average exactly
 #else
@@ -432,7 +450,11 @@ void main_fill(uint3 tid : SV_DispatchThreadID)
 #endif
     float3 col = f_real.SampleLevel(g_smp, uv, 0.0).rgb;
 #if FILL
+#if FAR_OWN && FIELD
+    const float tile = f_real.Load(int3(tid.xy, 0)).a;
+#else
     const float tile = FieldCoc(f_tile.SampleLevel(g_smp, uv, 0.0));
+#endif
     [branch]
     if (tile > 0.0)
     {
@@ -504,6 +526,12 @@ RWTexture2D<float2>  p_coc    : register(u2, space0);
 // blur amount in front of (x) and behind (y) the focus zone for view distance z, before the CoC -> texel scale g_c2.y
 float2 NearFar(float z)
 {
+#if LENS_COC
+    // frames of a moving-camera photo: the blur of a real lens, so the gap filler keeps its share of the disc size at
+    // every depth. The plugin puts the lens blur at infinity into c1.z and c2.x (see DofConstants.h).
+    const float Fl = 0.5 * (g_c1.y + g_c1.w), c = 1.0 - Fl / max(z, 0.02);
+    return clamp(float2(-c - FOCUS_SHARP, c - FOCUS_SHARP) * g_c1.z, 0.0, g_c2.x);
+#endif
     // The game's focus constants for focus distance F and f-number N: near limit c1.y = 0.8 F, far limit c1.w = 1.2 F,
     // far slope c1.z = 1 / N per metre, near slope c1.x = max(1 / (0.8 F), 1 / N). FOCUS_SHARP replaces the 0.2.
     const float F = 0.5 * (g_c1.y + g_c1.w);   // middle of the sharp zone (autofocus moves both limits a little)
@@ -543,7 +571,15 @@ void main_prep(uint3 tid : SV_DispatchThreadID)
 #if PREP_SPLIT
     // the 4 colour texels in the same order as the depth Gather
     const float4 r = p_colour.GatherRed(p_pt, uv), g = p_colour.GatherGreen(p_pt, uv), b = p_colour.GatherBlue(p_pt, uv);
-    const float4 wf = saturate(farC / EDGE_SOFT);
+    float4 wf = saturate(farC / EDGE_SOFT);
+#if FAR_OWN
+    {
+        // a texel on the edge of a slightly blurred object takes that object only, never a mix with the background
+        const float4 f4 = wf > 0.0 ? farC : 1e6;
+        const float  lo = min(min(f4.x, f4.y), min(f4.z, f4.w));
+        wf *= 1.0 - smoothstep(1.0, 3.0, lo * RADIUS_SCALE) * saturate((farC - lo) * RADIUS_SCALE - 1.0) * (1.0 - smoothstep(0.35, 0.7, lo / max(farC, 1e-4)));
+    }
+#endif
     const float4 wn = saturate(nearC / EDGE_SOFT);
     const float  sf = dot(wf, 1.0), sn = dot(wn, 1.0);
 
@@ -560,13 +596,28 @@ void main_prep(uint3 tid : SV_DispatchThreadID)
             float2 dsz; p_depth.GetDimensions(dsz.x, dsz.y);
             const float2 o = 1.0 / dsz;
             float4 m = wf;
+            float  nearest = farA;                          // smallest blur within one depth texel
             [unroll] for (int k = 0; k < 4; ++k)
             {
                 const float2 d = float2((k & 1) ? 1.0 : -1.0, (k & 2) ? 1.0 : -1.0);
                 const float4 zk = ViewZ(p_depth.GatherRed(p_pt, uv + d * o));
-                m = min(m, saturate(FarC4(zk) / EDGE_SOFT));
+                const float4 ck = FarC4(zk);
+                m = min(m, saturate(ck / EDGE_SOFT));
+                nearest = min(nearest, min(min(ck.x, ck.y), min(ck.z, ck.w)));
             }
+            const float own = farA;
             farA *= min(min(m.x, m.y), min(m.z, m.w));
+#if FAR_OWN
+            // the same next to a much less blurred object: this texel may carry the object's colour
+            {
+                const float e = saturate((own - nearest) * RADIUS_SCALE - 1.0) * (1.0 - smoothstep(0.35, 0.7, nearest / max(own, 1e-4)));
+                float2 csz; p_colour.GetDimensions(csz.x, csz.y);
+                // photo frames have full-resolution depth: there the texel simply counts as part of the object, if that is
+                // visibly blurred itself
+                const float p = dsz.x > csz.x * 0.9 ? smoothstep(1.0, 3.0, nearest * RADIUS_SCALE) : 0.0;
+                farA = lerp(farA * (1.0 - e), lerp(own, nearest, e), p);
+            }
+#endif
         }
 #endif
     }
@@ -676,6 +727,10 @@ float2 CompMask(float z)
     float2 m = float2(pow(abs(farC), 0.0625), pow(abs(nearC), 0.0625));
 #if NO_LEAK
     m = max(m, pow(saturate(float2(farC, nearC) / max(g_c2.x * LEAK_FULL, 1e-6)), 0.0625));
+#endif
+#if FAR_OWN
+    // the blurred layer has half the resolution: below about one of its texels of blur the full picture is the better one
+    m.x = smoothstep(0.4, 1.5, farC * g_c2.y * RADIUS_SCALE);
 #endif
     return m;
 }

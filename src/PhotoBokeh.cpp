@@ -554,11 +554,12 @@ struct Settings
 	bool focusView = false;          // tint what is in focus (only while the CET overlay is open)
 	int photoMode = -1;              // written by the CET part: 1 open, 0 closed, -1 unknown (= always on)
 	bool movingCamera = true;        // Space photos: real lens blur from 25 camera positions
-	float gapFill = 0.42f;           // hidden: our own blur in those photos, as a part of the live blur size
+	float gapFill = 0.6f;            // hidden: our own blur in those photos, as a part of the lens blur size
 	float gapSharp = 4.0f;           // hidden: its sharp_depth
 	float gapGain = -1.0f;           // hidden: its highlight boost, -1 = same as live
 	float gapEdge = -1.0f;           // hidden: its disc edge; soft discs add up to an even one (25 hard ones look like a flower)
 	MvSettings mv;                   // hidden parts only; the rest is filled from the settings above
+	bool lensCoc = false;            // set for photo frames: blur follows a lens instead of the game's curve
 	bool logFrameTime = false;       // hidden: log mean frame time (A/B cost tests)
 };
 
@@ -642,7 +643,7 @@ static bool same_shader_settings(const Settings &a, const Settings &b)
 static Settings photo_settings(Settings s)
 {
 	s.strength *= s.gapFill; s.maxRadius = clampv(s.maxRadius * s.gapFill, 2.0f, 96.0f);
-	s.sharpDepth = s.gapSharp; s.focusView = false; s.discEdge = s.gapEdge;
+	s.sharpDepth = s.gapSharp; s.focusView = false; s.discEdge = s.gapEdge; s.lensCoc = true;
 	if (s.gapGain >= 0) s.highlightGain = s.gapGain;
 	return s;
 }
@@ -659,8 +660,8 @@ static std::string shader_key(const Settings &s, Kind kind)
 		snprintf(b, sizeof b, "g %d %.4f %.4f %.4f %.4f %d %.4f %d %d %d %.3f %.3f %.3f %.3f", s.quality, s.strength, s.maxRadius, s.highlightGain, s.highlightThreshold,
 			s.blades, s.bladeRotation, (int)s.smooth, (int)s.cleanEdges * 10 + s.edgeFix, s.debugView, s.catEye, s.anamorphic, s.discEdge, s.fringe);
 	else
-		snprintf(b, sizeof b, "p %d %.4f %.4f %d %d %d %d %.4f %d", s.quality, s.strength, s.maxRadius, (int)s.smooth, (int)s.cleanEdges * 10 + s.edgeFix, s.prepSplit,
-			s.debugView, s.sharpDepth, (int)s.focusView);
+		snprintf(b, sizeof b, "p %d %.4f %.4f %d %d %d %d %.4f %d%d", s.quality, s.strength, s.maxRadius, (int)s.smooth, (int)s.cleanEdges * 10 + s.edgeFix, s.prepSplit,
+			s.debugView, s.sharpDepth, (int)s.focusView, (int)s.lensCoc);
 	return b;
 }
 
@@ -685,7 +686,7 @@ static ID3DBlob *compile_variant(const std::string &src, const Settings &st, int
 	snprintf(fs, sizeof fs, "%.4f", st.sharpDepth / 100.0f);
 	const D3D_SHADER_MACRO macros[] = {
 		{ "CAT_EYE", ce }, { "ANAMORPHIC", an }, { "DISC_EDGE", de }, { "FRINGE", fr },
-		{ "FOCUS_SHARP", fs }, { "FOCUS_VIEW", st.focusView ? "1" : "0" },
+		{ "FOCUS_SHARP", fs }, { "FOCUS_VIEW", st.focusView ? "1" : "0" }, { "LENS_COC", st.lensCoc ? "1" : "0" },
 		{ "FIELD", f }, { "SAMPLE_COUNT", sc }, { "RADIUS_SCALE", rs }, { "MAX_RADIUS", mr }, { "HL_GAIN", hg },
 		{ "HL_THRESHOLD", ht }, { "BLADES", bl }, { "BLADE_ROT", br }, { "FILL", fi }, { "EDGE_FIX", ef }, { "PREP_SPLIT", ps }, { "DEBUG_VIEW", dv }, { nullptr, nullptr } };
 	ID3DBlob *code = nullptr, *errs = nullptr;

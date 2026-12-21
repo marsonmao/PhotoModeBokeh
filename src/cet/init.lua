@@ -48,7 +48,7 @@ local lastModeCheck = -10
 -- head bone; the eyes sit at a fixed place on it.
 local characters = {}                   -- Photo Mode components seen since Photo Mode opened
 local eyes, lastEyes = {}, -10          -- world positions, x y z x y z ...
-local EYE = { right = 0.031, forward = 0.0, up = 0.0 }
+local EYE = { x = 0.049, y = -0.100, z = 0.033 }   -- metres on the slot's axes: x = up, y = back of the head, z = sideways
 
 local SHAPES = { "Round", "5 blades", "6 blades", "7 blades", "8 blades", "9 blades" }
 local SHAPE_VALUE = { 0, 5, 6, 7, 8, 9 }
@@ -119,7 +119,7 @@ local function readEyes()
             local r, f, u = Quaternion.GetRight(q), Quaternion.GetForward(q), Quaternion.GetUp(q)
             for side = -1, 1, 2 do
                 for _, k in ipairs({ "x", "y", "z" }) do
-                    out[#out + 1] = math.floor((p[k] + r[k] * EYE.right * side + f[k] * EYE.forward + u[k] * EYE.up) * 10000 + 0.5) / 10000
+                    out[#out + 1] = math.floor((p[k] + r[k] * EYE.x + f[k] * EYE.y + u[k] * EYE.z * side) * 10000 + 0.5) / 10000
                 end
             end
         end)
