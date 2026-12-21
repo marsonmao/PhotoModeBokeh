@@ -30,7 +30,7 @@ def check(ok, what):
     global bad; print("ok   " if ok else "FAIL ", what); bad |= not ok
 f(1); check(f(.05) == "", "nothing on the screen in Photo Mode")
 state["photo"] = 1; check("0 / 25" in f(.05), "cover when the photo starts")
-state["photo"] = 13; t = f(.05); check("12 / 25" in t and "hold on" in t, "counts the frames: " + t)
+state["photo"] = 13; t = f(.05); check("12 / 25" in t and "Shaking...hold up" in t, "counts the frames: " + t)
 state["photo"] = 0; check(f(.05) == "", "gone after the photo")
 state["photo"] = 5; f(.05); check(f(16) == "", "never stuck")
 L.execute("events.onOverlayOpen()"); t = f(.05); check("Focus" in t and L.eval("depth") == 0, "panel draws")

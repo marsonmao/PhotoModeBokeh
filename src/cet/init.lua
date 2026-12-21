@@ -209,7 +209,7 @@ local function drawCover()
             ImGui.Text(text)
         end
         local size = h / 1080 * 18 / ImGui.GetFontSize()        -- same size on every screen
-        line("Taking photo, hold on...", h * 0.47, size * 2)
+        line("Shaking...hold up", h * 0.47, size * 2)
         line(string.format("%d / %d", math.min(cover.frames, math.max(0, cover.step - 1)), cover.frames), h * 0.53, size * 1.3)
     end
     ImGui.End()
