@@ -36,7 +36,7 @@ struct R4PluginInfo { R4SemVer sdk; const wchar_t *name; const wchar_t *author; 
 static const wchar_t *kName = L"Photo Mode Bokeh";
 #define PB_VERSION_MAJOR 1
 #define PB_VERSION_MINOR 2
-#define PB_VERSION_PATCH 3
+#define PB_VERSION_PATCH 4
 
 // ------------------------------------------------------------------------------------------------ logging
 static std::wstring g_dir;          // ...\red4ext\plugins\PhotoBokeh\  (trailing slash)
@@ -617,6 +617,8 @@ static Settings load_settings(const std::wstring &path)
 	if (json_num(s, "mv_scale", v)) st.mv.scale = clampv((float)v, 0.0f, 4.0f);
 	if (json_num(s, "mv_white", v)) st.mv.white = clampv((float)v, -1.0f, 100.0f);
 	if (json_num(s, "mv_light", v)) st.mv.light = v != 0;
+	if (json_num(s, "mv_calm", v)) st.mv.calm = v != 0;
+	if (json_num(s, "mv_dump", v)) st.mv.dump = v != 0;
 	if (json_num(s, "mv_total", v)) st.mv.total = clampv((int)v, 1, 100);
 	if (json_num(s, "mv_index", v)) st.mv.index = clampv((int)v, 0, st.mv.total - 1);
 	if (json_num(s, "eye_focus", v)) st.mv.eyeFocus = v != 0;

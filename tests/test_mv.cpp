@@ -170,6 +170,48 @@ int main(int argc, char **argv)
 			printf("      4K cost: add %.1f ms per frame, finish %.0f ms\n", tAdd / 25, tFin); g_mv.catEye = 0; g_mv.fringe = 0; g_run = false;
 		}
 	}
+	// 3b. sparks: white in one or two frames only. Light discs, which several frames see in every pixel, must stay as they are
+	{
+		const int W = 3840, H = 2160; std::vector<uint8_t> src((size_t)W * H * 4); std::vector<float> acc((size_t)W * H * 4), was;
+		AccImage im = {}; im.data = acc.data(); im.rows = W * H / 4; im.pitch = 64; AccEntry e = { &im, 0, 0, 0 }; Acc A = {}; A.entries = &e; A.num = A.cap = 1;
+		uint8_t holder[16]; *(uint8_t **)(holder + 8) = src.data(); o_AccAdd = fake_add; o_AccFinish = fake_finish; g_photoAspect = 16 / 9.f;
+		struct { int x, y; float R, B; } lamp[] = { { 400, 1000, 80, 1 }, { 800, 1000, 80, 4 }, { 1200, 1000, 80, 40 }, { 1600, 1000, 12, 40 }, { 1900, 1000, 5, 40 }, { 2000, 1000, 2.5f, 40 }, { 3300, 300, 80, 4 } };
+		for (float cat : { 0.f, 1.f })
+		{
+			for (int calm = 0; calm < 2; ++calm)
+			{
+				g_mv = {}; g_mv.gap = 0.5f; g_mv.gain = 8; g_mv.catEye = cat; g_mv.calm = calm; g_run = true; std::fill(acc.begin(), acc.end(), 0.f); e.count = 0; double tAdd = 0;
+				for (int n = 0; n < 25; ++n)
+				{
+					memset(src.data(), 60, src.size()); const LensPoint p = lens_point(g_mv, n);
+					for (auto &l : lamp) for (int y = -100; y <= 100; ++y) for (int x = -100; x <= 100; ++x)
+					{
+						const float r = hypotf(x - p.qx * l.R, y - p.qy * l.R) / (l.R * 0.5f); if (r >= 1) continue;
+						const double v = lin_to_srgb(fmin(1.0, srgb_to_lin(60 / 255.0) + l.B * (1 - r * r))); memset(&src[((size_t)(l.y + y) * W + l.x + x) * 4], (int)lround(v * 255), 3);
+					}
+					for (int i = 0; i < 500; ++i) { if (i % 25 == n) memset(&src[((size_t)1800 * W + 100 + i * 7) * 4], 255, 3); if (i % 25 == n || (i + 9) % 25 == n) memset(&src[((size_t)1900 * W + 100 + i * 7) * 4], 255, 3); }
+					const auto t = clk::now(); h_AccAdd(&A, holder); tAdd += ms(t);
+				}
+				const auto t = clk::now(); h_AccFinish(&A, nullptr, nullptr, nullptr); const double tFin = ms(t);
+				double sp[2] = {}; for (int k = 0; k < 2; ++k) for (int i = 0; i < 500; ++i) sp[k] = fmax(sp[k], acc[((size_t)(1800 + 100 * k) * W + 100 + i * 7) * 4] * 255);
+				printf("      sparks %s: on a base of 60, one frame %.0f, two frames %.0f; 4K cost: add %.1f ms per frame, finish %.0f ms\n", calm ? "calmed" : "kept", sp[0], sp[1], tAdd / 25, tFin);
+				if (!calm) { was = acc; continue; }
+				CHECK(sp[0] < 85 && sp[1] < 170, "cat-eye %.0f: sparks calmed", cat);
+				for (auto &l : lamp)
+				{
+					double s0 = 0, s1 = 0, d = 0; int a0 = 0, a1 = 0;
+					for (int y = -100; y <= 100; ++y) for (int x = -100; x <= 100; ++x)
+					{
+						const size_t i = ((size_t)(l.y + y) * W + l.x + x) * 4; const double u = was[i] * 255 - 60, v = acc[i] * 255 - 60; s0 += u; s1 += v; if (hypot(x, y) < l.R * 1.2) d = fmax(d, u - v); a0 += u > 40; a1 += v > 40;
+					}
+					const double centre = fabs(was[((size_t)l.y * W + l.x) * 4] - acc[((size_t)l.y * W + l.x) * 4]) * 255;
+					const double dr = sqrt(a0 / 3.14159) - sqrt(a1 / 3.14159);
+					CHECK(l.R < 8 ? dr < 1 && centre < 1 : s1 > 0.93 * s0 && dr < 0.5, "cat-eye %.0f, lamp %.0fx, disc radius %.0f px: brightness kept %.1f %%, radius -%.1f px, largest change %.0f of 255", cat, l.B, l.R, 100 * s1 / s0, dr, d);
+				}
+			}
+		}
+		g_mv = {}; g_run = false; CHECK(!g_top.px, "memory given back");
+	}
 	// 4. reading the DoF constants through real D3D12 calls
 	{
 		MH_Initialize(); g_mvReady = true; g_run = false; const bool ok = install_d3d12_hooks(); CHECK(ok, "D3D12 hooks");
