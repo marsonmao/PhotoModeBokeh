@@ -79,11 +79,11 @@ int main(int argc, char **argv)
 		const float q[4] = { 0.02f, -0.03f, 0.9f, sqrtf(1 - 0.0004f - 0.0009f - 0.81f) }; memcpy(&v[kOffQuat], q, 16);
 		*F(kOffFov) = 15; *F(kOffAspect) = 16 / 9.f; F(kOffJitter)[0] = F(kOffJitter)[1] = 1;
 		g_enabled = g_gate = g_complete = g_photoSet = true; g_mv.on = true; g_mv.strength = 4.09f; g_mv.maxRadius = 80;
-		g_dofInfo = { 2.62f, 0.686f, 20.3f, 2.0f / 1080, 0.25f }; g_dofAt = GetTickCount64();
+		g_dofInfo = { 2.714f, 0.6857f, 8.64f, 2.0f / 1080, 0.25f }; g_dofAt = GetTickCount64();
 		pb_view_tramp = (void *)back_here;
 		CHECK(stub_check(v.data()) == 1 && !memcmp(pos, home, 12), "normal frame: untouched, registers kept");
 		const float R = lens_radius(g_mv, g_dofInfo, 15); printf("      lens radius %.4f m (hand-tuned in the game test: 0.0335)\n", R);
-		CHECK(fabsf(R - 0.0364f) < 0.001f, "lens radius");
+		CHECK(fabsf(R - 0.0292f) < 0.001f, "lens radius");
 		double worst = 0, farPx = 0, sx = 0, sy = 0; bool regs = true;
 		for (int i = 0; i < 33; ++i)
 		{
@@ -94,7 +94,7 @@ int main(int argc, char **argv)
 			// project points on the optical axis at the focus distance and far away through the moved camera
 			const float x = q[0], y = q[1], z = q[2], w = q[3]; const double r[3] = { 1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w) }, u[3] = { 2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y) };
 			double a = 0, b = 0; for (int k = 0; k < 3; ++k) { const double d = (pos[k] - home[k]) / 131072.0; a += d * r[k]; b += d * u[k]; }
-			const double t = tan(7.5 * 0.01745329252), D = 2.62;
+			const double t = tan(7.5 * 0.01745329252), D = 2.714;
 			const double ex = (-a / (D * t) / (16 / 9.) + F(kOffShift)[0]) * 1920, ey = (-b / (D * t) + F(kOffShift)[1]) * 1080;
 			worst = fmax(worst, hypot(ex, ey)); farPx = fmax(farPx, hypot(F(kOffShift)[0] * 1920, F(kOffShift)[1] * 1080));
 			const LensPoint p = lens_point(g_mv, n); worst = fmax(worst, 1e3 * hypot(a - p.x * R, b - p.y * R)); if (i >= 8) sx += a, sy += b;
@@ -103,7 +103,20 @@ int main(int argc, char **argv)
 		CHECK(worst < 0.1, "focus point stays put: max %.3f px; far background moves up to %.1f px", worst, farPx);
 		CHECK(hypot(sx, sy) / 25 < 0.02 * R * 5, "lens points centred: mean %.5f m", hypot(sx, sy) / 25);
 		F(kOffJitter)[0] = F(kOffJitter)[1] = 1; CHECK(stub_check(v.data()) == 1 && !memcmp(pos, home, 12) && F(kOffShift)[0] == 0 && F(kOffShift)[1] == 0 && !photo_running(), "after the photo: camera exactly restored");
-		g_mv.on = false; F(kOffJitter)[0] = F(kOffJitter)[1] = 0; stub_check(v.data()); CHECK(!memcmp(pos, home, 12) && !photo_running(), "switched off: photo frames untouched"); g_mv.on = true; g_runAt = 0;
+		g_mv.on = false; F(kOffJitter)[0] = F(kOffJitter)[1] = 0; stub_check(v.data()); CHECK(!memcmp(pos, home, 12) && !photo_running(), "switched off: photo frames untouched"); 
+		F(kOffJitter)[0] = -0.8f; F(kOffJitter)[1] = 0.8f; stub_check(v.data()); g_mv.on = true; F(kOffJitter)[0] = F(kOffJitter)[1] = 0; g_dofAt = GetTickCount64(); stub_check(v.data()); CHECK(photo_running() && memcmp(pos, home, 12), "on again right after a photo without it");
+		F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); CHECK(!memcmp(pos, home, 12), "camera restored again");
+	}
+	// 2b. focus on the eyes
+	{
+		const float q[4] = { 0, 0, 0, 1 }; const int pos[3] = { 0, 0, 0 }; MvSettings s; DofInfo d = { 2.714f, 0.6857f, 8.64f, 2.0f / 1080, 0.25f }; int eye;   // camera looks along +y
+		auto set = [&](std::initializer_list<double> e) { int i = 0; for (double v : e) s.eyes[i / 3][i % 3] = v, ++i; s.eyeNum = i / 3; };
+		auto go = [&] { return photo_focus(s, d, pos, q, 15, 16 / 9.f, eye); };
+		CHECK(go() == 2.714f && eye == -1, "no eyes: the game's focus");
+		set({ -0.03, 2.66, 0, 0.03, 2.62, 0 }); CHECK(fabsf(go() - 2.62f) < 1e-5f && eye == 1, "nearest eye");
+		set({ 0, 1.9, 0 }); CHECK(go() == 2.714f, "eye that is blurred in the live view: ignored");
+		set({ 0.8, 2.62, 0 }); CHECK(go() == 2.714f, "eye outside the frame: ignored"); set({ 0, -2.62, 0 }); CHECK(go() == 2.714f, "eye behind the camera: ignored");
+		set({ 0, 2.62, 0 }); s.eyeFocus = false; CHECK(go() == 2.714f, "switched off");
 	}
 	// 3. averaging light
 	{
@@ -136,17 +149,16 @@ int main(int argc, char **argv)
 		ID3D12Resource *up = nullptr; dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, __uuidof(ID3D12Resource), (void **)&up);
 		D3D12_HEAP_DESC hd = {}; hd.SizeInBytes = 65536; hd.Properties = hp; hd.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS; ID3D12Heap *hh = nullptr; dev->CreateHeap(&hd, __uuidof(ID3D12Heap), (void **)&hh);
 		ID3D12Resource *up2 = nullptr; dev->CreatePlacedResource(hh, 0, &d, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, __uuidof(ID3D12Resource), (void **)&up2);
-		CHECK(up && up2 && g_uploads.size() == 2, "upload buffers tracked: %zu", g_uploads.size());
-		const float c[14] = { 1 / 1920.f, 1 / 1088.f, 0, 0, .4771f, 2.096f, .25f, 3.144f, .686f, 20.3f, 0, 0, 1, 1080 / 1088.f };
-		void *m = nullptr; up2->Map(0, nullptr, &m); memcpy((uint8_t *)m + 512, c, sizeof c);
-		D3D12_ROOT_PARAMETER rp[2] = {}; rp[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV; rp[0].Descriptor.ShaderRegister = 6; rp[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS; rp[1].Constants.ShaderRegister = 7; rp[1].Constants.Num32BitValues = 14;
-		D3D12_ROOT_SIGNATURE_DESC rd = {}; rd.NumParameters = 2; rd.pParameters = rp; ID3DBlob *bl = nullptr, *er = nullptr; auto ser = (PFN_D3D12_SERIALIZE_ROOT_SIGNATURE)GetProcAddress(GetModuleHandleW(L"d3d12.dll"), "D3D12SerializeRootSignature"); ser(&rd, D3D_ROOT_SIGNATURE_VERSION_1, &bl, &er);
-		ID3D12RootSignature *rs = nullptr; dev->CreateRootSignature(0, bl->GetBufferPointer(), bl->GetBufferSize(), __uuidof(ID3D12RootSignature), (void **)&rs);
-		ID3D12CommandAllocator *al = nullptr; ID3D12GraphicsCommandList *cl = nullptr; dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, __uuidof(ID3D12CommandAllocator), (void **)&al); dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, al, nullptr, __uuidof(ID3D12GraphicsCommandList), (void **)&cl);
-		cl->SetComputeRootSignature(rs); g_dofInfo = {}; cl->SetComputeRootConstantBufferView(0, up2->GetGPUVirtualAddress() + 512); read_dof_constants();
-		CHECK(fabsf(g_dofInfo.focus - 2.62f) < 0.001f && fabsf(g_dofInfo.ndcPerTexel - 2 / 1080.f) < 1e-6f, "constants from a root buffer: focus %.3f", g_dofInfo.focus);
-		memset(tl_cbv, 0, sizeof tl_cbv); g_dofInfo = {}; cl->SetComputeRoot32BitConstants(1, 14, c, 0); read_dof_constants(); CHECK(fabsf(g_dofInfo.focus - 2.62f) < 0.001f, "constants from root constants: focus %.3f", g_dofInfo.focus);
-		cl->Close(); cl->Release(); al->Release(); up2->Release(); hh->Release(); up->Release(); CHECK(g_uploads.empty(), "freed buffers forgotten");
+		void *m0 = nullptr; up->Map(0, nullptr, &m0); void *m = nullptr; up2->Map(0, nullptr, &m); up2->Map(0, nullptr, &m); CHECK(up && up2 && g_uploads.size() == 2, "mapped buffers tracked: %zu", g_uploads.size());
+		const float c[14] = { 1 / 1920.f, 1 / 1088.f, 0, 0, .33963f, 2.94437f, .25f, 4.26919f, .66428f, 8.64f, 0, 0, 1, 1080 / 1088.f };
+		memcpy((uint8_t *)m + 512, c, sizeof c);
+		D3D12_DESCRIPTOR_HEAP_DESC dh = {}; dh.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV; dh.NumDescriptors = 4; ID3D12DescriptorHeap *dhp = nullptr; dev->CreateDescriptorHeap(&dh, __uuidof(ID3D12DescriptorHeap), (void **)&dhp);
+		D3D12_CONSTANT_BUFFER_VIEW_DESC cv = { up2->GetGPUVirtualAddress() + 512, 256 }, other = { up->GetGPUVirtualAddress(), 256 }; const auto hnd = dhp->GetCPUDescriptorHandleForHeapStart();
+		g_dofInfo = {}; dev->CreateConstantBufferView(&cv, hnd); for (int i = 0; i < 5; ++i) dev->CreateConstantBufferView(&other, hnd); read_dof_constants();
+		CHECK(fabsf(g_dofInfo.focus - 3.6068f) < 0.001f && fabsf(g_dofInfo.ndcPerTexel - 2 / 1080.f) < 1e-6f, "constants from the pass's buffer view: focus %.3f", g_dofInfo.focus); 
+		g_run = true; g_photoFocus = 3.0f; dev->CreateConstantBufferView(&cv, hnd); read_dof_constants(); float c2[14]; memcpy(c2, (uint8_t *)m + 512, sizeof c2); g_run = false; g_photoFocus = 0;
+		CHECK(fabsf(c2[5] - 2.4f) < 1e-5f && fabsf(c2[7] - 3.6f) < 1e-5f && fabsf(c2[4] - 1 / 2.4f) < 1e-5f && c2[6] == c[6] && !memcmp(c2 + 8, c + 8, 24) && !memcmp(c2, c, 16) && fabsf(g_dofInfo.focus - 3.6068f) < 0.001f, "photo focus written into the pass's constants, live value kept"); dhp->Release();
+		up->Unmap(0, nullptr); CHECK(g_uploads.size() == 1, "unmapped buffer forgotten"); up2->Release(); hh->Release(); up->Release(); CHECK(g_uploads.empty(), "freed buffers forgotten");
 		MH_DisableHook(MH_ALL_HOOKS);
 	}
 	// 5. both shader sets compile

@@ -19,15 +19,21 @@ struct MvSettings
 	float white = -1.0f;       // hidden: how bright a clipped white counts (-1 = from the highlight boost)
 	int total = 1, index = 0;  // hidden: photo `index` of a set of `total` that together cover total x 25 lens points (reference shots)
 	bool light = true;         // hidden: 0 = the game's own averaging
+	float sharpDepth = 20;     // percent of the focus distance the live view keeps sharp
+	bool eyeFocus = true;      // focus the photo on the eyes when the live view shows them sharp
+	int eyeNum = 0; double eyes[16][3] = {};   // world positions, written by the CET part
 };
 static std::mutex g_mvMx;                          // guards g_mv, g_dofInfo and the view table
 static MvSettings g_mv;
 static DofInfo g_dofInfo = {};
 static ULONGLONG g_dofAt = 0;
+extern std::atomic<int> g_focusSet;
+static float g_photoFocus = 0;                     // focus distance of the running photo, 0 = no photo
 static std::atomic<bool> g_mvReady{ false };       // hooks in place
 
+constexpr ULONGLONG kPhotoGap = 60000;             // the game can stall for 8 s between the warm-up and the 25 frames
 static std::atomic<ULONGLONG> g_photoAt{ 0 };      // time of the last moved photo frame, 0 = none
-static bool photo_running() { const ULONGLONG t = g_photoAt.load(std::memory_order_relaxed); return t && GetTickCount64() - t < 5000; }
+static bool photo_running() { const ULONGLONG t = g_photoAt.load(std::memory_order_relaxed); return t && GetTickCount64() - t < kPhotoGap; }
 
 constexpr int kFrames = 25;
 
@@ -67,14 +73,38 @@ static void lens_weights(const MvSettings &s, int n, float w[3])
 		w[c] = (float)(own * kFrames / sum);
 	}
 }
-// lens radius in metres: far background gets the same disc size as in the live view
+// Lens radius in metres. The live blur grows with depth and then stops at a maximum; a lens keeps growing up to
+// infinity. The two are matched at the depth where the live blur reaches its maximum (but not nearer than twice the
+// focus distance, or far discs would get more than twice as big). See NearFar in the shader for the live curve.
 static float lens_radius(const MvSettings &s, const DofInfo &d, float fovDeg)
 {
-	const float t = d.focus - 1.0f, mix = t < 0 ? 0 : t > 1 ? 1 : t;                       // see NearFar in the shader
-	const float close = 5.0f * d.farSlope < d.coc ? 5.0f * d.farSlope : d.coc;
-	float r = (close + (d.coc - close) * mix) * d.scale * s.strength;
-	if (r > s.maxRadius) r = s.maxRadius;
-	return r * d.ndcPerTexel * d.focus * tanf(fovDeg * 0.5f * 0.01745329252f) * s.scale;
+	const float F = d.focus, t = F - 1.0f, mix = t < 0 ? 0 : t > 1 ? 1 : t;
+	auto at = [&](float depth) { const float part = 1.0f - F / depth; return d.coc / (part > 0.5f ? part : 0.5f); };
+	const float wide = at(1.2f * F + d.coc / d.farSlope);
+	const float lens = 5.0f * d.farSlope, close = lens > d.coc ? at(1.2f * F / (1.0f - d.coc / lens)) : lens;
+	float r = (close + (wide - close) * mix) * d.scale * s.strength, cap = s.maxRadius * 2.0f;
+	if (r > cap) r = cap;
+	return r * d.ndcPerTexel * F * tanf(fovDeg * 0.5f * 0.01745329252f) * s.scale;
+}
+
+// The live view keeps a wide zone sharp, a lens only one distance. If eyes are in the frame and sharp in the live view,
+// the photo focuses on the nearest one; otherwise on the game's focus distance.
+static float photo_focus(const MvSettings &s, const DofInfo &d, const int pos[3], const float q[4], float fovDeg, float aspect, int &eye)
+{
+	eye = -1; float best = d.focus;
+	if (!s.eyeFocus) return best;
+	const double x = q[0], y = q[1], z = q[2], w = q[3];
+	const double r[3] = { 1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w) }, u[3] = { 2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y) };
+	const double f[3] = { 2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w) };
+	const double t = tan(fovDeg * 0.5 * 0.01745329252), zone = s.sharpDepth * 0.01;
+	for (int i = 0; i < s.eyeNum; ++i)
+	{
+		double a = 0, b = 0, c = 0;
+		for (int k = 0; k < 3; ++k) { const double v = s.eyes[i][k] - pos[k] / 131072.0; a += v * r[k]; b += v * u[k]; c += v * f[k]; }
+		if (c < 0.05 || fabs(b) > c * t || fabs(a) > c * t * aspect || c < d.focus * (1 - zone) || c > d.focus * (1 + zone)) continue;
+		if (eye < 0 || c < best) { best = (float)c; eye = i; }
+	}
+	return best;
 }
 
 // ---------------------------------------------------------------- 1. view update
@@ -82,7 +112,7 @@ struct ViewState { uint8_t *view; int org[3], last[3]; float orgShift[2], lastSh
 static ViewState g_views[8];                       // views we moved (view == nullptr: free)
 static bool g_run = false;                         // decided once per photo
 static ULONGLONG g_runAt = 0;
-static int g_runFrames = 0;
+static int g_runFrames = 0, g_lastSample = 0;
 constexpr int kOffPos = 0x2c50, kOffQuat = 0x2c60, kOffFov = 0x2c70, kOffAspect = 0x2c78, kOffShift = 0x2c80, kOffJitter = 0x25c8;
 
 // sample index 0..24 from the frame's sub-pixel offset (5 x 5 grid, 0.2 px steps), -1 = not a photo frame ((1,1) = none)
@@ -113,20 +143,24 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 	const ULONGLONG now = GetTickCount64();
 	if (n < 0)
 	{
-		if (!s) return;
-		s->view = nullptr;
-		bool any = false; for (auto &e : g_views) any |= e.view != nullptr;
+		// the photo is over when its views render normally again, or when any view does and no photo frame came for a while
+		if (s) s->view = nullptr;
+		else if (now - g_runAt < 3000) return;
+		bool any = false; if (s) for (auto &e : g_views) any |= e.view != nullptr;
 		if (!any)
 		{
 			g_photoAt = 0;
-			if (g_run) logf("moving camera: photo done, %d frame updates", g_runFrames);
-			g_run = false; g_runAt = 0;
+			if (g_run) logf("moving camera: photo done, %d frame updates, focus set in %d passes", g_runFrames, g_focusSet.exchange(0));
+			for (auto &e : g_views) e.view = nullptr;
+			g_run = false; g_runAt = 0; g_photoFocus = 0;
 		}
 		return;
 	}
-	if (now - g_runAt > 5000)                                                  // first frame of a photo
+	const bool newPhoto = n == 0 && g_lastSample > 0;                          // samples count up from 0
+	g_lastSample = n;
+	if (now - g_runAt > kPhotoGap || newPhoto)                                                 // first frame of a photo
 	{
-		g_runFrames = 0;
+		g_runFrames = 0; g_photoFocus = 0;
 		const bool fresh = g_dofAt && now - g_dofAt < 3000;
 		g_run = g_mv.on && active() && g_photoSet.load(std::memory_order_acquire) && fresh;
 		if (g_mv.on) logf("moving camera: photo starts, %s (mod active %d, photo shaders %d, focus known %d)", g_run ? "on" : "off", (int)active(), (int)g_photoSet.load(), (int)fresh);
@@ -140,15 +174,21 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 	const float norm = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
 	if (!(fov > 0.5f && fov < 170.0f && aspect > 0.2f && aspect < 8.0f && fabsf(norm - 1.0f) < 0.01f)) { s->view = nullptr; g_run = false; logf("moving camera: unexpected camera data, skipped"); return; }
 	const LensPoint p = lens_point(g_mv, n);
-	const float R = lens_radius(g_mv, g_dofInfo, fov), a = p.x * R, b = p.y * R;
+	if (!g_photoFocus)
+	{
+		int eye; g_photoFocus = photo_focus(g_mv, g_dofInfo, s->org, q, fov, aspect, eye);
+		logf("moving camera: focus %.3f m%s (game %.3f m, %d eyes known)", g_photoFocus, eye < 0 ? "" : " on an eye", g_dofInfo.focus, g_mv.eyeNum);
+	}
+	// same disc size as with the game's focus distance
+	const float F = g_photoFocus, R = lens_radius(g_mv, g_dofInfo, fov) * F / g_dofInfo.focus, a = p.x * R, b = p.y * R;
 	const float x = q[0], y = q[1], z = q[2], w = q[3];
 	const float right[3] = { 1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w) };
 	const float up[3] = { 2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y) };
 	for (int i = 0; i < 3; ++i) pos[i] = s->org[i] + (int)lroundf((right[i] * a + up[i] * b) * 131072.0f);
-	const float k = 1.0f / (tanf(fov * 0.5f * 0.01745329252f) * g_dofInfo.focus);
+	const float k = 1.0f / (tanf(fov * 0.5f * 0.01745329252f) * F);
 	shift[0] = s->orgShift[0] + a * k / aspect; shift[1] = s->orgShift[1] + b * k;
 	memcpy(s->last, pos, 12); memcpy(s->lastShift, shift, 8);
-	if (!g_runFrames++) logf("moving camera: focus %.3f m, lens radius %.4f m, FOV %.1f, view %p", g_dofInfo.focus, R, fov, v);
+	if (!g_runFrames++) logf("moving camera: lens radius %.4f m, FOV %.1f, view %p", R, fov, v);
 	g_photoAt = now;
 }
 

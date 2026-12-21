@@ -506,7 +506,7 @@ float2 NearFar(float z)
 {
     // The game's focus constants for focus distance F and f-number N: near limit c1.y = 0.8 F, far limit c1.w = 1.2 F,
     // far slope c1.z = 1 / N per metre, near slope c1.x = max(1 / (0.8 F), 1 / N). FOCUS_SHARP replaces the 0.2.
-    const float F = g_c1.w / 1.2;
+    const float F = 0.5 * (g_c1.y + g_c1.w);   // middle of the sharp zone (autofocus moves both limits a little)
     const float n0 = F * (1.0 - FOCUS_SHARP), f0 = F * (1.0 + FOCUS_SHARP);
     // A slope per metre leaves close-ups almost flat: below 2 m ease into a real lens, where blur grows with
     // (z - F) / z. The factor 5 matches the game's own far blur at 2.7 m, f/4.

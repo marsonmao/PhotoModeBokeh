@@ -410,6 +410,7 @@ static void STDMETHODCALLTYPE h_SetPSO(ID3D12GraphicsCommandList *cl, ID3D12Pipe
 	if (pso)
 		for (int t = 0; t < kNumTargets; ++t)
 			if (g_slots[t].orig.load(std::memory_order_relaxed) == pso) { tl_target = t; break; }
+	if (tl_target >= 0 && photo_running()) read_dof_constants();                // every pass of a photo frame gets the photo's focus
 	if (pso && active())
 	{
 		for (int t = 0; t < kNumTargets; ++t)
@@ -510,7 +511,7 @@ static bool install_d3d12_hooks()
 	{
 		ok &= hook(vfunc(cl, 25), (void *)h_SetPSO, (void **)&o_SetPSO, "ID3D12GraphicsCommandList::SetPipelineState");
 		hook(vfunc(cl, 14), (void *)h_Dispatch, (void **)&o_Dispatch, "ID3D12GraphicsCommandList::Dispatch");
-		if (g_mvReady) install_constant_hooks(dev, cl);
+		if (g_mvReady) install_constant_hooks(dev);
 		cl->Close();
 		// compute queues use the same command-list class; check and log just in case
 		ID3D12CommandAllocator *calloc = nullptr; ID3D12GraphicsCommandList *ccl = nullptr;
@@ -553,9 +554,10 @@ struct Settings
 	bool focusView = false;          // tint what is in focus (only while the CET overlay is open)
 	int photoMode = -1;              // written by the CET part: 1 open, 0 closed, -1 unknown (= always on)
 	bool movingCamera = true;        // Space photos: real lens blur from 25 camera positions
-	float gapFill = 0.2f;            // hidden: our own blur in those photos, as a part of the live blur size
+	float gapFill = 0.42f;           // hidden: our own blur in those photos, as a part of the live blur size
 	float gapSharp = 4.0f;           // hidden: its sharp_depth
 	float gapGain = -1.0f;           // hidden: its highlight boost, -1 = same as live
+	float gapEdge = -1.0f;           // hidden: its disc edge; soft discs add up to an even one (25 hard ones look like a flower)
 	MvSettings mv;                   // hidden parts only; the rest is filled from the settings above
 	bool logFrameTime = false;       // hidden: log mean frame time (A/B cost tests)
 };
@@ -608,11 +610,20 @@ static Settings load_settings(const std::wstring &path)
 	if (json_num(s, "gap_fill", v)) st.gapFill = clampv((float)v, 0.0f, 1.0f);
 	if (json_num(s, "gap_sharp", v)) st.gapSharp = clampv((float)v, 0.0f, 90.0f);
 	if (json_num(s, "gap_gain", v)) st.gapGain = clampv((float)v, -1.0f, 16.0f);
+	if (json_num(s, "gap_edge", v)) st.gapEdge = clampv((float)v, -1.0f, 1.0f);
 	if (json_num(s, "mv_scale", v)) st.mv.scale = clampv((float)v, 0.0f, 4.0f);
 	if (json_num(s, "mv_white", v)) st.mv.white = clampv((float)v, -1.0f, 100.0f);
 	if (json_num(s, "mv_light", v)) st.mv.light = v != 0;
 	if (json_num(s, "mv_total", v)) st.mv.total = clampv((int)v, 1, 100);
 	if (json_num(s, "mv_index", v)) st.mv.index = clampv((int)v, 0, st.mv.total - 1);
+	if (json_num(s, "eye_focus", v)) st.mv.eyeFocus = v != 0;
+	if (size_t p = s.find("\"eyes\""); p != std::string::npos && (p = s.find('[', p)) != std::string::npos)
+	{
+		double e[48]; int n = 0; const char *c = s.c_str() + p + 1; char *end;
+		while (n < 48) { e[n] = strtod(c, &end); if (end == c) break; ++n; for (c = end; *c == ',' || *c == ' '; ++c) {} }
+		st.mv.eyeNum = n / 3; memcpy(st.mv.eyes, e, sizeof(double) * 3 * st.mv.eyeNum);
+	}
+	st.mv.sharpDepth = st.sharpDepth;
 	st.mv.on = st.movingCamera; st.mv.strength = st.strength; st.mv.maxRadius = st.maxRadius; st.mv.gain = st.highlightGain;
 	st.mv.blades = st.blades; st.mv.bladeRot = st.bladeRotation; st.mv.anamorphic = st.anamorphic; st.mv.discEdge = st.discEdge; st.mv.fringe = st.fringe;
 	return st;
@@ -631,7 +642,7 @@ static bool same_shader_settings(const Settings &a, const Settings &b)
 static Settings photo_settings(Settings s)
 {
 	s.strength *= s.gapFill; s.maxRadius = clampv(s.maxRadius * s.gapFill, 2.0f, 96.0f);
-	s.sharpDepth = s.gapSharp; s.focusView = false;
+	s.sharpDepth = s.gapSharp; s.focusView = false; s.discEdge = s.gapEdge;
 	if (s.gapGain >= 0) s.highlightGain = s.gapGain;
 	return s;
 }

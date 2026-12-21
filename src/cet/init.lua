@@ -18,6 +18,7 @@ local DEFAULTS = {
     fringe = 0.0,               -- 0..1, colour fringe on the discs
     sharp_depth = 20,           -- percent of the focus distance that stays fully sharp on each side (20 = vanilla)
     moving_camera = true,       -- Space photos: real lens blur from 25 camera positions
+    eye_focus = true,           -- those photos focus on the eyes when the live view shows them sharp
 }
 
 -- looks only: focus and quality stay as they are
@@ -43,6 +44,12 @@ local focusView = false                 -- tints what is in focus, only while th
 local photoMode = false                 -- the plugin replaces the blur only while Photo Mode is open
 local lastModeCheck = -10
 
+-- Eyes of the photo characters, for the focus of Space photos. The game has no eye position, but it has a slot on the
+-- head bone; the eyes sit at a fixed place on it.
+local characters = {}                   -- Photo Mode components seen since Photo Mode opened
+local eyes, lastEyes = {}, -10          -- world positions, x y z x y z ...
+local EYE = { right = 0.031, forward = 0.0, up = 0.0 }
+
 local SHAPES = { "Round", "5 blades", "6 blades", "7 blades", "8 blades", "9 blades" }
 local SHAPE_VALUE = { 0, 5, 6, 7, 8, 9 }
 local QUALITIES = { "Fast (48)", "Normal (96)", "High (128)" }
@@ -64,7 +71,7 @@ local function load()
             for k, v in pairs(data) do
                 if DEFAULTS[k] == nil or type(v) == type(DEFAULTS[k]) then S[k] = v end   -- unknown keys kept (test switches)
             end
-            S.photo_mode, S.focus_view = nil, nil   -- live state, never restored
+            S.photo_mode, S.focus_view, S.eyes = nil, nil, nil   -- live state, never restored
         end
     end
 end
@@ -76,6 +83,7 @@ local function save()
         for k, v in pairs(S) do out[k] = v end
         out.photo_mode = photoMode
         out.focus_view = focusView and overlayOpen
+        if #eyes > 0 then out.eyes = eyes end
         f:write(json.encode(out))
         f:close()
     end
@@ -100,9 +108,36 @@ local FOCUS_ATTRIBUTE = 3
 local FOCUS_MIN = 0.1
 local focusItem = nil                   -- the slider's menu row while Photo Mode is open
 
+local function readEyes()
+    local out = {}
+    for _, component in ipairs(characters) do
+        pcall(function()
+            local slots = component.fakePuppet:FindComponentByName("Item_Attachment_Slot")
+            local found, head = slots:GetSlotTransform("Head")
+            if not found then return end
+            local p, q = WorldPosition.ToVector4(WorldTransform.GetWorldPosition(head)), WorldTransform.GetOrientation(head)
+            local r, f, u = Quaternion.GetRight(q), Quaternion.GetForward(q), Quaternion.GetUp(q)
+            for side = -1, 1, 2 do
+                for _, k in ipairs({ "x", "y", "z" }) do
+                    out[#out + 1] = math.floor((p[k] + r[k] * EYE.right * side + f[k] * EYE.forward + u[k] * EYE.up) * 10000 + 0.5) / 10000
+                end
+            end
+        end)
+        if #out >= 48 then break end
+    end
+    local moved = #out ~= #eyes
+    for i = 1, #out do moved = moved or math.abs(out[i] - eyes[i]) > 0.001 end
+    if moved then eyes = out; dirty = true end
+end
+
 registerForEvent("onInit", function()
     load()
     save()   -- writes defaults on first run; the plugin picks the file up
+
+    ObserveAfter("PhotoModePlayerEntityComponent", "SetupInventory", function(component)
+        for _, c in ipairs(characters) do if c == component then return end end
+        characters[#characters + 1] = component
+    end)
 
     Override("gameuiPhotoModeMenuController", "OnSetupScrollBar",
         function(this, attribute, start, lo, hi, step, display, wrapped)
@@ -136,10 +171,11 @@ registerForEvent("onUpdate", function(dt)
         local on = inPhotoMode()
         if on ~= photoMode then
             photoMode = on
-            if not on then focusItem = nil end
+            if not on then focusItem = nil; characters, eyes = {}, {} end
             save()
         end
     end
+    if photoMode and S.moving_camera and S.eye_focus and os.clock() - lastEyes > 0.2 then lastEyes = os.clock(); readEyes() end
     if focusItem and photoMode and not pcall(speedUpFocus, dt) then focusItem = nil end
     -- throttle saves while a slider is dragged (the plugin rebuilds on every save)
     if dirty and os.clock() - lastSave > 0.15 then save() end
@@ -206,6 +242,7 @@ local HINTS = {
     focus_view  = "Shows in green what is in focus.\nOnly visible while this overlay is open, so it never ends up in a photo.",
     quality     = "Samples per pixel. Higher = smoother discs, slightly slower.\nFast is fine for framing; Normal or High for the final shot.",
     moving_camera = "Space photos only: the camera moves a few centimetres between the 25 frames of a photo, like light\nthrough a real lens. Cleaner hair and edges, no extra photo time. The live view stays the same.",
+    eye_focus   = "A real lens is sharp at one distance only. When eyes are sharp in the live view, the photo focuses\non the nearest one. Otherwise, or when this is off, it uses Photo Mode's focus distance.",
     smooth      = "Fills discs so they look solid instead of grainy.\nLeave on; off gives slightly crisper but speckled discs.",
     clean_edges = "Stops sharp subjects leaking a pale ghost outline into the blurred background.\nVanilla has this flaw too.",
 }
@@ -237,6 +274,9 @@ registerForEvent("onDraw", function()
         focusView, c = ImGui.Checkbox("Show what is in focus", focusView); changed(c); help(HINTS.focus_view)
 
         S.moving_camera, c = ImGui.Checkbox("Real lens blur in Space photos", S.moving_camera); changed(c); help(HINTS.moving_camera)
+        if S.moving_camera then
+            S.eye_focus, c = ImGui.Checkbox("Focus those photos on the eyes", S.eye_focus); changed(c); help(HINTS.eye_focus)
+        end
 
         -- look of the light discs
         ImGui.Spacing()
