@@ -36,7 +36,7 @@ struct R4PluginInfo { R4SemVer sdk; const wchar_t *name; const wchar_t *author; 
 static const wchar_t *kName = L"Photo Mode Bokeh";
 #define PB_VERSION_MAJOR 1
 #define PB_VERSION_MINOR 2
-#define PB_VERSION_PATCH 4
+#define PB_VERSION_PATCH 5
 
 // ------------------------------------------------------------------------------------------------ logging
 static std::wstring g_dir;          // ...\red4ext\plugins\PhotoBokeh\  (trailing slash)
@@ -715,8 +715,8 @@ static void write_status(const char *state, int hooked, double ms, const std::st
 	if (!f) return;
 	std::string e;
 	for (char c : err.substr(0, 300)) { if (c == '"' || c == '\\') e += '\\'; if (c == '\n' || c == '\r') c = ' '; e += c; }
-	fprintf(f, "{\"version\":\"%d.%d.%d\",\"state\":\"%s\",\"passes_found\":%d,\"compile_ms\":%.0f,\"error\":\"%s\"}\n",
-		PB_VERSION_MAJOR, PB_VERSION_MINOR, PB_VERSION_PATCH, state, hooked, ms, e.c_str());
+	fprintf(f, "{\"version\":\"%d.%d.%d\",\"state\":\"%s\",\"passes_found\":%d,\"compile_ms\":%.0f,\"photo\":%d,\"photo_frames\":%d,\"error\":\"%s\"}\n",
+		PB_VERSION_MAJOR, PB_VERSION_MINOR, PB_VERSION_PATCH, state, hooked, ms, photo_running() ? g_photoStep.load() : 0, kFrames, e.c_str());
 	fclose(f);
 }
 
@@ -733,6 +733,7 @@ static std::thread g_worker;
 
 static void worker()
 {
+	int shownStep = 0;
 	const std::wstring settingsPath = g_cetDir + L"settings.json";
 	const std::wstring shaderPath = g_dir + L"PhotoBokeh.hlsl";
 	FILETIME lastSettings = {}, lastShader = {};
@@ -888,7 +889,9 @@ static void worker()
 			g_retired.front().pso->Release();
 			g_retired.pop_front();
 		}
-		Sleep(100);
+		const int step = g_photoStep;
+		if (step != shownStep) { shownStep = step; write_status(state_text(), g_shaders, 0, ""); }
+		WaitForSingleObject(g_wake, 100);
 	}
 }
 

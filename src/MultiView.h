@@ -47,6 +47,11 @@ static bool photo_running() { const ULONGLONG t = g_photoAt.load(std::memory_ord
 
 constexpr int kFrames = 25;
 
+// how far the photo is, for the panel's cover: 0 = no photo, 1 = started, 2.. = frames averaged + 1
+static std::atomic<int> g_photoStep{ 0 };
+static HANDLE g_wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);           // the worker thread passes it on
+static void photo_step(int n) { if (g_photoStep.exchange(n) != n) SetEvent(g_wake); }
+
 // ---------------------------------------------------------------- lens points
 struct LensPoint { float x, y, l, qx, qy; };       // offset on the lens (x right, y up, radius 1), radius before shaping; q = where this
                                                    // point's light lands in a background disc, before shaping (y down, as in the shader)
@@ -245,7 +250,7 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 		bool any = false; if (s) for (auto &e : g_views) any |= e.view != nullptr;
 		if (!any)
 		{
-			g_photoAt = 0;
+			g_photoAt = 0; photo_step(0);
 			if (g_run) logf("moving camera: photo done, %d frame updates, focus set in %d passes; passes before each frame:%s, after %d", g_runFrames, g_focusSet.exchange(0), g_frames.log, g_frames.passes);
 			for (auto &e : g_views) e.view = nullptr;
 			g_run = false; g_runAt = 0; g_photoFocus = 0;
@@ -292,6 +297,7 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 		f.passes = 0;
 	}
 	memcpy(s->last, pos, 12); memcpy(s->lastShift, shift, 8);
+	if (!g_runFrames) photo_step(1);
 	if (!g_runFrames++) logf("moving camera: lens radius %.4f m, FOV %.1f, view %p", R, fov, v);
 	g_photoAt = now;
 }
@@ -577,7 +583,7 @@ static bool h_AccAdd(Acc *acc, void *src)
 	else acc_add(e.img->data, pic, (size_t)e.img->rows * e.img->pitch / 16, g_accLut);
 	if (g_top.px && e.count < 32) { top_add(pic, (int)e.count, g_curve, g_top.W, g_top.H); memcpy(g_top.w[e.count], w, sizeof w); if (g_cat.on) g_top.cat.push_back(g); }
 	if (g_accSet.dump && e.count < kFrames) dump_frame(pic, (size_t)e.img->rows * e.img->pitch / 4, (int)e.count);
-	++e.count; g_accTrack.count = e.count;
+	++e.count; g_accTrack.count = e.count; photo_step((int)e.count + 1);
 	return true;
 }
 

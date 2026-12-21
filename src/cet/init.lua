@@ -19,6 +19,7 @@ local DEFAULTS = {
     sharp_depth = 20,           -- percent of the focus distance that stays fully sharp on each side at aperture 16; aperture scales it
     moving_camera = true,       -- Space photos: real lens blur from 25 camera positions
     eye_focus = true,           -- autofocus goes to the nearest eye
+    photo_cover = true,         -- dark screen with a text while a Space photo moves the camera
 }
 
 -- looks only: focus and quality stay as they are
@@ -177,6 +178,45 @@ local function inPhotoMode()
     return ok and on == true
 end
 
+-- While a Space photo is taken the game shows all 25 camera positions, which looks like a shaking camera. A dark screen covers
+-- that. CET draws on the finished picture on the screen, not in the frames the photo is made of.
+local cover = { step = 0, frames = 25, since = 0, read = -10 }
+local function readCover()
+    cover.read = os.clock()
+    local f = io.open("status.json", "r")
+    if not f then return end
+    local ok, data = pcall(function() return json.decode(f:read("*a")) end)
+    f:close()
+    if not ok or type(data) ~= "table" then return end          -- the plugin is writing it right now
+    local step = tonumber(data.photo) or 0
+    if step ~= cover.step then cover.step, cover.since = step, os.clock() end
+    cover.frames = tonumber(data.photo_frames) or 25
+end
+
+local function drawCover()
+    if cover.step == 0 or os.clock() - cover.since > 15 then return end     -- never stay stuck on the screen
+    local w, h = GetDisplayResolution()
+    ImGui.SetNextWindowPos(0, 0)
+    ImGui.SetNextWindowSize(w, h)
+    ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 0)
+    ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 0)
+    ImGui.PushStyleColor(ImGuiCol.WindowBg, 0.02, 0.02, 0.03, 0.95)
+    if ImGui.Begin("##PhotoBokehCover", ImGuiWindowFlags.NoDecoration + ImGuiWindowFlags.NoInputs + ImGuiWindowFlags.NoSavedSettings + ImGuiWindowFlags.NoMove) then
+        local function line(text, y, scale)
+            ImGui.SetWindowFontScale(scale)
+            local tw = ImGui.CalcTextSize(text)
+            ImGui.SetCursorPos((w - tw) / 2, y)
+            ImGui.Text(text)
+        end
+        local size = h / 1080 * 18 / ImGui.GetFontSize()        -- same size on every screen
+        line("Taking photo, hold on...", h * 0.47, size * 2)
+        line(string.format("%d / %d", math.min(cover.frames, math.max(0, cover.step - 1)), cover.frames), h * 0.53, size * 1.3)
+    end
+    ImGui.End()
+    ImGui.PopStyleColor()
+    ImGui.PopStyleVar(2)
+end
+
 registerForEvent("onUpdate", function(dt)
     if os.clock() - lastModeCheck > 0.1 then
         lastModeCheck = os.clock()
@@ -255,12 +295,17 @@ local HINTS = {
     focus_view  = "Shows in green what is in focus.\nOnly visible while this overlay is open, so it never ends up in a photo.",
     quality     = "Samples per pixel. Higher = smoother discs, slightly slower.\nFast is fine for framing; Normal or High for the final shot.",
     moving_camera = "Space photos only: the camera moves a few centimetres between the 25 frames of a photo, like light\nthrough a real lens. Cleaner hair and edges, no extra photo time. The live view stays the same.",
+    photo_cover = "Hides the shaking picture while the camera moves for a Space photo.\nOff = watch the camera at work. The photo is the same.",
     eye_focus   = "Photo Mode's autofocus aims a little behind the face. This moves it to the nearest eye in the picture,\nin the live view and in photos. With autofocus off, your own focus distance is used.",
     smooth      = "Fills discs so they look solid instead of grainy.\nLeave on; off gives slightly crisper but speckled discs.",
     clean_edges = "Stops sharp subjects leaking a pale ghost outline into the blurred background.\nVanilla has this flaw too.",
 }
 
 registerForEvent("onDraw", function()
+    if photoMode and S.photo_cover and S.moving_camera then
+        if os.clock() - cover.read > 0.03 then readCover() end
+        drawCover()
+    else cover.step = 0 end
     if not overlayOpen then return end
     if os.clock() - lastStatusRead > 0.5 then readStatus(); lastStatusRead = os.clock() end
 
@@ -288,6 +333,9 @@ registerForEvent("onDraw", function()
 
         S.eye_focus, c = ImGui.Checkbox("Autofocus on the eyes", S.eye_focus); changed(c); help(HINTS.eye_focus)
         S.moving_camera, c = ImGui.Checkbox("Real lens blur in Space photos", S.moving_camera); changed(c); help(HINTS.moving_camera)
+        if S.moving_camera then
+            S.photo_cover, c = ImGui.Checkbox("Dark screen while the photo is taken", S.photo_cover); changed(c); help(HINTS.photo_cover)
+        end
 
         -- look of the light discs
         ImGui.Spacing()
