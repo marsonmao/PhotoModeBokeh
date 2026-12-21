@@ -1,0 +1,334 @@
+// Moving camera for the Space photo. The game renders 25 frames per photo and averages them; here every frame
+// gets its own point on the lens, so the average is a real lens blur (hair, edges, reflections, glass included).
+// Our own blur then only has to fill the gaps between the 25 points.
+//
+// Three places in the game's code are used, each found by a unique byte pattern. If one is missing or not unique,
+// nothing here is hooked and photos stay as they are without this feature.
+//  1. view update: moves the frame's camera sideways and shifts the lens so the focus distance stays put
+//  2. frame adder: averages light instead of display values, otherwise bright discs come out too dim
+//  3. finish: converts the average back
+#pragma once
+
+struct DofInfo { float focus, coc, scale, ndcPerTexel, farSlope; };   // from the game's own DoF constants
+struct MvSettings
+{
+	bool on = false;
+	float strength = 3, maxRadius = 64, gain = 1, bladeRot = 0, anamorphic = 0, discEdge = 0, fringe = 0;
+	int blades = 0;
+	float scale = 1.0f;        // hidden: lens radius factor
+	float white = -1.0f;       // hidden: how bright a clipped white counts (-1 = from the highlight boost)
+	int total = 1, index = 0;  // hidden: photo `index` of a set of `total` that together cover total x 25 lens points (reference shots)
+	bool light = true;         // hidden: 0 = the game's own averaging
+};
+static std::mutex g_mvMx;                          // guards g_mv, g_dofInfo and the view table
+static MvSettings g_mv;
+static DofInfo g_dofInfo = {};
+static ULONGLONG g_dofAt = 0;
+static std::atomic<bool> g_mvReady{ false };       // hooks in place
+
+static std::atomic<ULONGLONG> g_photoAt{ 0 };      // time of the last moved photo frame, 0 = none
+static bool photo_running() { const ULONGLONG t = g_photoAt.load(std::memory_order_relaxed); return t && GetTickCount64() - t < 5000; }
+
+constexpr int kFrames = 25;
+
+// ---------------------------------------------------------------- lens points
+struct LensPoint { float x, y, l; };               // offset on the lens (x right, y up, radius 1) and radius before shaping
+static LensPoint lens_point(const MvSettings &s, int n)
+{
+	const int N = kFrames * s.total, j = n * s.total + s.index;
+	const double l = sqrt((j + 0.5) / N), a = j * 2.399963229728653;
+	double shape = 1.0;
+	if (s.blades >= 3)
+	{
+		const double seg = 6.283185307179586 / s.blades; double b = a - s.bladeRot * 3.141592653589793 / 180.0;
+		b -= seg * floor(b / seg);
+		shape = cos(3.141592653589793 / s.blades) / cos(b - seg * 0.5);
+	}
+	// same orientation as the live blur: it reads at +offset, so its discs are the mirrored shape (screen y points down)
+	return { (float)(-cos(a) * l * shape * (1.0 - 0.5 * s.anamorphic)), (float)(sin(a) * l * shape), (float)l };
+}
+static double smooth01(double a, double b, double x) { x = (x - a) / (b - a); x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 * x); }
+static double lens_profile(const MvSettings &s, double l)
+{
+	return s.discEdge < 0 ? 1 + s.discEdge * l * l : 1 + 3.0 * s.discEdge * smooth01(0.6, 0.9, l);
+}
+// weight of frame n per colour channel; each channel's weights average exactly 1, so sharp areas keep their colour
+static void lens_weights(const MvSettings &s, int n, float w[3])
+{
+	const double sign[3] = { 1, 0, -1 };
+	for (int c = 0; c < 3; ++c)
+	{
+		double sum = 0, own = 1;
+		for (int i = 0; i < kFrames; ++i)
+		{
+			const double l = lens_point(s, i).l, v = lens_profile(s, l) * (1 + s.fringe * 1.4 * (l - 0.667) * sign[c]);
+			sum += v; if (i == n) own = v;
+		}
+		w[c] = (float)(own * kFrames / sum);
+	}
+}
+// lens radius in metres: far background gets the same disc size as in the live view
+static float lens_radius(const MvSettings &s, const DofInfo &d, float fovDeg)
+{
+	const float t = d.focus - 1.0f, mix = t < 0 ? 0 : t > 1 ? 1 : t;                       // see NearFar in the shader
+	const float close = 5.0f * d.farSlope < d.coc ? 5.0f * d.farSlope : d.coc;
+	float r = (close + (d.coc - close) * mix) * d.scale * s.strength;
+	if (r > s.maxRadius) r = s.maxRadius;
+	return r * d.ndcPerTexel * d.focus * tanf(fovDeg * 0.5f * 0.01745329252f) * s.scale;
+}
+
+// ---------------------------------------------------------------- 1. view update
+struct ViewState { uint8_t *view; int org[3], last[3]; float orgShift[2], lastShift[2]; };
+static ViewState g_views[8];                       // views we moved (view == nullptr: free)
+static bool g_run = false;                         // decided once per photo
+static ULONGLONG g_runAt = 0;
+static int g_runFrames = 0;
+constexpr int kOffPos = 0x2c50, kOffQuat = 0x2c60, kOffFov = 0x2c70, kOffAspect = 0x2c78, kOffShift = 0x2c80, kOffJitter = 0x25c8;
+
+// sample index 0..24 from the frame's sub-pixel offset (5 x 5 grid, 0.2 px steps), -1 = not a photo frame ((1,1) = none)
+static int photo_sample(float jx, float jy)
+{
+	const float a = -jx * 5.0f, b = jy * 5.0f;
+	const int i = (int)lroundf(a), j = (int)lroundf(b);
+	if (!(fabsf(a - i) < 0.02f && fabsf(b - j) < 0.02f) || i < 0 || i > 4 || j < 0 || j > 4) return -1;
+	return i + 5 * j;
+}
+
+extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
+{
+	const float *jit = reinterpret_cast<const float *>(v + kOffJitter);
+	const int n = photo_sample(jit[0], jit[1]);
+	if (n < 0 && !g_photoAt.load(std::memory_order_relaxed)) return;          // normal frame, nothing to undo
+	std::lock_guard<std::mutex> lk(g_mvMx);
+	int *pos = reinterpret_cast<int *>(v + kOffPos);
+	float *shift = reinterpret_cast<float *>(v + kOffShift);
+	ViewState *s = nullptr, *spare = nullptr;
+	for (auto &e : g_views) { if (e.view == v) s = &e; else if (!e.view && !spare) spare = &e; }
+	// undo our last change unless the game has already written fresh values
+	if (s)
+	{
+		if (!memcmp(pos, s->last, 12)) memcpy(pos, s->org, 12);
+		if (!memcmp(shift, s->lastShift, 8)) memcpy(shift, s->orgShift, 8);
+	}
+	const ULONGLONG now = GetTickCount64();
+	if (n < 0)
+	{
+		if (!s) return;
+		s->view = nullptr;
+		bool any = false; for (auto &e : g_views) any |= e.view != nullptr;
+		if (!any)
+		{
+			g_photoAt = 0;
+			if (g_run) logf("moving camera: photo done, %d frame updates", g_runFrames);
+			g_run = false; g_runAt = 0;
+		}
+		return;
+	}
+	if (now - g_runAt > 5000)                                                  // first frame of a photo
+	{
+		g_runFrames = 0;
+		const bool fresh = g_dofAt && now - g_dofAt < 3000;
+		g_run = g_mv.on && active() && g_photoSet.load(std::memory_order_acquire) && fresh;
+		if (g_mv.on) logf("moving camera: photo starts, %s (mod active %d, photo shaders %d, focus known %d)", g_run ? "on" : "off", (int)active(), (int)g_photoSet.load(), (int)fresh);
+	}
+	g_runAt = now;
+	if (!g_run) return;
+	if (!s) { if (!spare) return; s = spare; s->view = v; }
+	const float *q = reinterpret_cast<const float *>(v + kOffQuat);
+	const float fov = *reinterpret_cast<const float *>(v + kOffFov), aspect = *reinterpret_cast<const float *>(v + kOffAspect);
+	memcpy(s->org, pos, 12); memcpy(s->orgShift, shift, 8);
+	const float norm = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
+	if (!(fov > 0.5f && fov < 170.0f && aspect > 0.2f && aspect < 8.0f && fabsf(norm - 1.0f) < 0.01f)) { s->view = nullptr; g_run = false; logf("moving camera: unexpected camera data, skipped"); return; }
+	const LensPoint p = lens_point(g_mv, n);
+	const float R = lens_radius(g_mv, g_dofInfo, fov), a = p.x * R, b = p.y * R;
+	const float x = q[0], y = q[1], z = q[2], w = q[3];
+	const float right[3] = { 1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w) };
+	const float up[3] = { 2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y) };
+	for (int i = 0; i < 3; ++i) pos[i] = s->org[i] + (int)lroundf((right[i] * a + up[i] * b) * 131072.0f);
+	const float k = 1.0f / (tanf(fov * 0.5f * 0.01745329252f) * g_dofInfo.focus);
+	shift[0] = s->orgShift[0] + a * k / aspect; shift[1] = s->orgShift[1] + b * k;
+	memcpy(s->last, pos, 12); memcpy(s->lastShift, shift, 8);
+	if (!g_runFrames++) logf("moving camera: focus %.3f m, lens radius %.4f m, FOV %.1f, view %p", g_dofInfo.focus, R, fov, v);
+	g_photoAt = now;
+}
+
+extern "C" { __attribute__((used)) void *pb_view_tramp = nullptr; void pb_view_stub(); }
+// lands in the middle of a game function: keeps every register and the flags
+asm(R"(
+	.text
+	.globl pb_view_stub
+pb_view_stub:
+	pushfq
+	pushq %rax
+	pushq %rcx
+	pushq %rdx
+	pushq %r8
+	pushq %r9
+	pushq %r10
+	pushq %r11
+	pushq %rbx
+	movq %rsp, %rbx
+	subq $0x80, %rsp
+	andq $-16, %rsp
+	movups %xmm0, 0x20(%rsp)
+	movups %xmm1, 0x30(%rsp)
+	movups %xmm2, 0x40(%rsp)
+	movups %xmm3, 0x50(%rsp)
+	movups %xmm4, 0x60(%rsp)
+	movups %xmm5, 0x70(%rsp)
+	cld
+	movq %rdi, %rcx
+	callq pb_view_hit
+	movups 0x20(%rsp), %xmm0
+	movups 0x30(%rsp), %xmm1
+	movups 0x40(%rsp), %xmm2
+	movups 0x50(%rsp), %xmm3
+	movups 0x60(%rsp), %xmm4
+	movups 0x70(%rsp), %xmm5
+	movq %rbx, %rsp
+	popq %rbx
+	popq %r11
+	popq %r10
+	popq %r9
+	popq %r8
+	popq %rdx
+	popq %rcx
+	popq %rax
+	popfq
+	jmpq *pb_view_tramp(%rip)
+)");
+
+// ---------------------------------------------------------------- 2. + 3. averaging light
+struct AccImage { float *data; uint64_t pad; uint32_t rows; uint32_t pad2[3]; uint16_t pitch; };   // bytes = rows * pitch
+struct AccEntry { AccImage *img; uint64_t pad; uint32_t pad2; uint32_t count; };
+struct Acc { uint8_t pad[0x28]; AccEntry *entries; uint32_t cap, num; };
+static_assert(offsetof(AccImage, rows) == 0x10 && offsetof(AccImage, pitch) == 0x20 && sizeof(AccEntry) == 0x18 && offsetof(AccEntry, count) == 0x14 && offsetof(Acc, num) == 0x34);
+
+// display value -> light, with a stretch near white: a clipped white pixel counts as `white` times brighter than 1
+static double srgb_to_lin(double v) { return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4); }
+static double lin_to_srgb(double v) { return v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1.0 / 2.4) - 0.055; }
+struct LightCurve
+{
+	double white = 1, k = 0;
+	void set(double w) { white = w < 1 ? 1 : w; k = 1 - 1 / white; }
+	double fwd(double v) const { const double l = srgb_to_lin(v); return l / (1 - k * l); }
+	double inv(double h) const { return lin_to_srgb(h / (1 + k * h)); }
+};
+static LightCurve g_curve;
+static float g_accLut[3][256];
+static MvSettings g_accSet;                                                    // settings at the start of the sum
+static struct { float *data; uint32_t count; } g_accTrack = {};                // the image being summed as light
+
+static void acc_add(float *dst, const uint8_t *src, size_t px, const float lut[3][256])
+{
+	for (size_t i = 0; i < px; ++i, dst += 4, src += 4)
+	{
+		dst[0] += lut[0][src[0]]; dst[1] += lut[1][src[1]]; dst[2] += lut[2][src[2]];
+		dst[3] += src[3] * (1.0f / 255.0f);
+	}
+}
+// sum of light -> sum of display values (the game divides by the count afterwards)
+static void acc_finish(float *dst, size_t px, uint32_t count, const LightCurve &c)
+{
+	constexpr int N = 1 << 14;                                                  // table over sqrt(light / white): fine steps in the dark
+	std::vector<float> t(N + 2);
+	for (int i = 0; i < N + 2; ++i) { const double u = (double)i / N; t[i] = (float)(c.inv(u * u * c.white) * count); }
+	const float s = (float)(1.0 / (count * c.white));
+	auto run = [&](size_t a, size_t b) {
+		for (float *p = dst + a * 4, *e = dst + b * 4; p < e; p += 4)
+			for (int k = 0; k < 3; ++k)
+			{
+				float u = p[k] * s; u = u <= 0 ? 0 : u >= 1 ? N : sqrtf(u) * N;
+				const int i = (int)u; p[k] = t[i] + (t[i + 1] - t[i]) * (u - i);
+			}
+	};
+	std::thread th[4]; for (int i = 0; i < 4; ++i) th[i] = std::thread(run, px * i / 4, px * (i + 1) / 4);
+	for (auto &x : th) x.join();
+}
+
+using PFN_AccAdd = bool (*)(Acc *, void *);
+using PFN_AccFinish = bool (*)(Acc *, void *, void *, void *);
+static PFN_AccAdd o_AccAdd = nullptr;
+static PFN_AccFinish o_AccFinish = nullptr;
+
+static bool h_AccAdd(Acc *acc, void *src)
+{
+	if (!acc->num) return o_AccAdd(acc, src);
+	AccEntry &e = acc->entries[acc->num - 1];
+	if (e.count == 0)
+	{
+		g_accTrack = {};
+		std::lock_guard<std::mutex> lk(g_mvMx);
+		if (g_run && g_mv.light)
+		{
+			g_accSet = g_mv; g_accTrack = { e.img->data, 0 };
+			g_curve.set(g_mv.white >= 1 ? g_mv.white : 1.0 + 0.75 * g_mv.gain);
+			logf("moving camera: averaging light, white counts %.2f, image %p, %u rows x %u bytes", g_curve.white, (void *)e.img->data, e.img->rows, e.img->pitch);
+		}
+	}
+	if (!g_accTrack.data || g_accTrack.data != e.img->data || g_accTrack.count != e.count) return o_AccAdd(acc, src);
+	float w[3] = { 1, 1, 1 };
+	if (e.count < kFrames) lens_weights(g_accSet, (int)e.count, w);
+	for (int c = 0; c < 3; ++c) for (int i = 0; i < 256; ++i) g_accLut[c][i] = (float)(g_curve.fwd(i / 255.0) * w[c]);
+	acc_add(e.img->data, *reinterpret_cast<const uint8_t **>(static_cast<uint8_t *>(src) + 8), (size_t)e.img->rows * e.img->pitch / 16, g_accLut);
+	++e.count; g_accTrack.count = e.count;
+	return true;
+}
+
+static bool h_AccFinish(Acc *acc, void *a, void *b, void *c)
+{
+	if (g_accTrack.data)
+		for (uint32_t i = 0; i < acc->num; ++i)
+		{
+			AccEntry &e = acc->entries[i];
+			if (e.img->data != g_accTrack.data || !e.count || e.count != g_accTrack.count) continue;
+			const ULONGLONG t = GetTickCount64();
+			acc_finish(e.img->data, (size_t)e.img->rows * e.img->pitch / 16, e.count, g_curve);
+			logf("moving camera: %u frames averaged, converted back in %llu ms", e.count, GetTickCount64() - t);
+		}
+	g_accTrack = {};
+	return o_AccFinish(acc, a, b, c);
+}
+
+// ---------------------------------------------------------------- finding the three places
+static uint8_t *find_unique(const uint8_t *b, size_t n, const std::vector<uint8_t> &pat, const char *what)
+{
+	const uint8_t *hit = nullptr; int count = 0;
+	for (const uint8_t *p = b, *e = b + n - pat.size(); p < e && (p = (const uint8_t *)memchr(p, pat[0], e - p)); ++p)
+		if (!memcmp(p, pat.data(), pat.size())) { hit = p; if (++count > 1) break; }
+	logf("moving camera: %s %s", what, count == 1 ? "found" : count ? "not unique" : "not found");
+	return count == 1 ? const_cast<uint8_t *>(hit) : nullptr;
+}
+
+struct MvSites { uint8_t *view, *add, *fin; };
+static bool find_sites(const uint8_t *text, size_t size, MvSites &o)
+{
+	// movss xmm1,[rdi+25c8]; ucomiss xmm1,xmm10; je; movss xmm0,[rdi+25cc]
+	o.view = find_unique(text, size, { 0xf3, 0x0f, 0x10, 0x8f, 0xc8, 0x25, 0, 0, 0x41, 0x0f, 0x2e, 0xca, 0x74, 0x3b, 0xf3, 0x0f, 0x10, 0x87, 0xcc, 0x25, 0, 0 }, "view update");
+	o.add = find_unique(text, size, { 0x83, 0x79, 0x34, 0, 0x75, 3, 0x32, 0xc0, 0xc3, 0x8b, 0x41, 0x34, 0x4c, 0x8b, 0x49, 0x28, 0xff, 0xc8, 0x4c, 0x8b, 0x5a, 8, 0x4c, 0x8d, 4, 0x40 }, "frame adder");
+	o.fin = find_unique(text, size, { 0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 8, 0x48, 0x89, 0x70, 0x10, 0x48, 0x89, 0x78, 0x18, 0x55, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8d,
+		0xa8, 0x58, 0xfe, 0xff, 0xff, 0x48, 0x81, 0xec, 0x80, 2, 0, 0, 0x48, 0x8b, 0xd9, 0x4d, 0x8b, 0xe1 }, "finish");
+	// lea rsi,[rdi+2c50] in the same function: the camera is still where we expect it
+	const uint8_t *cam = find_unique(text, size, { 0x48, 0x8d, 0xb7, 0x50, 0x2c, 0, 0 }, "camera");
+	return o.view && o.add && o.fin && cam && cam < o.view && o.view - cam < 0x400;
+}
+
+static void install_multiview()
+{
+	uint8_t *base = reinterpret_cast<uint8_t *>(GetModuleHandleW(nullptr));
+	const auto *nt = reinterpret_cast<const IMAGE_NT_HEADERS64 *>(base + reinterpret_cast<const IMAGE_DOS_HEADER *>(base)->e_lfanew);
+	const auto *sec = IMAGE_FIRST_SECTION(nt);
+	MvSites s = {}; bool found = false;
+	for (int i = 0; i < nt->FileHeader.NumberOfSections && !found; ++i)
+		if (!memcmp(sec[i].Name, ".text", 6)) found = find_sites(base + sec[i].VirtualAddress, sec[i].Misc.VirtualSize, s);
+	if (!found) { logf("moving camera: not available for this game version, photos use the normal blur"); return; }
+	// all three or none
+	if (MH_CreateHook(s.view, (void *)pb_view_stub, &pb_view_tramp) != MH_OK || MH_CreateHook(s.add, (void *)h_AccAdd, (void **)&o_AccAdd) != MH_OK ||
+		MH_CreateHook(s.fin, (void *)h_AccFinish, (void **)&o_AccFinish) != MH_OK || MH_EnableHook(s.add) != MH_OK || MH_EnableHook(s.fin) != MH_OK || MH_EnableHook(s.view) != MH_OK)
+	{
+		for (void *p : { (void *)s.view, (void *)s.add, (void *)s.fin }) { MH_DisableHook(p); MH_RemoveHook(p); }
+		logf("moving camera: hooks failed, not available"); return;
+	}
+	g_mvReady = true;
+	logf("moving camera: ready (view +%llx, adder +%llx, finish +%llx)", (unsigned long long)(s.view - base), (unsigned long long)(s.add - base), (unsigned long long)(s.fin - base));
+}

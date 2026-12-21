@@ -17,6 +17,7 @@ local DEFAULTS = {
     disc_edge = 0.0,            -- -1 soft rim .. 0 even .. 1 bright rim
     fringe = 0.0,               -- 0..1, colour fringe on the discs
     sharp_depth = 20,           -- percent of the focus distance that stays fully sharp on each side (20 = vanilla)
+    moving_camera = true,       -- Space photos: real lens blur from 25 camera positions
 }
 
 -- looks only: focus and quality stay as they are
@@ -204,6 +205,7 @@ local HINTS = {
     sharp_depth = "How much stays fully sharp around the focus point, as a part of the focus distance.\n20 = vanilla. Lower for a thinner focus, raise it if the nose or hair goes soft.\nThe focus point itself is set in Photo Mode, down to 0.10 m.",
     focus_view  = "Shows in green what is in focus.\nOnly visible while this overlay is open, so it never ends up in a photo.",
     quality     = "Samples per pixel. Higher = smoother discs, slightly slower.\nFast is fine for framing; Normal or High for the final shot.",
+    moving_camera = "Space photos only: the camera moves a few centimetres between the 25 frames of a photo, like light\nthrough a real lens. Cleaner hair and edges, no extra photo time. The live view stays the same.",
     smooth      = "Fills discs so they look solid instead of grainy.\nLeave on; off gives slightly crisper but speckled discs.",
     clean_edges = "Stops sharp subjects leaking a pale ghost outline into the blurred background.\nVanilla has this flaw too.",
 }
@@ -233,6 +235,8 @@ registerForEvent("onDraw", function()
         ImGui.Separator()
         S.sharp_depth = stepper("Sharp depth", S.sharp_depth, 0, 40, 5, "%.0f %%", false, HINTS.sharp_depth)
         focusView, c = ImGui.Checkbox("Show what is in focus", focusView); changed(c); help(HINTS.focus_view)
+
+        S.moving_camera, c = ImGui.Checkbox("Real lens blur in Space photos", S.moving_camera); changed(c); help(HINTS.moving_camera)
 
         -- look of the light discs
         ImGui.Spacing()

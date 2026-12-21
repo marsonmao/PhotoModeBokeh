@@ -1,0 +1,161 @@
+// Offline checks for the moving camera (no game needed): build + run with tests/run.sh
+#include "../src/PhotoBokeh.cpp"
+static int fails = 0;
+#define CHECK(c, ...) do { const bool ok_ = (c); printf("%s  ", ok_ ? "ok  " : "FAIL"); printf(__VA_ARGS__); puts(""); fails += !ok_; } while (0)
+using clk = std::chrono::steady_clock;
+static double ms(clk::time_point t) { return std::chrono::duration<double, std::milli>(clk::now() - t).count(); }
+
+static bool fake_finish(Acc *a, void *, void *, void *) { for (uint32_t i = 0; i < a->num; ++i) { auto &e = a->entries[i]; float *p = e.img->data; for (size_t n = (size_t)e.img->rows * e.img->pitch / 4; n--; ++p) *p *= 1.0f / e.count; } return true; }
+static bool fake_add(Acc *a, void *s) { auto &e = a->entries[a->num - 1]; const uint8_t *b = *(const uint8_t **)((uint8_t *)s + 8); for (size_t n = (size_t)e.img->rows * e.img->pitch / 4, i = 0; i < n; ++i) e.img->data[i] += b[i] / 255.0f; ++e.count; return true; }
+
+// calls the stub like the game would: rdi = view, checks that registers survive. pb_view_tramp = back_here
+extern "C" int stub_check(void *view);
+extern "C" void back_here();
+asm(R"(
+	.text
+	.globl stub_check
+	.globl back_here
+stub_check:
+	pushq %rdi
+	pushq %rbx
+	subq $0x28, %rsp
+	movq %rcx, %rdi
+	movq $0x11, %rax
+	movq $0x22, %rbx
+	movq $0x33, %rdx
+	movq $0x44, %r8
+	movq $0x55, %r9
+	movq $0x66, %r10
+	movq $0x77, %r11
+	movq %rax, %xmm0
+	movq %r11, %xmm5
+	stc
+	jmp pb_view_stub
+back_here:
+	jnc 1f
+	cmpq $0x11, %rax
+	jne 1f
+	cmpq $0x22, %rbx
+	jne 1f
+	cmpq $0x33, %rdx
+	jne 1f
+	cmpq $0x44, %r8
+	jne 1f
+	cmpq $0x55, %r9
+	jne 1f
+	cmpq $0x66, %r10
+	jne 1f
+	cmpq $0x77, %r11
+	jne 1f
+	movq %xmm0, %rax
+	cmpq $0x11, %rax
+	jne 1f
+	movq %xmm5, %rax
+	cmpq $0x77, %rax
+	jne 1f
+	movl $1, %eax
+	jmp 2f
+1:	xorl %eax, %eax
+2:	addq $0x28, %rsp
+	popq %rbx
+	popq %rdi
+	retq
+)");
+
+int main(int argc, char **argv)
+{
+	g_log = stdout;
+	// 1. the three places in the real exe
+	{
+		FILE *f = fopen(argv[1], "rb"); fseek(f, 0, SEEK_END); std::vector<uint8_t> b(ftell(f)); rewind(f); fread(b.data(), 1, b.size(), f); fclose(f);
+		MvSites s = {}; const auto t = clk::now(); const bool ok = find_sites(b.data(), b.size(), s);
+		CHECK(ok, "game code recognised in %.0f ms: view +%llx add +%llx finish +%llx (file offsets + 0xa00)", ms(t), (unsigned long long)(s.view - b.data() + 0xa00), (unsigned long long)(s.add - b.data() + 0xa00), (unsigned long long)(s.fin - b.data() + 0xa00));
+		b[s.add - b.data()] ^= 1; MvSites z = {}; CHECK(!find_sites(b.data(), b.size(), z), "changed game code is refused");
+	}
+	// 2. camera move: focus plane pinned, position restored, normal frames untouched
+	{
+		std::vector<uint8_t> v(0x4000); auto F = [&](int o) { return (float *)&v[o]; }; int *pos = (int *)&v[kOffPos];
+		const int home[3] = { -181434000, 166776000, 16353000 }; memcpy(pos, home, 12);
+		const float q[4] = { 0.02f, -0.03f, 0.9f, sqrtf(1 - 0.0004f - 0.0009f - 0.81f) }; memcpy(&v[kOffQuat], q, 16);
+		*F(kOffFov) = 15; *F(kOffAspect) = 16 / 9.f; F(kOffJitter)[0] = F(kOffJitter)[1] = 1;
+		g_enabled = g_gate = g_complete = g_photoSet = true; g_mv.on = true; g_mv.strength = 4.09f; g_mv.maxRadius = 80;
+		g_dofInfo = { 2.62f, 0.686f, 20.3f, 2.0f / 1080, 0.25f }; g_dofAt = GetTickCount64();
+		pb_view_tramp = (void *)back_here;
+		CHECK(stub_check(v.data()) == 1 && !memcmp(pos, home, 12), "normal frame: untouched, registers kept");
+		const float R = lens_radius(g_mv, g_dofInfo, 15); printf("      lens radius %.4f m (hand-tuned in the game test: 0.0335)\n", R);
+		CHECK(fabsf(R - 0.0364f) < 0.001f, "lens radius");
+		double worst = 0, farPx = 0, sx = 0, sy = 0; bool regs = true;
+		for (int i = 0; i < 33; ++i)
+		{
+			const int n = i < 8 ? 0 : i - 8; F(kOffJitter)[0] = -0.2f * (n % 5); F(kOffJitter)[1] = 0.2f * (n / 5);
+			regs &= stub_check(v.data()) == 1;
+			if (i == 20) { memcpy(pos, home, 12); F(kOffShift)[0] = F(kOffShift)[1] = 0; }     // the game writes fresh values
+			if (i == 20) regs &= stub_check(v.data()) == 1;
+			// project points on the optical axis at the focus distance and far away through the moved camera
+			const float x = q[0], y = q[1], z = q[2], w = q[3]; const double r[3] = { 1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w) }, u[3] = { 2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y) };
+			double a = 0, b = 0; for (int k = 0; k < 3; ++k) { const double d = (pos[k] - home[k]) / 131072.0; a += d * r[k]; b += d * u[k]; }
+			const double t = tan(7.5 * 0.01745329252), D = 2.62;
+			const double ex = (-a / (D * t) / (16 / 9.) + F(kOffShift)[0]) * 1920, ey = (-b / (D * t) + F(kOffShift)[1]) * 1080;
+			worst = fmax(worst, hypot(ex, ey)); farPx = fmax(farPx, hypot(F(kOffShift)[0] * 1920, F(kOffShift)[1] * 1080));
+			const LensPoint p = lens_point(g_mv, n); worst = fmax(worst, 1e3 * hypot(a - p.x * R, b - p.y * R)); if (i >= 8) sx += a, sy += b;
+		}
+		CHECK(regs, "registers kept in 33 photo frames");
+		CHECK(worst < 0.1, "focus point stays put: max %.3f px; far background moves up to %.1f px", worst, farPx);
+		CHECK(hypot(sx, sy) / 25 < 0.02 * R * 5, "lens points centred: mean %.5f m", hypot(sx, sy) / 25);
+		F(kOffJitter)[0] = F(kOffJitter)[1] = 1; CHECK(stub_check(v.data()) == 1 && !memcmp(pos, home, 12) && F(kOffShift)[0] == 0 && F(kOffShift)[1] == 0 && !photo_running(), "after the photo: camera exactly restored");
+		g_mv.on = false; F(kOffJitter)[0] = F(kOffJitter)[1] = 0; stub_check(v.data()); CHECK(!memcmp(pos, home, 12) && !photo_running(), "switched off: photo frames untouched"); g_mv.on = true; g_runAt = 0;
+	}
+	// 3. averaging light
+	{
+		const int W = 3840, H = 2160; std::vector<uint8_t> src((size_t)W * H * 4); std::vector<float> acc((size_t)W * H * 4);
+		AccImage im = {}; im.data = acc.data(); im.rows = H; im.pitch = W * 16 > 65535 ? 0 : W * 16; AccEntry e = { &im, 0, 0, 0 }; Acc A = {}; A.entries = &e; A.num = 1; A.cap = 1;
+		if (!im.pitch) { im.rows = W * H / 4; im.pitch = 64; }
+		uint8_t holder[16]; *(uint8_t **)(holder + 8) = src.data(); o_AccAdd = fake_add; o_AccFinish = fake_finish;
+		for (int test = 0; test < 3; ++test)
+		{
+			std::fill(acc.begin(), acc.end(), 0.f); e.count = 0; g_run = true; g_mv.gain = test == 0 ? 0 : 8; g_mv.fringe = test == 2 ? 1 : 0; g_mv.discEdge = test == 2 ? 1 : 0;
+			double tAdd = 0;
+			for (int n = 0; n < 25; ++n)
+			{
+				for (size_t i = 0; i < 4096; ++i) for (int c = 0; c < 4; ++c) src[i * 4 + c] = i < 256 ? (uint8_t)i : (n == 3 ? 255 : 40);   // 0..255 sharp ramp, then a light seen by 1 of 25 views
+				const auto t = clk::now(); h_AccAdd(&A, holder); tAdd += ms(t);
+			}
+			const auto t = clk::now(); h_AccFinish(&A, nullptr, nullptr, nullptr); const double tFin = ms(t);
+			double err = 0; for (int i = 0; i < 256; ++i) for (int c = 0; c < 4; ++c) err = fmax(err, fabs(acc[i * 4 + c] * 255 - i));
+			CHECK(err < 0.1, "test %d: sharp areas unchanged (max error %.3f of 255), light in 1 of 25 views -> %.0f %.0f %.0f (game's own averaging: 49)", test, err, acc[300 * 4] * 255, acc[300 * 4 + 1] * 255, acc[300 * 4 + 2] * 255);
+			printf("      4K cost: add %.1f ms per frame, finish %.0f ms\n", tAdd / 25, tFin);
+		}
+		std::fill(acc.begin(), acc.end(), 0.f); e.count = 0; g_run = false; for (int n = 0; n < 25; ++n) h_AccAdd(&A, holder); h_AccFinish(&A, nullptr, nullptr, nullptr);
+		CHECK(fabs(acc[1200] * 255 - 40) < 0.01, "feature not running: the game's own averaging is used");
+	}
+	// 4. reading the DoF constants through real D3D12 calls
+	{
+		MH_Initialize(); g_mvReady = true; g_run = false; const bool ok = install_d3d12_hooks(); CHECK(ok, "D3D12 hooks");
+		ID3D12Device *dev = nullptr; auto create = (PFN_D3D12_CREATE_DEVICE)GetProcAddress(LoadLibraryW(L"d3d12.dll"), "D3D12CreateDevice"); create(nullptr, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), (void **)&dev);
+		D3D12_HEAP_PROPERTIES hp = {}; hp.Type = D3D12_HEAP_TYPE_UPLOAD; D3D12_RESOURCE_DESC d = {}; d.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; d.Width = 65536; d.Height = d.DepthOrArraySize = d.MipLevels = 1; d.SampleDesc.Count = 1; d.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+		ID3D12Resource *up = nullptr; dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, __uuidof(ID3D12Resource), (void **)&up);
+		D3D12_HEAP_DESC hd = {}; hd.SizeInBytes = 65536; hd.Properties = hp; hd.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS; ID3D12Heap *hh = nullptr; dev->CreateHeap(&hd, __uuidof(ID3D12Heap), (void **)&hh);
+		ID3D12Resource *up2 = nullptr; dev->CreatePlacedResource(hh, 0, &d, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, __uuidof(ID3D12Resource), (void **)&up2);
+		CHECK(up && up2 && g_uploads.size() == 2, "upload buffers tracked: %zu", g_uploads.size());
+		const float c[14] = { 1 / 1920.f, 1 / 1088.f, 0, 0, .4771f, 2.096f, .25f, 3.144f, .686f, 20.3f, 0, 0, 1, 1080 / 1088.f };
+		void *m = nullptr; up2->Map(0, nullptr, &m); memcpy((uint8_t *)m + 512, c, sizeof c);
+		D3D12_ROOT_PARAMETER rp[2] = {}; rp[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV; rp[0].Descriptor.ShaderRegister = 6; rp[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS; rp[1].Constants.ShaderRegister = 7; rp[1].Constants.Num32BitValues = 14;
+		D3D12_ROOT_SIGNATURE_DESC rd = {}; rd.NumParameters = 2; rd.pParameters = rp; ID3DBlob *bl = nullptr, *er = nullptr; auto ser = (PFN_D3D12_SERIALIZE_ROOT_SIGNATURE)GetProcAddress(GetModuleHandleW(L"d3d12.dll"), "D3D12SerializeRootSignature"); ser(&rd, D3D_ROOT_SIGNATURE_VERSION_1, &bl, &er);
+		ID3D12RootSignature *rs = nullptr; dev->CreateRootSignature(0, bl->GetBufferPointer(), bl->GetBufferSize(), __uuidof(ID3D12RootSignature), (void **)&rs);
+		ID3D12CommandAllocator *al = nullptr; ID3D12GraphicsCommandList *cl = nullptr; dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, __uuidof(ID3D12CommandAllocator), (void **)&al); dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, al, nullptr, __uuidof(ID3D12GraphicsCommandList), (void **)&cl);
+		cl->SetComputeRootSignature(rs); g_dofInfo = {}; cl->SetComputeRootConstantBufferView(0, up2->GetGPUVirtualAddress() + 512); read_dof_constants();
+		CHECK(fabsf(g_dofInfo.focus - 2.62f) < 0.001f && fabsf(g_dofInfo.ndcPerTexel - 2 / 1080.f) < 1e-6f, "constants from a root buffer: focus %.3f", g_dofInfo.focus);
+		memset(tl_cbv, 0, sizeof tl_cbv); g_dofInfo = {}; cl->SetComputeRoot32BitConstants(1, 14, c, 0); read_dof_constants(); CHECK(fabsf(g_dofInfo.focus - 2.62f) < 0.001f, "constants from root constants: focus %.3f", g_dofInfo.focus);
+		cl->Close(); cl->Release(); al->Release(); up2->Release(); hh->Release(); up->Release(); CHECK(g_uploads.empty(), "freed buffers forgotten");
+		MH_DisableHook(MH_ALL_HOOKS);
+	}
+	// 5. both shader sets compile
+	{
+		FILE *f = fopen(argv[2], "rb"); std::string src; char b[8192]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0) src.append(b, n); fclose(f);
+		g_compile = (PFN_Compile)GetProcAddress(LoadLibraryW(L"d3dcompiler_47.dll"), "D3DCompile"); Settings st; st.strength = 4.09f; st.quality = 128; st.maxRadius = 80;
+		for (int v = 0; v < 3; ++v) { if (v == 2) st.gapFill = 0; const Settings s = v ? photo_settings(st) : st; const auto t = clk::now(); bool ok = true; std::string e;
+			for (int k = 0; k < 6; ++k) { ID3DBlob *c = compile_variant(src, s, kTargets[k].field, kTargets[k].kind, e); ok &= c != nullptr; if (c) c->Release(); }
+			CHECK(ok, "%s shaders compile in %.0f ms (strength %.2f, sharp depth %.0f) %s", v ? "photo" : "live", ms(t), s.strength, s.sharpDepth, e.c_str()); }
+	}
+	printf(fails ? "\n%d FAILED\n" : "\nALL PASS\n", fails); fflush(stdout); return fails;
+}

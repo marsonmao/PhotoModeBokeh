@@ -8,6 +8,8 @@
 //   compiled at runtime with the system d3dcompiler_47.dll, cs_5_1, defines from the settings).
 // - Hooks ID3D12GraphicsCommandList::SetPipelineState and swaps the vanilla pipeline for its twin.
 // - Settings come from the CET mod's settings.json (polled); every change recompiles and swaps twins live.
+// - Space photos: moves the camera over the lens between the 25 frames of a photo (MultiView.h), with a second set
+//   of twins that only fills the gaps between the 25 lens points.
 // The game's own capture (Space) renders through the same passes, so shots include the bokeh.
 #include <windows.h>
 #include <d3d12.h>
@@ -17,10 +19,13 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
+#include <cmath>
+#include <cstddef>
 #include "MinHook.h"
 
 // ------------------------------------------------------------------------------------------------ RED4ext ABI
@@ -30,7 +35,7 @@ struct R4PluginInfo { R4SemVer sdk; const wchar_t *name; const wchar_t *author; 
 
 static const wchar_t *kName = L"Photo Mode Bokeh";
 #define PB_VERSION_MAJOR 1
-#define PB_VERSION_MINOR 0
+#define PB_VERSION_MINOR 1
 #define PB_VERSION_PATCH 0
 
 // ------------------------------------------------------------------------------------------------ logging
@@ -51,6 +56,7 @@ static void logf(const char *fmt, ...)
 }
 
 // ------------------------------------------------------------------------------------------------ targets
+static std::atomic<bool> g_photoSet{ false };      // the photo twins are built for the current settings
 enum Kind { GATHER = 0, FILL = 1, PREP = 2, COMPOSITE = 3 };
 constexpr int kNumTargets = 9;
 constexpr int kNumShaders = 6;    // distinct game shaders; ALL must be found and rebuilt, or nothing is replaced
@@ -70,7 +76,7 @@ static const Target kTargets[kNumTargets] = {
 struct Slot
 {
 	std::atomic<ID3D12PipelineState *> orig{ nullptr };   // AddRef'd, so its address can't be reused
-	std::atomic<ID3D12PipelineState *> twin{ nullptr };
+	std::atomic<ID3D12PipelineState *> twin[2]{};          // [0] live view, [1] frames of a moving-camera photo
 	ID3D12RootSignature *rootSig = nullptr;              // AddRef'd
 	UINT nodeMask = 0;
 	// graphics pipelines (composite): a deep copy of the creation desc, so the twin can be built with our VS/PS
@@ -78,7 +84,7 @@ struct Slot
 	D3D12_GRAPHICS_PIPELINE_STATE_DESC g = {};
 	std::vector<D3D12_INPUT_ELEMENT_DESC> il;
 	std::vector<std::string> ilNames;
-	std::string builtKey;                                // shader settings the current twin was built with ("" = none)
+	std::string builtKey[2];                             // shader settings each twin was built with ("" = none)
 };
 static Slot g_slots[kNumTargets];
 static std::mutex g_slotMx;
@@ -89,6 +95,9 @@ static std::atomic<bool> g_complete{ false };      // every pass has an up-to-da
 static std::atomic<bool> g_incompatible{ false };  // a pipeline we can't replace was seen: stay vanilla
 static bool active() { return g_enabled.load(std::memory_order_relaxed) && g_gate.load(std::memory_order_relaxed) && g_complete.load(std::memory_order_acquire); }
 static std::atomic<uint32_t> g_rebuildGen{ 1 };          // bump to ask the worker to rebuild twins
+
+#include "MultiView.h"
+#include "DofConstants.h"
 
 static int match_target(const void *code, size_t size)
 {
@@ -109,7 +118,7 @@ static void register_pipeline(int t, ID3D12Device *dev, ID3D12PipelineState *pso
 	Slot &s = g_slots[t];
 	pso->AddRef(); rs->AddRef();
 	ID3D12PipelineState *oldOrig = s.orig.exchange(pso);
-	s.builtKey.clear(); g_complete = false;
+	s.builtKey[0].clear(); s.builtKey[1].clear(); g_complete = false; g_photoSet = false;
 	if (s.rootSig) s.rootSig->Release();
 	s.rootSig = rs; s.nodeMask = nodeMask;
 	if (oldOrig) oldOrig->Release();
@@ -141,7 +150,7 @@ static void register_graphics(int t, ID3D12Device *dev, ID3D12PipelineState *pso
 	Slot &s = g_slots[t];
 	pso->AddRef(); d.pRootSignature->AddRef();
 	ID3D12PipelineState *oldOrig = s.orig.exchange(pso);
-	s.builtKey.clear(); g_complete = false;
+	s.builtKey[0].clear(); s.builtKey[1].clear(); g_complete = false; g_photoSet = false;
 	if (s.rootSig) s.rootSig->Release();
 	s.rootSig = d.pRootSignature; s.nodeMask = d.NodeMask;
 	s.graphics = true;
@@ -407,7 +416,7 @@ static void STDMETHODCALLTYPE h_SetPSO(ID3D12GraphicsCommandList *cl, ID3D12Pipe
 		{
 			if (g_slots[t].orig.load(std::memory_order_relaxed) == pso)
 			{
-				ID3D12PipelineState *tw = g_slots[t].twin.load(std::memory_order_acquire);
+				ID3D12PipelineState *tw = g_slots[t].twin[photo_running() && g_photoSet.load(std::memory_order_acquire) ? 1 : 0].load(std::memory_order_acquire);
 				if (tw) pso = tw;
 				break;
 			}
@@ -434,6 +443,7 @@ static void STDMETHODCALLTYPE h_Dispatch(ID3D12GraphicsCommandList *cl, UINT x, 
 	const int t = tl_target;
 	if (t >= 0)
 	{
+		if (kTargets[t].kind == PREP) read_dof_constants();
 		if (kTargets[t].kind == PREP && g_logFrameTime.load(std::memory_order_relaxed)) frame_time_tick();
 		const unsigned key = (x << 16) | (y & 0xffff);
 		if (g_lastGrid[t].exchange(key, std::memory_order_relaxed) != key)
@@ -500,6 +510,7 @@ static bool install_d3d12_hooks()
 	{
 		ok &= hook(vfunc(cl, 25), (void *)h_SetPSO, (void **)&o_SetPSO, "ID3D12GraphicsCommandList::SetPipelineState");
 		hook(vfunc(cl, 14), (void *)h_Dispatch, (void **)&o_Dispatch, "ID3D12GraphicsCommandList::Dispatch");
+		if (g_mvReady) install_constant_hooks(dev, cl);
 		cl->Close();
 		// compute queues use the same command-list class; check and log just in case
 		ID3D12CommandAllocator *calloc = nullptr; ID3D12GraphicsCommandList *ccl = nullptr;
@@ -541,6 +552,11 @@ struct Settings
 	float sharpDepth = 20.0f;        // percent of the focus distance that stays fully sharp on each side (20 = vanilla)
 	bool focusView = false;          // tint what is in focus (only while the CET overlay is open)
 	int photoMode = -1;              // written by the CET part: 1 open, 0 closed, -1 unknown (= always on)
+	bool movingCamera = true;        // Space photos: real lens blur from 25 camera positions
+	float gapFill = 0.2f;            // hidden: our own blur in those photos, as a part of the live blur size
+	float gapSharp = 4.0f;           // hidden: its sharp_depth
+	float gapGain = -1.0f;           // hidden: its highlight boost, -1 = same as live
+	MvSettings mv;                   // hidden parts only; the rest is filled from the settings above
 	bool logFrameTime = false;       // hidden: log mean frame time (A/B cost tests)
 };
 
@@ -588,6 +604,17 @@ static Settings load_settings(const std::wstring &path)
 	if (json_num(s, "photo_mode", v)) st.photoMode = v != 0;
 	if (json_num(s, "log_frame_time", v)) st.logFrameTime = v != 0;
 	if (json_num(s, "prep_split", v)) st.prepSplit = clampv((int)v, -1, 1);
+	if (json_num(s, "moving_camera", v)) st.movingCamera = v != 0;
+	if (json_num(s, "gap_fill", v)) st.gapFill = clampv((float)v, 0.0f, 1.0f);
+	if (json_num(s, "gap_sharp", v)) st.gapSharp = clampv((float)v, 0.0f, 90.0f);
+	if (json_num(s, "gap_gain", v)) st.gapGain = clampv((float)v, -1.0f, 16.0f);
+	if (json_num(s, "mv_scale", v)) st.mv.scale = clampv((float)v, 0.0f, 4.0f);
+	if (json_num(s, "mv_white", v)) st.mv.white = clampv((float)v, -1.0f, 100.0f);
+	if (json_num(s, "mv_light", v)) st.mv.light = v != 0;
+	if (json_num(s, "mv_total", v)) st.mv.total = clampv((int)v, 1, 100);
+	if (json_num(s, "mv_index", v)) st.mv.index = clampv((int)v, 0, st.mv.total - 1);
+	st.mv.on = st.movingCamera; st.mv.strength = st.strength; st.mv.maxRadius = st.maxRadius; st.mv.gain = st.highlightGain;
+	st.mv.blades = st.blades; st.mv.bladeRot = st.bladeRotation; st.mv.anamorphic = st.anamorphic; st.mv.discEdge = st.discEdge; st.mv.fringe = st.fringe;
 	return st;
 }
 
@@ -598,6 +625,15 @@ static bool same_shader_settings(const Settings &a, const Settings &b)
 		a.quality == b.quality && a.smooth == b.smooth && a.cleanEdges == b.cleanEdges && a.debugView == b.debugView && a.edgeFix == b.edgeFix && a.prepSplit == b.prepSplit &&
 		a.catEye == b.catEye && a.anamorphic == b.anamorphic && a.discEdge == b.discEdge && a.fringe == b.fringe &&
 		a.sharpDepth == b.sharpDepth && a.focusView == b.focusView;
+}
+
+// shader settings for the frames of a moving-camera photo: a small blur that fills the gaps between the lens points
+static Settings photo_settings(Settings s)
+{
+	s.strength *= s.gapFill; s.maxRadius = clampv(s.maxRadius * s.gapFill, 2.0f, 96.0f);
+	s.sharpDepth = s.gapSharp; s.focusView = false;
+	if (s.gapGain >= 0) s.highlightGain = s.gapGain;
+	return s;
 }
 
 // ------------------------------------------------------------------------------------------------ compile + twins
@@ -685,6 +721,96 @@ static void worker()
 	uint32_t builtGen = 0;
 	std::string src; bool srcChanged = false;
 
+	bool photoBuilt = false; std::string photoKey;
+	auto lastLiveBuild = std::chrono::steady_clock::now();
+	auto photo_key = [](const Settings &c) { const Settings p = photo_settings(c); return shader_key(p, GATHER) + shader_key(p, PREP); };
+
+	// builds the live set (v = 0) or the photo set (v = 1); twins whose settings did not change are kept
+	auto build = [&](ID3D12Device *dev, const Settings &cur, int v)
+	{
+	const auto t0 = std::chrono::steady_clock::now();
+	std::string err; int found = 0; bool fail = false;
+	ID3DBlob *blobs[kNumTargets] = {}, *vsBlobs[kNumTargets] = {};
+	std::string keys[kNumTargets];
+	ID3D12PipelineState *origs[kNumTargets] = {};
+	for (int t = 0; t < kNumTargets && !fail; ++t)
+	{
+		origs[t] = g_slots[t].orig.load();
+		if (!origs[t]) continue;
+		keys[t] = (v ? "photo " : "") + shader_key(cur, kTargets[t].kind);
+		{ std::lock_guard<std::mutex> lk(g_slotMx); if (!srcChanged && g_slots[t].twin[v].load() && g_slots[t].builtKey[v] == keys[t]) continue; }
+		blobs[t] = compile_variant(src, cur, kTargets[t].field, kTargets[t].kind, err);
+		if (!blobs[t]) fail = true;
+		if (!fail && kTargets[t].kind == COMPOSITE)
+		{
+			vsBlobs[t] = compile_variant(src, cur, kTargets[t].field, kTargets[t].kind, err, true);
+			if (!vsBlobs[t]) fail = true;
+		}
+	}
+	if (!fail)
+	{
+		std::lock_guard<std::mutex> lk(g_slotMx);
+		for (int t = 0; t < kNumTargets; ++t)
+		{
+			Slot &s = g_slots[t];
+			if (!s.orig.load() || !blobs[t]) continue;
+			if (s.orig.load() != origs[t]) continue;   // replaced meanwhile: next round
+			ID3D12PipelineState *tw = nullptr;
+			HRESULT hr = E_FAIL;
+			if (s.graphics)
+			{
+				if (!vsBlobs[t]) continue;
+				D3D12_GRAPHICS_PIPELINE_STATE_DESC d = s.g;
+				d.pRootSignature = s.rootSig;
+				d.VS = { vsBlobs[t]->GetBufferPointer(), vsBlobs[t]->GetBufferSize() };
+				d.PS = { blobs[t]->GetBufferPointer(), blobs[t]->GetBufferSize() };
+				hr = o_CreateGraphics ? o_CreateGraphics(dev, &d, __uuidof(ID3D12PipelineState), (void **)&tw)
+				                      : dev->CreateGraphicsPipelineState(&d, __uuidof(ID3D12PipelineState), (void **)&tw);
+			}
+			else
+			{
+				D3D12_COMPUTE_PIPELINE_STATE_DESC d = {};
+				d.pRootSignature = s.rootSig;
+				d.CS = { blobs[t]->GetBufferPointer(), blobs[t]->GetBufferSize() };
+				d.NodeMask = s.nodeMask;
+				hr = o_CreateCompute(dev, &d, __uuidof(ID3D12PipelineState), (void **)&tw);
+			}
+			if (FAILED(hr) || !tw) { logf("twin for %s failed: %08lx", kTargets[t].label, (unsigned long)hr); fail = true; continue; }
+			ID3D12PipelineState *old = s.twin[v].exchange(tw, std::memory_order_acq_rel);
+			if (old) g_retired.push_back({ old, std::chrono::steady_clock::now() });
+			s.builtKey[v] = keys[t];
+			++found;
+		}
+	}
+	// all or nothing: every distinct shader found, and every pipeline of ours up to date
+	int shaders = 0;
+	{
+		std::lock_guard<std::mutex> lk(g_slotMx);
+		bool all = !fail && !g_incompatible.load();
+		for (int t = 0; t < kNumTargets; ++t)
+		{
+			const Slot &s = g_slots[t];
+			if (s.orig.load() && (!s.twin[v].load() || s.builtKey[v].empty())) all = false;
+			bool first = s.orig.load() != nullptr;
+			for (int u = 0; u < t; ++u) if (first && g_slots[u].orig.load() && !strcmp(kTargets[u].hashPrefix, kTargets[t].hashPrefix)) first = false;
+			if (first) ++shaders;
+		}
+		(v ? g_photoSet : g_complete) = all && shaders == kNumShaders;
+	}
+	g_shaders = shaders;
+	if (!fail && (v || !g_mvReady || !cur.movingCamera)) srcChanged = false;
+	for (auto *b : blobs) if (b) b->Release();
+	for (auto *b : vsBlobs) if (b) b->Release();
+	const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+	if (fail) { logf("build failed: %s", err.c_str()); write_status("shader error", shaders, ms, err); }
+	else
+	{
+		logf("%s: built %d twins in %.0f ms (strength %.2f, blades %d, quality %d, highlight %.2f/%.2f, clean edges %d, edge_fix %d, prep_split %d, debug %d) complete %d", v ? "photo" : "live", found, ms,
+			cur.strength, cur.blades, cur.quality, cur.highlightGain, cur.highlightThreshold, (int)cur.cleanEdges, cur.edgeFix, cur.prepSplit, cur.debugView, (int)(v ? g_photoSet : g_complete).load());
+		write_status(state_text(), shaders, ms, "");
+	}
+	};
+
 	while (!g_stop.load())
 	{
 		bool changed = false;
@@ -710,90 +836,25 @@ static void worker()
 
 		const uint32_t gen = g_rebuildGen.load();
 		ID3D12Device *dev = g_device.load();
+		if (changed)
+		{
+			std::lock_guard<std::mutex> lk(g_mvMx);
+			g_mv = cur.mv;
+		}
 		if (dev && !src.empty() && g_compile && (gen != builtGen || !haveBuilt || !same_shader_settings(cur, built)))
 		{
-			const auto t0 = std::chrono::steady_clock::now();
-			std::string err; int found = 0; bool fail = false;
-			ID3DBlob *blobs[kNumTargets] = {}, *vsBlobs[kNumTargets] = {};
-			std::string keys[kNumTargets];
-			ID3D12PipelineState *origs[kNumTargets] = {};
-			for (int t = 0; t < kNumTargets && !fail; ++t)
-			{
-				origs[t] = g_slots[t].orig.load();
-				if (!origs[t]) continue;
-				keys[t] = shader_key(cur, kTargets[t].kind);
-				{ std::lock_guard<std::mutex> lk(g_slotMx); if (!srcChanged && g_slots[t].twin.load() && g_slots[t].builtKey == keys[t]) continue; }
-				blobs[t] = compile_variant(src, cur, kTargets[t].field, kTargets[t].kind, err);
-				if (!blobs[t]) fail = true;
-				if (!fail && kTargets[t].kind == COMPOSITE)
-				{
-					vsBlobs[t] = compile_variant(src, cur, kTargets[t].field, kTargets[t].kind, err, true);
-					if (!vsBlobs[t]) fail = true;
-				}
-			}
-			if (!fail)
-			{
-				std::lock_guard<std::mutex> lk(g_slotMx);
-				for (int t = 0; t < kNumTargets; ++t)
-				{
-					Slot &s = g_slots[t];
-					if (!s.orig.load() || !blobs[t]) continue;
-					if (s.orig.load() != origs[t]) continue;   // replaced meanwhile: next round
-					ID3D12PipelineState *tw = nullptr;
-					HRESULT hr = E_FAIL;
-					if (s.graphics)
-					{
-						if (!vsBlobs[t]) continue;
-						D3D12_GRAPHICS_PIPELINE_STATE_DESC d = s.g;
-						d.pRootSignature = s.rootSig;
-						d.VS = { vsBlobs[t]->GetBufferPointer(), vsBlobs[t]->GetBufferSize() };
-						d.PS = { blobs[t]->GetBufferPointer(), blobs[t]->GetBufferSize() };
-						hr = o_CreateGraphics ? o_CreateGraphics(dev, &d, __uuidof(ID3D12PipelineState), (void **)&tw)
-						                      : dev->CreateGraphicsPipelineState(&d, __uuidof(ID3D12PipelineState), (void **)&tw);
-					}
-					else
-					{
-						D3D12_COMPUTE_PIPELINE_STATE_DESC d = {};
-						d.pRootSignature = s.rootSig;
-						d.CS = { blobs[t]->GetBufferPointer(), blobs[t]->GetBufferSize() };
-						d.NodeMask = s.nodeMask;
-						hr = o_CreateCompute(dev, &d, __uuidof(ID3D12PipelineState), (void **)&tw);
-					}
-					if (FAILED(hr) || !tw) { logf("twin for %s failed: %08lx", kTargets[t].label, (unsigned long)hr); fail = true; continue; }
-					ID3D12PipelineState *old = s.twin.exchange(tw, std::memory_order_acq_rel);
-					if (old) g_retired.push_back({ old, std::chrono::steady_clock::now() });
-					s.builtKey = keys[t];
-					++found;
-				}
-			}
-			// all or nothing: every distinct shader found, and every pipeline of ours up to date
-			int shaders = 0;
-			{
-				std::lock_guard<std::mutex> lk(g_slotMx);
-				bool all = !fail && !g_incompatible.load();
-				for (int t = 0; t < kNumTargets; ++t)
-				{
-					const Slot &s = g_slots[t];
-					if (s.orig.load() && (!s.twin.load() || s.builtKey.empty())) all = false;
-					bool first = s.orig.load() != nullptr;
-					for (int u = 0; u < t; ++u) if (first && g_slots[u].orig.load() && !strcmp(kTargets[u].hashPrefix, kTargets[t].hashPrefix)) first = false;
-					if (first) ++shaders;
-				}
-				g_complete = all && shaders == kNumShaders;
-			}
-			g_shaders = shaders;
-			if (!fail) srcChanged = false;
-			for (auto *b : blobs) if (b) b->Release();
-			for (auto *b : vsBlobs) if (b) b->Release();
-			const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-			if (fail) { logf("build failed: %s", err.c_str()); write_status("shader error", shaders, ms, err); }
-			else
-			{
-				logf("built %d twins in %.0f ms (strength %.2f, blades %d, quality %d, highlight %.2f/%.2f, clean edges %d, edge_fix %d, prep_split %d, debug %d) complete %d", found, ms,
-					cur.strength, cur.blades, cur.quality, cur.highlightGain, cur.highlightThreshold, (int)cur.cleanEdges, cur.edgeFix, cur.prepSplit, cur.debugView, (int)g_complete.load());
-				write_status(state_text(), shaders, ms, "");
-			}
+			g_photoSet = false; photoBuilt = false; lastLiveBuild = std::chrono::steady_clock::now();
+			build(dev, cur, 0);
 			built = cur; haveBuilt = true; builtGen = gen;
+		}
+		// the photo set waits until the sliders rest, so dragging one stays as quick as before
+		else if (dev && haveBuilt && g_complete && g_mvReady && cur.movingCamera && (!photoBuilt || photoKey != photo_key(cur)) &&
+			std::chrono::steady_clock::now() - lastLiveBuild > std::chrono::milliseconds(400))
+		{
+			g_photoSet = false;
+			build(dev, photo_settings(cur), 1);
+			photoBuilt = true; photoKey = photo_key(cur);
+			if (gen != g_rebuildGen.load()) photoBuilt = false;
 		}
 		else if (changed && haveBuilt)
 		{
@@ -819,7 +880,7 @@ extern "C" __declspec(dllexport) void Query(R4PluginInfo *info)
 	info->name = kName;
 	info->author = L"Photo Mode Bokeh contributors";
 	info->version = { PB_VERSION_MAJOR, PB_VERSION_MINOR, PB_VERSION_PATCH, 0, 0 };
-	info->runtime = { 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF };              // runtime independent (no game memory used)
+	info->runtime = { 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF };              // any version: the parts that touch the game are found by pattern or left out
 }
 
 extern "C" __declspec(dllexport) uint32_t Supports() { return 0; }  // API v1 compat 0
@@ -842,6 +903,7 @@ extern "C" __declspec(dllexport) bool Main(HMODULE self, uint8_t reason, const v
 		if (!g_compile) logf("d3dcompiler_47.dll not available: bokeh disabled");
 
 		if (MH_Initialize() != MH_OK) { logf("MinHook init failed"); return true; }
+		install_multiview();
 		if (!install_d3d12_hooks()) logf("some D3D12 hooks failed; bokeh may not work");
 		write_status("waiting for photo mode DoF", 0, 0, "");
 		g_worker = std::thread(worker);
