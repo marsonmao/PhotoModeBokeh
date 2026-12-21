@@ -77,10 +77,10 @@ static bool parse_dof(const float *c, DofInfo &o)
 // The live view and photos use one lens formula (NearFar in the shader), so a photo looks like the live view. Its values are
 // written over the game's before the graphics card reads them; the game rewrites the buffer for every frame.
 // parse_dof no longer accepts the result, so it is changed once. c[11] = -1 tells the shader; without it the shader uses
-// the game's own values.
-static void set_lens(float *c, float F, float coc, float zone, float shiftX, float shiftY)
+// the game's own values. Photo frame n: -2 - n.
+static void set_lens(float *c, float F, float coc, float zone, float shiftX, float shiftY, int frame = -1)
 {
-	c[4] = shiftX; c[5] = F; c[6] = coc; c[7] = shiftY; c[8] = coc; c[10] = zone; c[11] = -1;
+	c[4] = shiftX; c[5] = F; c[6] = coc; c[7] = shiftY; c[8] = coc; c[10] = zone; c[11] = -2.0f - frame;
 }
 
 std::atomic<int> g_focusSet{ 0 };            // passes that got the photo's focus distance
@@ -88,10 +88,10 @@ static void read_dof_constants()
 {
 	if (!g_mvReady) return;
 	const bool live = active() && g_complete.load(std::memory_order_acquire);   // our shaders are in place
-	float want, coc, zone, sh[2] = {}; MvSettings s; auto cam = g_liveCam;
+	float want, coc, zone, sh[2] = {}; int frame = -1; MvSettings s; auto cam = g_liveCam;
 	{
 		std::lock_guard<std::mutex> lk(g_mvMx); want = g_run ? g_photoFocus : 0; coc = g_photoCoc; zone = g_photoZone; s = g_mv; cam = g_liveCam;
-		if (want > 0 && g_frames.num) { const int i = g_frames.num - 1 - s.lag; memcpy(sh, g_frames.uv[(i < 0 ? 0 : i) & 63], 8); ++g_frames.passes; }
+		if (want > 0 && g_frames.num) { const int i = g_frames.num - 1 - s.lag; memcpy(sh, g_frames.uv[(i < 0 ? 0 : i) & 63], 8); frame = g_frames.idx[(i < 0 ? 0 : i) & 63]; ++g_frames.passes; }
 	}
 	DofInfo d, found; bool ok = false; int known = 0;
 	const unsigned have = tl_cbvNum < kRing ? tl_cbvNum : kRing;
@@ -110,7 +110,7 @@ static void read_dof_constants()
 			if (!parse_dof(c, d)) continue;
 			if (!ok) { ok = true; found = d; }
 			if (want <= 0 && !live) break;
-			if (want > 0) set_lens(c, want, coc, zone, sh[0], sh[1]);
+			if (want > 0) set_lens(c, want, coc, zone, sh[0], sh[1], frame);
 			else
 			{
 				int eye; const bool seen = GetTickCount64() - cam.at < 500 && cam.fov > 0.5f && cam.fov < 170 && cam.aspect > 0.2f && cam.aspect < 8;

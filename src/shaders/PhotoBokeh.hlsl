@@ -111,6 +111,16 @@
 #ifndef FRINGE
 #define FRINGE 0.0              // 0..1: colour fringe, red rim / blue centre; neutral over even areas
 #endif
+// ---- photo frames: 25 pictures from 25 points of the lens, every one fills its own part of the disc (see CellProfile)
+#ifndef CELLS
+#define CELLS 0
+#endif
+#ifndef GAP
+#define GAP 0.5                 // radius of that part, as a part of the disc
+#endif
+#ifndef LOOK_EDGE
+#define LOOK_EDGE 0.0           // the Disc edge setting (DISC_EDGE is overridden in photo frames)
+#endif
 // ---- own focus distance
 #ifndef FOCUS_SHARP
 #define FOCUS_SHARP 0.2         // depth that stays fully sharp, as a part of the focus distance on each side (0.2 = vanilla)
@@ -181,9 +191,65 @@ float RingAngle(uint j, uint i) { return TWO_PI * ((float)i + ((j & 1) ? 0.5 : 0
 // squash applied to every tap offset
 static const float2 kSquash = float2(1.0 - 0.5 * ANAMORPHIC, 1.0);
 
+#if CELLS
+// A lamp shows up in frame n at the place of lens point n within its disc. If the frames only blurred that spot, the 25 spots
+// would add up to a disc with a soft rim. So the spots share the disc: every place x in it belongs to the frames nearby
+// (weights phi, divided by their sum), and nothing reaches past the rim. The average of the 25 frames is then exactly the disc of the
+// live view, with its rim, cat-eye and edge. MultiView.h (cell_samples) weights the frames by the size of their share.
+static bool   s_cells = false;
+static float2 s_point = 0.0;
+float2 LensPointAt(uint n)
+{
+    const float l = sqrt(((float)n + 0.5) / 25.0), a = (float)n * GOLDEN_ANGLE;
+    return -float2(cos(a), sin(a)) * (l * ShapeScale(a));
+}
+float Phi(float2 v)
+{
+#if BLADES >= 3
+    v /= max(ShapeScale(atan2(-v.y, -v.x - 1e-6)), 1e-3);
+#endif
+    return saturate(1.0 - dot(v, v) / (GAP * GAP));
+}
+void CellFrame(float code)      // code = what main_prep left in texel (0,0)
+{
+    const uint n1 = (uint)(code * 1024.0 + 0.5);
+    s_cells = n1 >= 1 && n1 <= 25;
+    s_point = LensPointAt(max(n1, 1) - 1);
+}
+// q -> place in the whole disc, before the shape (length 1 = rim)
+float2 CellPlace(float2 q, out float2 x)
+{
+    x = s_point + q * GAP * ShapeScale(atan2(-q.y, -q.x - 1e-6));
+    return x / max(ShapeScale(atan2(-x.y, -x.x - 1e-6)), 1e-3);
+}
+float CellProfile(float2 q, float2 uv, float tapR)
+{
+    float2 x; const float2 p = CellPlace(q, x);
+    const float l = length(p), full = tapR / GAP;
+    float w = saturate(1.0 - dot(q, q)) * saturate((1.0 - l) * full + 0.5);
+    [branch] if (w > 0.0)
+    {
+        float sum = 0.0;
+        [loop] for (uint m = 0; m < 25; ++m) sum += Phi(x - LensPointAt(m));
+        w /= max(sum, 1e-3);
+    }
+    if (LOOK_EDGE < 0.0) w *= 1.0 + LOOK_EDGE * saturate(l * l);
+    if (LOOK_EDGE > 0.0) w *= 1.0 + 3.0 * LOOK_EDGE * smoothstep(0.6, 0.9, l);
+    if (CAT_EYE > 0.0)
+    {
+        const float2 shift = (uv - 0.5) * float2(1.743, 0.981) * (1.1 * CAT_EYE);
+        w *= saturate((1.0 - length(p - shift)) * max(full * 0.5, 2.0) + 0.5);
+    }
+    return w;
+}
+#endif
+
 // light profile of one disc; q = offset from the disc centre in disc radii (before the squash)
 float DiscProfile(float2 q, float2 uv, float tapR)
 {
+#if CELLS
+    [branch] if (s_cells) return CellProfile(q, uv, tapR);
+#endif
     float w = 1.0;
     const float l = length(q);
     if (DISC_EDGE < 0.0) w *= 1.0 + DISC_EDGE * saturate(l * l);
@@ -207,6 +273,13 @@ float DiscMean(float2 uv)
     return m;
 }
 float3 FringeTint(float l) { return 1.0 + FRINGE * 1.4 * (saturate(l) - 0.667) * float3(1.0, 0.0, -1.0); }
+float3 FringeTint2(float2 q)
+{
+#if CELLS
+    if (FRINGE > 0.0 && s_cells) { float2 x; return FringeTint(length(CellPlace(q, x))); }
+#endif
+    return FringeTint(length(q));
+}
 
 // ---------------------------------------------------------------- gather (first pass)
 Texture2D<float4>   g_colorCoc : register(t0, space0);   // half-res colour (+CoC)
@@ -248,7 +321,7 @@ void GatherNearSpread(uint2 px)
     float2 layerSize;
     g_colorCoc.GetDimensions(layerSize.x, layerSize.y);
     float3 fg = 0.0, bg = 0.0;
-    float  fw = 0.0, bw = 0.0, cov = 0.0;
+    float  fw = 0.0, bw = 0.0, cov = 0.0, mean = 0.0;
     uint ring = 0, slot = 0;
     [loop]
     for (uint i = 0; i < RING_TAPS; ++i)
@@ -263,15 +336,22 @@ void GatherNearSpread(uint2 px)
         const float4 tap  = g_colorCoc.Load(int3(min(int2(suv * layerSize), int2(layerSize) - 1), 0));
         const float  tapR = clamp(tap.a * RADIUS_SCALE, 1.0, MAX_RADIUS);
         // a tap stands for R^2/N of area and spreads its light over tapR^2
+#if CELLS
+        mean += DiscProfile(float2(c, s) * r01, uv, R);
+#endif
         const float  w    = saturate(tapR - dist + 1.0) * OwnMask(tap.a) * min(R * R / ((float)RING_TAPS * tapR * tapR), 1.0)
                           * DiscProfile(float2(c, s) * (dist / tapR), uv, tapR);   // foreground discs are upside down: the cut is on the other side
         const float  hw   = w * (1.0 + HL_GAIN * max(Luma(tap.rgb) - HL_THRESHOLD, 0.0));
-        fg += tap.rgb * FringeTint(dist / tapR) * hw; fw += hw; cov += w;
+        fg += tap.rgb * FringeTint2(float2(c, s) * (dist / tapR)) * hw; fw += hw; cov += w;
         // clearly outside any foreground (dilated CoC = 0): what is behind it
         const float  b    = g_tileCoc.SampleLevel(g_smp, suv, 0.0).x > 0.0 ? 0.0 : 1.0 - 0.8 * r01;
         bg += tap.rgb * b; bw += b;
     }
+#if CELLS
+    cov = saturate(cov / (s_cells ? max(mean / (float)RING_TAPS, 1e-3) : DiscMean(uv)));
+#else
     cov = saturate(cov / DiscMean(uv));
+#endif
     fg  = fw > 1e-6 ? fg / fw : centre.rgb;
     bg  = bw > 1e-3 ? bg / bw : fg;
     // barely blurred pixels keep their own colour
@@ -283,6 +363,9 @@ void GatherNearSpread(uint2 px)
 [numthreads(16, 16, 1)]
 void main_gather(uint3 tid : SV_DispatchThreadID)
 {
+#if CELLS
+    CellFrame(g_colorCoc.Load(int3(0, 0, 0)).r);
+#endif
 #if SPREAD && !FIELD
     GatherNearSpread(tid.xy);
 #else
@@ -347,7 +430,13 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
     // plain disc (acc, wsum); boosted light (bAcc) with its share of the soft disc (bSoft) and of a full one (bFull)
     wsum = OwnMask(centre.a); acc = centre.rgb * wsum;
     float  bFull = wc - wsum, bSoft = bFull, wFlat = wsum;
-    float3 bAcc = centre.rgb * min(1.0, BOOST_CAP / max(Luma(centre.rgb), 1e-4)) * bFull;
+#if CELLS
+    {
+        const float k = DiscProfile(float2(0.0, 0.0), uv, radius);
+        wsum *= k; acc *= k; bSoft *= k;
+    }
+#endif
+    float3 bAcc = centre.rgb * min(1.0, BOOST_CAP / max(Luma(centre.rgb), 1e-4)) * bSoft;
 #endif
 #if DIAG_TAPS
     float dW = 0.0, dCoc = 0.0, dTile = 0.0;
@@ -394,12 +483,12 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
         const float  q      = dist / max(tapR, 1.0);
 #if SOFT_BOOST
         const float  flat   = cover * OwnMask(tap.a), w = flat * DiscProfile(float2(c, s) * -q, uv, tapR), e = hw - 1.0;
-        bAcc += tap.rgb * FringeTint(q) * (min(1.0, BOOST_CAP / max(Luma(tap.rgb), 1e-4)) * w * e);
+        bAcc += tap.rgb * FringeTint2(float2(c, s) * -q) * (min(1.0, BOOST_CAP / max(Luma(tap.rgb), 1e-4)) * w * e);
         bSoft += w * e; bFull += flat * e; wFlat += flat;
 #else
         const float  w      = cover * hw * OwnMask(tap.a) * DiscProfile(float2(c, s) * -q, uv, tapR);
 #endif
-        acc  += tap.rgb * FringeTint(q) * w;
+        acc  += tap.rgb * FringeTint2(float2(c, s) * -q) * w;
         wsum += w;
 #if DIAG_TAPS
         if (Luma(tap.rgb) > DIAG_LUMA) { dW += w; dCoc += w * tap.a; dTile += w * tapR / RADIUS_SCALE; }
@@ -417,6 +506,9 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
     // nothing out of focus nearby (e.g. a sharp pixel ringed by sharp pixels): keep its own colour
 #if SOFT_BOOST
     const float3 plain = wsum > 1e-3 ? acc / wsum : centre.rgb;
+#if CELLS
+    if (s_cells) { const float k = wFlat / max(wsum, 1e-3); acc *= k; bAcc *= k; bSoft *= k; wsum = wFlat; }   // this frame's share of the disc: average 1
+#endif
     const float3 outc  = max(plain, (acc + bAcc + max(bFull - bSoft, 0.0) * plain) / max(wsum + bFull, 1e-3));
     wsum = wFlat;
 #else
@@ -783,6 +875,10 @@ void main_prep(uint3 tid : SV_DispatchThreadID)
     p_coc[tid.xy]  = float2(nearMax, max(max(farC.x, farC.y), max(farC.z, farC.w)));
     p_near[tid.xy] = float4(nearCol, nearA);
     p_far[tid.xy]  = float4(farCol, farA);
+#if CELLS
+    // tell the next passes which frame this is (they do not get the plugin's values); alpha 0 = never used as a colour
+    if (tid.x == 0 && tid.y == 0 && g_c2.w < -1.5) p_far[tid.xy] = p_near[tid.xy] = float4((-g_c2.w - 1.0) / 1024.0, 0.0, 0.0, 0.0);
+#endif
 #if DIAG_DIMS
     if (tid.x == 0 && tid.y == 0)
     {

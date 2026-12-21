@@ -36,7 +36,7 @@ struct R4PluginInfo { R4SemVer sdk; const wchar_t *name; const wchar_t *author; 
 static const wchar_t *kName = L"Photo Mode Bokeh";
 #define PB_VERSION_MAJOR 1
 #define PB_VERSION_MINOR 2
-#define PB_VERSION_PATCH 1
+#define PB_VERSION_PATCH 2
 
 // ------------------------------------------------------------------------------------------------ logging
 static std::wstring g_dir;          // ...\red4ext\plugins\PhotoBokeh\  (trailing slash)
@@ -555,7 +555,9 @@ struct Settings
 	int photoMode = -1;              // written by the CET part: 1 open, 0 closed, -1 unknown (= always on)
 	bool movingCamera = true;        // Space photos: real lens blur from 25 camera positions
 	float gapFill = 0.5f;            // hidden: our own blur in those photos, as a part of the lens blur size
+	bool gapCells = true;            // hidden: 0 = the frames blur without sharing the disc
 	float gapGain = -1.0f;           // hidden: its highlight boost, -1 = same as live
+	bool cells = false; float lookEdge = 0;   // photo set only: see CELLS in the shader
 	float gapEdge = -1.0f;           // hidden: its disc edge; soft discs add up to an even one (25 hard ones look like a flower)
 	MvSettings mv;                   // hidden parts only; the rest is filled from the settings above
 	bool lensCoc = false;            // set for photo frames: blur follows a lens instead of the game's curve
@@ -610,6 +612,7 @@ static Settings load_settings(const std::wstring &path)
 	if (json_num(s, "gap_fill", v)) st.gapFill = clampv((float)v, 0.0f, 1.0f);
 	if (json_num(s, "mv_lag", v)) st.mv.lag = clampv((int)v, 0, 8);
 	if (json_num(s, "gap_gain", v)) st.gapGain = clampv((float)v, -1.0f, 16.0f);
+	if (json_num(s, "gap_cells", v)) st.gapCells = v != 0;
 	if (json_num(s, "gap_edge", v)) st.gapEdge = clampv((float)v, -1.0f, 1.0f);
 	if (json_num(s, "mv_scale", v)) st.mv.scale = clampv((float)v, 0.0f, 4.0f);
 	if (json_num(s, "mv_white", v)) st.mv.white = clampv((float)v, -1.0f, 100.0f);
@@ -626,7 +629,7 @@ static Settings load_settings(const std::wstring &path)
 	}
 	st.mv.sharpDepth = st.sharpDepth;
 	st.mv.on = st.movingCamera; st.mv.strength = st.strength; st.mv.maxRadius = st.maxRadius; st.mv.gain = st.highlightGain;
-	st.mv.blades = st.blades; st.mv.bladeRot = st.bladeRotation; st.mv.anamorphic = st.anamorphic; st.mv.discEdge = st.discEdge; st.mv.fringe = st.fringe; st.mv.catEye = st.catEye;
+	st.mv.blades = st.blades; st.mv.bladeRot = st.bladeRotation; st.mv.anamorphic = st.anamorphic; st.mv.discEdge = st.discEdge; st.mv.fringe = st.fringe; st.mv.catEye = st.catEye; st.mv.gap = st.gapCells ? st.gapFill : 0;
 	return st;
 }
 
@@ -642,6 +645,7 @@ static bool same_shader_settings(const Settings &a, const Settings &b)
 // shader settings for the frames of a moving-camera photo: a small blur that fills the gaps between the lens points
 static Settings photo_settings(Settings s)
 {
+	s.cells = cells_on(s.mv); s.lookEdge = s.discEdge;
 	s.strength *= s.gapFill; s.maxRadius = clampv(s.maxRadius * s.gapFill, 2.0f, 96.0f);
 	s.focusView = false; s.discEdge = s.gapEdge; s.lensCoc = true;
 	if (s.gapGain >= 0) s.highlightGain = s.gapGain;
@@ -657,10 +661,10 @@ static std::string shader_key(const Settings &s, Kind kind)
 {
 	char b[400];
 	if (kind == GATHER || kind == FILL)
-		snprintf(b, sizeof b, "g %d %.4f %.4f %.4f %.4f %d %.4f %d %d %d %.3f %.3f %.3f %.3f", s.quality, s.strength, s.maxRadius, s.highlightGain, s.highlightThreshold,
+		snprintf(b, sizeof b, "g%d %.3f %.3f %d %.4f %.4f %.4f %.4f %d %.4f %d %d %d %.3f %.3f %.3f %.3f", (int)s.cells, s.lookEdge, s.gapFill, s.quality, s.strength, s.maxRadius, s.highlightGain, s.highlightThreshold,
 			s.blades, s.bladeRotation, (int)s.smooth, (int)s.cleanEdges * 10 + s.edgeFix, s.debugView, s.catEye, s.anamorphic, s.discEdge, s.fringe);
 	else
-		snprintf(b, sizeof b, "p %d %.4f %.4f %d %d %d %d %.4f %d%d", s.quality, s.strength, s.maxRadius, (int)s.smooth, (int)s.cleanEdges * 10 + s.edgeFix, s.prepSplit,
+		snprintf(b, sizeof b, "p%d %d %.4f %.4f %d %d %d %d %.4f %d%d", (int)s.cells, s.quality, s.strength, s.maxRadius, (int)s.smooth, (int)s.cleanEdges * 10 + s.edgeFix, s.prepSplit,
 			s.debugView, s.sharpDepth, (int)s.focusView, (int)s.lensCoc);
 	return b;
 }
@@ -680,13 +684,14 @@ static ID3DBlob *compile_variant(const std::string &src, const Settings &st, int
 	snprintf(ef, sizeof ef, "%d", st.edgeFix >= 0 ? st.edgeFix : (st.cleanEdges ? 1 : 0));
 	snprintf(ps, sizeof ps, "%d", st.prepSplit >= 0 ? st.prepSplit : (st.cleanEdges ? 1 : 0));
 	snprintf(dv, sizeof dv, "%d", st.debugView);
-	char ce[32], an[32], de[32], fr[32], fs[32];
+	char ce[32], an[32], de[32], fr[32], fs[32], gp[32], le[32];
+	snprintf(gp, sizeof gp, "%.4f", st.gapFill); snprintf(le, sizeof le, "(%.4f)", st.lookEdge);
 	snprintf(ce, sizeof ce, "%.4f", st.catEye); snprintf(an, sizeof an, "%.4f", st.anamorphic);
 	snprintf(de, sizeof de, "(%.4f)", st.discEdge); snprintf(fr, sizeof fr, "%.4f", st.fringe);
 	snprintf(fs, sizeof fs, "%.4f", st.sharpDepth / 100.0f);
 	const D3D_SHADER_MACRO macros[] = {
 		{ "CAT_EYE", ce }, { "ANAMORPHIC", an }, { "DISC_EDGE", de }, { "FRINGE", fr },
-		{ "FOCUS_SHARP", fs }, { "FOCUS_VIEW", st.focusView ? "1" : "0" }, { "LENS_COC", st.lensCoc ? "1" : "0" },
+		{ "CELLS", st.cells ? "1" : "0" }, { "GAP", gp }, { "LOOK_EDGE", le }, { "FOCUS_SHARP", fs }, { "FOCUS_VIEW", st.focusView ? "1" : "0" }, { "LENS_COC", st.lensCoc ? "1" : "0" },
 		{ "FIELD", f }, { "SAMPLE_COUNT", sc }, { "RADIUS_SCALE", rs }, { "MAX_RADIUS", mr }, { "HL_GAIN", hg },
 		{ "HL_THRESHOLD", ht }, { "BLADES", bl }, { "BLADE_ROT", br }, { "FILL", fi }, { "EDGE_FIX", ef }, { "PREP_SPLIT", ps }, { "DEBUG_VIEW", dv }, { nullptr, nullptr } };
 	ID3DBlob *code = nullptr, *errs = nullptr;

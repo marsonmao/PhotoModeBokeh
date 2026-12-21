@@ -15,7 +15,7 @@ src = open(sys.argv[1], 'rb').read()
 base = dict(SAMPLE_COUNT='128', RADIUS_SCALE='4.09', MAX_RADIUS='79', HL_GAIN='8', HL_THRESHOLD='0.2', BLADES='0', BLADE_ROT='0', FILL='1', EDGE_FIX='1', PREP_SPLIT='1', DEBUG_VIEW='0')
 LOOK = {'CAT_EYE':'0.8','ANAMORPHIC':'1','DISC_EDGE':'(-0.5)','FRINGE':'0.5','FOCUS_ON':'1','FOCUS_DIST':'0.4','FOCUS_RANGE':'0.05','FOCUS_VIEW':'1','DIAG_CB':'1'}
 ok = True
-for entry, prof, extra in [('main_gather','cs_5_1',dict(LOOK,FIELD='1')),('main_gather','cs_5_1',dict(LOOK,FIELD='0')),('main_prep','cs_5_1',dict(LOOK,FIELD='0')),('main_composite','ps_5_1',dict(LOOK,FIELD='0')),('main_gather', 'cs_5_1', {'FIELD': '1'}), ('main_gather', 'cs_5_1', {'FIELD': '0'}), ('main_fill', 'cs_5_1', {'FIELD': '1'}), ('main_fill', 'cs_5_1', {'FIELD': '0'}),
+for entry, prof, extra in [('main_gather','cs_5_1',dict(LOOK,FIELD='1')),('main_gather','cs_5_1',dict(LOOK,FIELD='0')),('main_prep','cs_5_1',dict(LOOK,FIELD='0')),('main_composite','ps_5_1',dict(LOOK,FIELD='0')),('main_gather','cs_5_1',dict(LOOK,FIELD='1',CELLS='1',LENS_COC='1',BLADES='6',LOOK_EDGE='(0.5)')),('main_gather','cs_5_1',{'FIELD':'0','CELLS':'1','LENS_COC':'1'}),('main_prep','cs_5_1',{'FIELD':'0','CELLS':'1','LENS_COC':'1'}),('main_gather', 'cs_5_1', {'FIELD': '1'}), ('main_gather', 'cs_5_1', {'FIELD': '0'}), ('main_fill', 'cs_5_1', {'FIELD': '1'}), ('main_fill', 'cs_5_1', {'FIELD': '0'}),
                            ('main_prep', 'cs_5_1', {'FIELD': '0'}), ('main_composite', 'ps_5_1', {'FIELD': '0'}), ('main_composite_vs', 'vs_5_1', {'FIELD': '0'}),
                            ('main_composite', 'ps_5_1', {'FIELD': '0', 'EDGE_FIX': '0'}), ('main_prep', 'cs_5_1', {'FIELD': '0', 'EDGE_FIX': '0', 'PREP_SPLIT': '0'})]:
     m = dict(base); m.update(extra)

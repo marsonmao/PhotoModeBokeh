@@ -15,6 +15,7 @@ struct MvSettings
 	bool on = false;
 	float strength = 3, maxRadius = 64, gain = 1, bladeRot = 0, anamorphic = 0, discEdge = 0, fringe = 0, catEye = 0;
 	int blades = 0;
+	float gap = 0;             // the frames' own blur as a part of the disc; > 0 = every frame fills its own share of the disc
 	float scale = 1.0f;        // hidden: camera move as a part of the lens radius. 1 with gap_fill 0.5: discs as wide as in the live view (within 2 %)
 	float white = -1.0f;       // hidden: how bright a clipped white counts (-1 = from the highlight boost)
 	int total = 1, index = 0;  // hidden: photo `index` of a set of `total` that together cover total x 25 lens points (reference shots)
@@ -32,7 +33,7 @@ static ULONGLONG g_dofAt = 0;
 extern std::atomic<int> g_focusSet;
 static float g_photoCoc = 0;                       // its blur at infinity, in the unit of the game's constants
 static float g_photoZone = 0;                      // its sharp zone, as a part of the focus distance
-static struct { float uv[64][2]; int num, passes; char log[400]; } g_frames = {};   // picture shift (uv) of the photo's frames, in order
+static struct { float uv[64][2]; int idx[64], num, passes; char log[400]; } g_frames = {};   // picture shift (uv) of the photo's frames, in order
 static struct { int pos[3]; float q[4], fov, aspect; ULONGLONG at; } g_liveCam = {};  // camera of the last normal frame
 static float g_photoAspect = 0;                    // picture width / height of the running photo
 static float g_photoFocus = 0;                     // focus distance of the running photo, 0 = no photo
@@ -66,9 +67,41 @@ static double lens_profile(const MvSettings &s, double l)
 {
 	return s.discEdge < 0 ? 1 + s.discEdge * l * l : 1 + 3.0 * s.discEdge * smooth01(0.6, 0.9, l);
 }
+// Every frame fills its own share of the disc: CellProfile in the shader, same formulas. Its share as sample points (place in the
+// disc before the shape, value); their sum is what the frame counts in the average.
+struct CellSample { float x, y, v; };
+static bool cells_on(const MvSettings &s) { return s.gap > 0.05f && s.scale == 1.0f && s.total == 1; }
+static float shape_at(const MvSettings &s, float x, float y)                 // polygon radius in the direction of a place in the disc
+{
+	if (s.blades < 3) return 1;
+	const float seg = 6.2831853f / s.blades; float b = atan2f(-y, -x) - s.bladeRot * 0.01745329252f; b -= seg * floorf(b / seg);
+	return cosf(3.14159265f / s.blades) / cosf(b - seg * 0.5f);
+}
+static int cell_samples(const MvSettings &s, int n, CellSample *o)            // up to 169
+{
+	auto at = [&](int m, float &x, float &y) { const LensPoint p = lens_point(s, m); const float k = shape_at(s, p.qx, p.qy); x = p.qx * k; y = p.qy * k; };
+	float px[kFrames], py[kFrames]; for (int m = 0; m < kFrames; ++m) at(m, px[m], py[m]);
+	int num = 0;
+	for (int ring = 0; ring <= 7; ++ring) for (int i = 0; i < (ring ? 6 * ring : 1); ++i)
+	{
+		const float r = ring / 7.5f, a = ring ? 6.2831853f * (i + (ring & 1 ? 0.5f : 0.0f)) / (6 * ring) : 0, qx = r * cosf(a), qy = r * sinf(a);
+		const float k = s.gap * shape_at(s, qx, qy), x = px[n] + qx * k, y = py[n] + qy * k, f = shape_at(s, x, y), ex = x / f, ey = y / f, l = hypotf(ex, ey);
+		if (l > 1) continue;
+		float sum = 0;
+		for (int m = 0; m < kFrames; ++m) { const float vx = x - px[m], vy = y - py[m], h = s.gap * shape_at(s, vx, vy), t = 1 - (vx * vx + vy * vy) / (h * h); if (t > 0) sum += t; }
+		o[num++] = { ex, ey, (float)((1 - r * r) / fmaxf(sum, 1e-3f) * lens_profile(s, l)) };
+	}
+	return num;
+}
 // weight of frame n per colour channel; each channel's weights average exactly 1, so sharp areas keep their colour
 static void lens_weights(const MvSettings &s, int n, float w[3])
 {
+	if (cells_on(s))
+	{
+		double sum = 0, own = 0; CellSample c[169];
+		for (int i = 0; i < kFrames; ++i) { double m = 0; for (int k = cell_samples(s, i, c); k--;) m += c[k].v; sum += m; if (i == n) own = m; }
+		w[0] = w[1] = w[2] = (float)(own * kFrames / sum); return;               // the colour fringe is in the shader
+	}
 	const double sign[3] = { 1, 0, -1 };
 	for (int c = 0; c < 3; ++c)
 	{
@@ -87,11 +120,16 @@ constexpr int kGx = 64, kGy = 36;
 struct CatGrid { float w[kGy + 1][kGx + 1][3]; };
 static void cat_grid(const MvSettings &s, int n, const float w[3], CatGrid &g)
 {
-	const LensPoint p = lens_point(s, n);
+	const LensPoint p = lens_point(s, n); const bool cells = cells_on(s); CellSample cs[169]; const int num = cells ? cell_samples(s, n, cs) : 0;
 	for (int j = 0; j <= kGy; ++j) for (int i = 0; i <= kGx; ++i)
 	{
 		const float sx = ((float)i / kGx - 0.5f) * 1.743f * 1.1f * s.catEye, sy = ((float)j / kGy - 0.5f) * 0.981f * 1.1f * s.catEye;
 		float m = (1.0f - hypotf(p.qx - sx, p.qy - sy)) * 2.5f + 0.5f; m = m < 0 ? 0 : m > 1 ? 1 : m;   // soft: 25 points must not switch on and off
+		if (cells)
+		{
+			float t = 0; for (int k = 0; k < num; ++k) { const float d = (1 - hypotf(cs[k].x - sx, cs[k].y - sy)) * 10 + 0.5f; t += cs[k].v * (d < 0 ? 0 : d > 1 ? 1 : d); }
+			g.w[j][i][0] = g.w[j][i][1] = g.w[j][i][2] = t / 20; continue;
+		}
 		for (int c = 0; c < 3; ++c) g.w[j][i][c] = m * w[c];
 	}
 }
@@ -246,7 +284,7 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 	shift[0] = s->orgShift[0] + a * k / aspect; shift[1] = s->orgShift[1] + b * k;
 	{
 		// far away the picture moved by this much (uv); the shader moves the sharp zone back by its part of it
-		auto &f = g_frames; float *t = f.uv[f.num++ & 63]; t[0] = 0.5f * a * k / aspect; t[1] = -0.5f * b * k;
+		auto &f = g_frames; f.idx[f.num & 63] = n; float *t = f.uv[f.num++ & 63]; t[0] = 0.5f * a * k / aspect; t[1] = -0.5f * b * k;
 		const size_t l = strlen(f.log); if (l < sizeof f.log - 12) snprintf(f.log + l, sizeof f.log - l, " %d", f.passes);
 		f.passes = 0;
 	}
@@ -395,7 +433,7 @@ static bool h_AccAdd(Acc *acc, void *src)
 		if (g_run && g_mv.light)
 		{
 			g_accSet = g_mv; g_accTrack = { e.img->data, 0 };
-			g_curve.set(g_mv.white >= 1 ? g_mv.white : 1.0 + 0.75 * g_mv.gain);
+			g_curve.set(g_mv.white >= 1 ? g_mv.white : 1.0 + 1.75 * g_mv.gain);
 			logf("moving camera: averaging light, white counts %.2f, image %p, %u rows x %u bytes", g_curve.white, (void *)e.img->data, e.img->rows, e.img->pitch);
 			if (g_accSet.catEye > 0)
 			{
