@@ -67,10 +67,10 @@ static bool parse_dof(const float *c, DofInfo &o)
 {
 	if (!(c[0] > 0 && c[0] < 0.02f && c[1] > 0 && c[1] < 0.02f)) return false;
 	if (!(c[4] > 0 && c[5] > 0 && c[6] > 0 && c[7] > 0)) return false;
-	const float ratio = c[7] / c[5], slope = fmaxf(1.0f / c[5], c[6]);          // 1.5 with manual focus, a bit less with autofocus
+	const float ratio = c[7] / c[5], slope = fmaxf(1.0f / c[5], c[6]);
 	if (!(ratio > 1.1f && ratio < 2.2f) || fabsf(c[4] / slope - 1.0f) > 0.02f) return false;
 	if (!(c[8] > 0 && c[8] < 50 && c[9] > 0 && c[9] < 5000 && c[13] > 0.2f && c[13] < 1.001f)) return false;
-	o = { 0.5f * (c[5] + c[7]), c[8], c[9], 2.0f * c[1] / c[13], c[6], ratio < 1.499f };
+	o = { 0.5f * (c[5] + c[7]), c[8], c[9], 2.0f * c[1] / c[13], c[6] };
 	return true;
 }
 

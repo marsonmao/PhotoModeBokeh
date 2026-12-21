@@ -65,6 +65,9 @@
                                 // depth there, so nothing farther can spread over a pixel, and a nearer object only spreads by its own
                                 // small size: no pale halo or dark rim around things just outside the sharp zone. On with Clean edges
 #endif
+#ifndef BEHIND_OUT
+#define BEHIND_OUT (FAR_OWN && LENS_COC)
+#endif
 #ifndef SOFT_BOOST
 #define SOFT_BOOST LENS_COC     // photo frames: the highlight boost keeps the soft shape of the disc. The plain boost makes every disc hard,
 #endif                          // and 25 hard discs in a photo look like a flower
@@ -382,7 +385,11 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
 #else
         const float  tapR   = min(FieldCoc(g_tileCoc.SampleLevel(g_smp, suv, 0.0)) * RADIUS_SCALE, MAX_RADIUS);
 #endif
-        const float  cover  = saturate(tapR - dist + 1.0);     // scatter-as-gather: does the tap's disc reach us?
+        float        cover  = saturate(tapR - dist + 1.0);     // scatter-as-gather: does the tap's disc reach us?
+#if BEHIND_OUT && FIELD
+        // what lies clearly behind a slightly blurred object is hidden by it; single sharp samples of it would sparkle there
+        if (centre.a > 0.0) cover *= 1.0 - saturate((tap.a - centre.a) * RADIUS_SCALE - 1.0) * smoothstep(1.3, 2.0, tap.a / centre.a);
+#endif
         const float  hw     = 1.0 + HL_GAIN * max(Luma(tap.rgb) - HL_THRESHOLD, 0.0);
         const float  q      = dist / max(tapR, 1.0);
 #if SOFT_BOOST
@@ -535,7 +542,7 @@ void main_fill(uint3 tid : SV_DispatchThreadID)
 #define PREP_TENT 0             // 1 = game's 4x4 colour tent where all 4 samples agree (reaches 1 px past the depth footprint -> rim colour leaks, speckled halo); 0 = 2x2 mean of the layer's own samples
 #endif
 #ifndef PREP_ERODE
-#define PREP_ERODE EDGE_FIX      // 1 = far-layer alpha (tap weight) drops to 0 when any depth texel within +-2 (4x4 block) is not far; on with Clean edges
+#define PREP_ERODE (EDGE_FIX && !LENS_COC)      // 1 = far-layer alpha (tap weight) drops to 0 when any depth texel within +-2 (4x4 block) is not far; on with Clean edges
 #endif
 
 cbuffer SPC : register(b12, space0) { float4 g12[157]; };   // engine SharedPixelConsts; rows 25/26 = depth -> view z
@@ -596,9 +603,15 @@ float ZoneMove(float z)
     const float c = 1.0 - g_c1.y / max(z, 0.02);
     return c > ZONE ? c - (c - ZONE) / (1.0 - ZONE) : c < -ZONE ? -ZONE : c;
 }
+#ifndef ZONE_RIM
+#define ZONE_RIM 0              // 1 = for pictures whose edges are already smoothed. The frames of a photo have hard edges
+#endif
 // nearest surface within one pixel: the soft rim of a hair strand has the background's depth but belongs to the strand
 float NearZ(Texture2D<float> depth, float2 uv, float2 texel)
 {
+#if !ZONE_RIM
+    return ViewZ(depth.SampleLevel(p_pt, uv, 0.0).xxxx).x;
+#endif
     float z = 1e9;
     [unroll] for (int k = 0; k < 4; ++k)
     {
@@ -618,11 +631,13 @@ float2 ZoneUv(Texture2D<float> depth, float2 uv)
     {
     const int   n = clamp((int)ceil(len * ZONE * 2.0), 1, 40);
     const float dt = ZONE / n, tol = max(0.75, len * dt * 0.75);
-    float bestZ = 1e9, best = 0.0, farZ = -1.0, far = 0.0;
+    float bestZ = 1e9, best = 0.0, farC = -1e9, farOff = 1e9, far = 0.0;
     [loop] for (int i = -n; i <= n; ++i)
     {
         const float t = i * dt, z = NearZ(depth, uv + SHIFT * t, 1.0 / sz), m = ZoneMove(z);
-        if (z > farZ) { farZ = z; far = m; }
+        // the farthest surface on the way, read where it is really visible, as close as possible to where it belongs
+        const float c = 1.0 - g_c1.y / max(z, 0.02), off = abs(m - t);
+        if (c > farC + 0.05 || (c > farC - 0.05 && off < farOff)) { farC = max(farC, c); farOff = off; far = t; }
         [branch] if (abs(m - t) * len <= tol && z < bestZ)
         {
             // the same surface must really be there
@@ -638,7 +653,8 @@ float2 ZoneUv(Texture2D<float> depth, float2 uv)
 #endif
 }
 // Catmull-Rom, limited to the 4 nearest pixels: moving a picture by a part of a pixel must not soften it
-float3 SampleCrisp(Texture2D<float4> tex, float2 uv)
+// Next to an edge (another surface among those 4) the nearest pixel is taken as it is, or the sharp background would leak in.
+float3 SampleCrisp(Texture2D<float4> tex, Texture2D<float> depth, float2 uv)
 {
     float2 sz; tex.GetDimensions(sz.x, sz.y);
     const float2 p = uv * sz - 0.5, b = floor(p), f = p - b;
@@ -650,7 +666,10 @@ float3 SampleCrisp(Texture2D<float4> tex, float2 uv)
         s += c * w[x].x * w[y].y;
         if (x > 0 && x < 3 && y > 0 && y < 3) { lo = min(lo, c); hi = max(hi, c); }
     }
-    return clamp(s, lo, hi);
+    const float4 z = ViewZ(depth.GatherRed(p_pt, uv));
+    const float zn = min(min(z.x, z.y), min(z.z, z.w)), zf = max(max(z.x, z.y), max(z.z, z.w));
+    const bool edge = abs(g_c1.y / max(zn, 0.02) - g_c1.y / max(zf, 0.02)) * length(SHIFT * sz) > 1.5;
+    return edge && !ZONE_RIM ? tex.SampleLevel(p_pt, uv, 0.0).rgb : clamp(s, lo, hi);
 }
 
 #ifdef ZONE_TEST              // tests/zone.sh: only the moved-back picture
@@ -658,7 +677,7 @@ float3 SampleCrisp(Texture2D<float4> tex, float2 uv)
 void main_zone(uint3 tid : SV_DispatchThreadID)
 {
     float2 sz; p_colour.GetDimensions(sz.x, sz.y);
-    p_far[tid.xy] = float4(SampleCrisp(p_colour, ZoneUv(p_depth, (float2(tid.xy) + 0.5) / sz)), 1.0);
+    p_far[tid.xy] = float4(SampleCrisp(p_colour, p_depth, ZoneUv(p_depth, (float2(tid.xy) + 0.5) / sz)), 1.0);
 }
 #endif
 
@@ -801,6 +820,10 @@ void main_prep(uint3 tid : SV_DispatchThreadID)
 #define JBU_RADIUS 2.0          // spatial reach in depth texels
 #endif
 
+#ifndef EDGE_WIDE
+#define EDGE_WIDE 1.0            // 0 = off
+#endif
+
 #ifndef NO_LEAK
 #define NO_LEAK SOLID_DISC      // 1 = clearly blurred pixels take the blurred layer fully; the game's pow(c, 1/16) stays a few percent
                                 // below 1 there, which lets sharp sparks and lines show through the discs
@@ -840,7 +863,7 @@ CompVSOut main_composite_vs(uint id : SV_VertexID)
 float ViewZ1(float d) { return 1.0 / max((d * g12[26].x + g12[26].y) * g12[25].x + g12[25].y, 1e-7); }
 
 // x = far blend, y = near blend, exactly as the game computes them for one depth value
-float2 CompMask(float z)
+float2 CompMask(float z, float wide = 0.0)
 {
     const float2 nf = NearFar(z);
     const float nearC = nf.x, farC = nf.y;
@@ -850,7 +873,7 @@ float2 CompMask(float z)
 #endif
 #if FAR_OWN
     // the blurred layer has half the resolution: below about one of its texels of blur the full picture is the better one
-    m.x = smoothstep(0.4, 1.5, farC * g_c2.y * RADIUS_SCALE);
+    m.x = smoothstep(lerp(0.4, 2.0, wide), lerp(1.5, 6.0, wide), farC * g_c2.y * RADIUS_SCALE);
 #endif
     return m;
 }
@@ -862,7 +885,7 @@ float4 main_composite(CompVSOut i) : SV_Target
     const float2 uv = i.uv;
 #if KEEP_ZONE
     const float2 suv = ZoneUv(c_depth, uv);
-    const float3 scene = any(suv != uv) ? SampleCrisp(c_scene, suv) : c_scene.Sample(p_pt, uv).rgb;
+    const float3 scene = any(suv != uv) ? SampleCrisp(c_scene, c_depth, suv) : c_scene.Sample(p_pt, uv).rgb;
 #else
     const float2 suv = uv;
     const float3 scene = c_scene.Sample(p_pt, uv).rgb;
@@ -886,11 +909,20 @@ float4 main_composite(CompVSOut i) : SV_Target
         float2 acc = 0.0;
         float  ws = 0.0, wsSpatial = 0.0;
         float2 accSpatial = 0.0;
+        // A slightly blurred object in front of a much more blurred background: the blurred layer cuts its edge along the
+        // coarse depth (stairs), so near that edge the full picture is used up to a larger blur.
+        float4 za[4]; float farMax = 0.0;
+        [unroll] for (int k = 0; k < 4; ++k)
+        {
+            za[k] = ViewZ(c_depth.GatherRed(p_pt, (b + float2((k & 1) ? 2.0 : 0.0, (k & 2) ? 2.0 : 0.0)) / dsz));
+            const float4 fc = FarC4(za[k]); farMax = max(farMax, max(max(fc.x, fc.y), max(fc.z, fc.w)));
+        }
         [unroll] for (int y = -1; y <= 2; ++y)
         [unroll] for (int x = -1; x <= 2; ++x)
         {
             const int2  t  = clamp(int2(b) + int2(x, y), 0, hi);
-            const float2 mt = CompMask(ViewZ1(c_depth.Load(int3(t, 0))));
+            const float zt = ViewZ1(c_depth.Load(int3(t, 0)));
+            const float2 mt = CompMask(zt, EDGE_WIDE * smoothstep(2.0, 4.0, farMax / max(NearFar(zt).y * g_c2.y, 1e-4)));
             const float2 d  = abs(float2(x, y) - f);
             const float  sp = saturate(1.0 - d.x / JBU_RADIUS) * saturate(1.0 - d.y / JBU_RADIUS);
             const float3 g  = Guide(c_scene.SampleLevel(p_lin, (float2(t) + 0.5) / dsz, 0.0).rgb);

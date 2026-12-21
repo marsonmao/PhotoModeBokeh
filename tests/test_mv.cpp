@@ -104,7 +104,7 @@ int main(int argc, char **argv)
 		CHECK(worst < 0.1, "focus point stays put: max %.3f px; far background moves up to %.1f px", worst, farPx);
 		CHECK(hypot(sx, sy) / 25 < 0.02 * R * 5, "lens points centred: mean %.5f m", hypot(sx, sy) / 25);
 		F(kOffJitter)[0] = F(kOffJitter)[1] = 1; CHECK(stub_check(v.data()) == 1 && !memcmp(pos, home, 12) && F(kOffShift)[0] == 0 && F(kOffShift)[1] == 0 && !photo_running(), "after the photo: camera exactly restored");
-		g_mv.on = false; F(kOffJitter)[0] = F(kOffJitter)[1] = 0; stub_check(v.data()); CHECK(!memcmp(pos, home, 12) && !photo_running(), "switched off: photo frames untouched"); 
+		g_mv.on = false; F(kOffJitter)[0] = F(kOffJitter)[1] = 0; g_liveCam = {}; stub_check(v.data()); CHECK(!memcmp(pos, home, 12) && !photo_running() && g_liveCam.at && !memcmp(g_liveCam.pos, home, 12), "switched off: photo frames untouched, camera known for the focus"); 
 		F(kOffJitter)[0] = -0.8f; F(kOffJitter)[1] = 0.8f; stub_check(v.data()); g_mv.on = true; F(kOffJitter)[0] = F(kOffJitter)[1] = 0; g_dofAt = GetTickCount64(); stub_check(v.data()); CHECK(photo_running() && memcmp(pos, home, 12), "on again right after a photo without it");
 		F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); CHECK(!memcmp(pos, home, 12), "camera restored again");
 	}
@@ -117,7 +117,7 @@ int main(int argc, char **argv)
 		set({ -0.03, 2.66, 0, 0.03, 2.62, 0 }); CHECK(fabsf(go() - 2.62f) < 1e-5f && eye == 1, "nearest eye");
 		set({ 0, 1.9, 0 }); CHECK(go() == 2.714f, "eye that is blurred in the live view: ignored");
 		set({ 0.8, 2.62, 0 }); CHECK(go() == 2.714f, "eye outside the frame: ignored"); set({ 0, -2.62, 0 }); CHECK(go() == 2.714f, "eye behind the camera: ignored");
-		set({ 0, 2.62, 0 }); s.eyeFocus = false; CHECK(go() == 2.714f, "switched off");
+		set({ 0, 2.62, 0 }); s.eyeFocus = false; CHECK(go() == 2.714f, "switched off"); s.eyeFocus = true; s.autoFocus = false; CHECK(go() == 2.714f, "manual focus: kept");
 	}
 	// 3. averaging light
 	{
@@ -164,7 +164,7 @@ int main(int argc, char **argv)
 		CHECK(fabsf(r[5] - 3.2f) < 1e-5f && r[4] == 0 && r[7] == 0 && fabsf(r[10] - 0.1f) < 1e-5f && r[11] == -1 && r[6] == lens_coc(g_mv, g_dofInfo), "live view: focus on the eye, zone %.3f at aperture 4, blur %.3f", r[10], r[6]);
 		g_complete = false; r = pass(); CHECK(!memcmp(r.data(), c, sizeof c), "without our shaders the game's values stay");
 		DofInfo z = { 3, .69f, 8.64f, 2 / 1080.f, 1.0f }; std::string t; for (float N : { 1.f, 2.f, 4.f, 8.f, 16.f, 32.f, 64.f, 99.f }) { z.farSlope = 1 / N; char q[40]; snprintf(q, sizeof q, "  %g: %.0f%%", N, sharp_zone(g_mv, z) * 100); t += q; }
-		z.farSlope = 1; CHECK(sharp_zone(g_mv, z) == 0, "sharp zone per aperture:%s", t.c_str()); z.autoFocus = false; int eye; const int o0[3] = {}; const float q0[4] = { 0, 0, 0, 1 }; CHECK(photo_focus(g_mv, z, o0, q0, 55, 1.7f, eye) == 3, "manual focus stays where it is"); dhp->Release();
+		z.farSlope = 1; CHECK(sharp_zone(g_mv, z) == 0, "sharp zone per aperture:%s", t.c_str()); g_mv.autoFocus = false; int eye; const int o0[3] = {}; const float q0[4] = { 0, 0, 0, 1 }; CHECK(photo_focus(g_mv, z, o0, q0, 55, 1.7f, eye) == 3, "manual focus stays where it is"); dhp->Release();
 		up->Unmap(0, nullptr); CHECK(g_uploads.size() == 1, "unmapped buffer forgotten"); up2->Release(); hh->Release(); up->Release(); CHECK(g_uploads.empty(), "freed buffers forgotten");
 		MH_DisableHook(MH_ALL_HOOKS);
 	}

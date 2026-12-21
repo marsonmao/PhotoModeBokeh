@@ -9,7 +9,7 @@
 //  3. finish: converts the average back
 #pragma once
 
-struct DofInfo { float focus, coc, scale, ndcPerTexel, farSlope; bool autoFocus = true; };   // from the game's own DoF constants
+struct DofInfo { float focus, coc, scale, ndcPerTexel, farSlope; };   // from the game's own DoF constants
 struct MvSettings
 {
 	bool on = false;
@@ -22,6 +22,7 @@ struct MvSettings
 	float sharpDepth = 20;     // percent of the focus distance that stays sharp at aperture 16; see sharp_zone
 	int lag = 0;               // hidden: how many frames the drawing runs behind the camera update
 	bool eyeFocus = true;      // autofocus goes to the eyes
+	bool autoFocus = true;     // Photo Mode's own autofocus switch, written by the CET part
 	int eyeNum = 0; double eyes[16][3] = {};   // world positions, written by the CET part
 };
 static std::mutex g_mvMx;                          // guards g_mv, g_dofInfo and the view table
@@ -106,7 +107,7 @@ static float sharp_zone(const MvSettings &s, const DofInfo &d)
 static float photo_focus(const MvSettings &s, const DofInfo &d, const int pos[3], const float q[4], float fovDeg, float aspect, int &eye)
 {
 	eye = -1; float best = d.focus;
-	if (!s.eyeFocus || !d.autoFocus) return best;
+	if (!s.eyeFocus || !s.autoFocus) return best;
 	const double x = q[0], y = q[1], z = q[2], w = q[3];
 	const double r[3] = { 1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w) }, u[3] = { 2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y) };
 	const double f[3] = { 2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w) };
@@ -138,6 +139,12 @@ static int photo_sample(float jx, float jy)
 	return i + 5 * j;
 }
 
+static void store_live_cam(const uint8_t *v)
+{
+	memcpy(g_liveCam.pos, v + kOffPos, 12); memcpy(g_liveCam.q, v + kOffQuat, 16); memcpy(&g_liveCam.fov, v + kOffFov, 4); memcpy(&g_liveCam.aspect, v + kOffAspect, 4);
+	g_liveCam.at = GetTickCount64();
+}
+
 extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 {
 	const float *jit = reinterpret_cast<const float *>(v + kOffJitter);
@@ -146,12 +153,7 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 	if (idle && !active()) return;
 	std::lock_guard<std::mutex> lk(g_mvMx);
 	int *pos = reinterpret_cast<int *>(v + kOffPos);
-	if (idle)
-	{
-		memcpy(g_liveCam.pos, pos, 12); memcpy(g_liveCam.q, v + kOffQuat, 16); memcpy(&g_liveCam.fov, v + kOffFov, 4); memcpy(&g_liveCam.aspect, v + kOffAspect, 4);
-		g_liveCam.at = GetTickCount64();
-		return;
-	}
+	if (idle) { store_live_cam(v); return; }
 	float *shift = reinterpret_cast<float *>(v + kOffShift);
 	ViewState *s = nullptr, *spare = nullptr;
 	for (auto &e : g_views) { if (e.view == v) s = &e; else if (!e.view && !spare) spare = &e; }
@@ -187,7 +189,7 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 		if (g_mv.on) logf("moving camera: photo starts, %s (mod active %d, photo shaders %d, focus known %d)", g_run ? "on" : "off", (int)active(), (int)g_photoSet.load(), (int)fresh);
 	}
 	g_runAt = now;
-	if (!g_run) return;
+	if (!g_run) { if (active()) store_live_cam(v); return; }                    // photo without camera movement: focuses like the live view
 	if (!s) { if (!spare) return; s = spare; s->view = v; }
 	const float *q = reinterpret_cast<const float *>(v + kOffQuat);
 	const float fov = *reinterpret_cast<const float *>(v + kOffFov), aspect = *reinterpret_cast<const float *>(v + kOffAspect);

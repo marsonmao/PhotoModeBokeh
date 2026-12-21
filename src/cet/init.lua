@@ -43,6 +43,7 @@ local status, lastStatusRead = {}, -10
 local focusView = false                 -- tints what is in focus, only while the overlay is open (never in a photo)
 local photoMode = false                 -- the plugin replaces the blur only while Photo Mode is open
 local lastModeCheck = -10
+local autofocus = true                  -- Photo Mode's own autofocus switch
 
 -- Eyes of the photo characters, for the focus of Space photos. The game has no eye position, but it has a slot on the
 -- head bone; the eyes sit at a fixed place on it.
@@ -71,7 +72,7 @@ local function load()
             for k, v in pairs(data) do
                 if DEFAULTS[k] == nil or type(v) == type(DEFAULTS[k]) then S[k] = v end   -- unknown keys kept (test switches)
             end
-            S.photo_mode, S.focus_view, S.eyes = nil, nil, nil   -- live state, never restored
+            S.photo_mode, S.focus_view, S.eyes, S.autofocus = nil, nil, nil, nil   -- live state, never restored
         end
     end
 end
@@ -83,6 +84,7 @@ local function save()
         for k, v in pairs(S) do out[k] = v end
         out.photo_mode = photoMode
         out.focus_view = focusView and overlayOpen
+        out.autofocus = autofocus
         if #eyes > 0 then out.eyes = eyes end
         f:write(json.encode(out))
         f:close()
@@ -107,6 +109,16 @@ end
 local FOCUS_ATTRIBUTE = 3
 local FOCUS_MIN = 0.1
 local focusItem = nil                   -- the slider's menu row while Photo Mode is open
+
+-- the game hides the focus distance row while its autofocus is on
+local function readAutofocus()
+    local on = true
+    if focusItem then
+        local ok, visible = pcall(function() return focusItem:GetRootWidget():IsVisible() end)
+        if ok then on = not visible end
+    end
+    if on ~= autofocus then autofocus = on; dirty = true end
+end
 
 local function readEyes()
     local out = {}
@@ -174,6 +186,7 @@ registerForEvent("onUpdate", function(dt)
             if not on then focusItem = nil; characters, eyes = {}, {} end
             save()
         end
+        if on then readAutofocus() end
     end
     if photoMode and S.eye_focus and os.clock() - lastEyes > 0.2 then lastEyes = os.clock(); readEyes() end
     if focusItem and photoMode and not pcall(speedUpFocus, dt) then focusItem = nil end

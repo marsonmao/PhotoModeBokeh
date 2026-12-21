@@ -11,7 +11,7 @@ int main(int, char **a)
 	FILE *f = fopen(a[1], "rb"); std::string s; char b[8192]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0) s.append(b, n); fclose(f);
 	for (size_t p; (p = s.find(", space0")) != std::string::npos;) s.erase(p, 8);
 	auto comp = (HRESULT(WINAPI *)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob **, ID3DBlob **))GetProcAddress(LoadLibraryA("d3dcompiler_47.dll"), "D3DCompile");
-	const D3D_SHADER_MACRO m[] = { { "ZONE_TEST", "1" }, { "LENS_COC", "1" }, { nullptr, nullptr } }; ID3DBlob *c = nullptr, *e = nullptr;
+	const D3D_SHADER_MACRO m[] = { { "ZONE_TEST", "1" }, { "ZONE_RIM", "1" }, { "LENS_COC", "1" }, { nullptr, nullptr } }; ID3DBlob *c = nullptr, *e = nullptr;
 	comp(s.data(), s.size(), "t", m, nullptr, "main_zone", "cs_5_0", 1 << 15, 0, &c, &e); if (e) puts((char *)e->GetBufferPointer()); if (!c) return 1;
 	auto mk = (PFN_D3D11_CREATE_DEVICE)GetProcAddress(LoadLibraryA("d3d11.dll"), "D3D11CreateDevice"); ID3D11Device *d = nullptr; ID3D11DeviceContext *x = nullptr;
 	if (FAILED(mk(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &d, nullptr, &x))) return 2;

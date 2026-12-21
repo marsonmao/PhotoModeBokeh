@@ -617,6 +617,7 @@ static Settings load_settings(const std::wstring &path)
 	if (json_num(s, "mv_total", v)) st.mv.total = clampv((int)v, 1, 100);
 	if (json_num(s, "mv_index", v)) st.mv.index = clampv((int)v, 0, st.mv.total - 1);
 	if (json_num(s, "eye_focus", v)) st.mv.eyeFocus = v != 0;
+	if (json_num(s, "autofocus", v)) st.mv.autoFocus = v != 0;
 	if (size_t p = s.find("\"eyes\""); p != std::string::npos && (p = s.find('[', p)) != std::string::npos)
 	{
 		double e[48]; int n = 0; const char *c = s.c_str() + p + 1; char *end;
