@@ -715,8 +715,8 @@ static void write_status(const char *state, int hooked, double ms, const std::st
 	if (!f) return;
 	std::string e;
 	for (char c : err.substr(0, 300)) { if (c == '"' || c == '\\') e += '\\'; if (c == '\n' || c == '\r') c = ' '; e += c; }
-	fprintf(f, "{\"version\":\"%d.%d.%d\",\"state\":\"%s\",\"passes_found\":%d,\"compile_ms\":%.0f,\"photo\":%d,\"photo_frames\":%d,\"error\":\"%s\"}\n",
-		PB_VERSION_MAJOR, PB_VERSION_MINOR, PB_VERSION_PATCH, state, hooked, ms, photo_running() ? g_photoStep.load() : 0, kFrames, e.c_str());
+	fprintf(f, "{\"version\":\"%d.%d.%d\",\"state\":\"%s\",\"passes_found\":%d,\"compile_ms\":%.0f,\"photo\":%d,\"error\":\"%s\"}\n",
+		PB_VERSION_MAJOR, PB_VERSION_MINOR, PB_VERSION_PATCH, state, hooked, ms, photo_running() ? g_photoStep.load() : 0, e.c_str());
 	fclose(f);
 }
 

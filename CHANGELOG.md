@@ -1,7 +1,7 @@
 # Changelog
 
 ## 1.2.5
-- A dark screen with a frame counter covers the shaking picture while a Space photo is taken. It can be switched off in the panel.
+- While a Space photo is taken, the shaking picture is dimmed like in the game's own "photo saved" message.
 
 ## 1.2.4
 - Photos no longer have small white or coloured sparks in hair, lashes and eyes.
