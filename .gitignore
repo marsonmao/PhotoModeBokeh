@@ -1,3 +1,10 @@
 build/
 dist/
 __pycache__/
+*.bak*
+# own paths, see README "Build"
+local.env
+# local only: measuring tools, notes and game dumps
+tools/
+docs/private/
+manual_test_install_backup_*/

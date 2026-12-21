@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# All offline tests in parallel. Run build.sh first. Needs Python with numpy, opencv-python and lupa, and the installed game (read only).
+set -uo pipefail; cd "$(dirname "$0")/.."; . ./env.sh; mkdir -p build/log; bad=0
+declare -A P
+bash tests/run.sh   > build/log/run.txt   2>&1 & P[run]=$!
+bash tests/cells.sh > build/log/cells.txt 2>&1 & P[cells]=$!
+bash tests/zone.sh  > build/log/zone.txt  2>&1 & P[zone]=$!
+"$PYTHON" -I tests/hlsl_check.py src/shaders/PhotoBokeh.hlsl > build/log/hlsl.txt 2>&1 & P[hlsl]=$!
+"$PYTHON" -I tests/lua_check.py src/cet/init.lua > build/log/lua.txt 2>&1 & P[lua]=$!
+for n in "${!P[@]}"; do if wait "${P[$n]}"; then echo "ok    $n"; else echo "FAIL  $n (build/log/$n.txt)"; bad=1; fi; done
+exit $bad

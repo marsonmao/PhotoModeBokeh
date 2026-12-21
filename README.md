@@ -1,0 +1,74 @@
+# Photo Mode Bokeh
+
+Better depth of field for Cyberpunk 2077's Photo Mode: round, clean light discs and crisp hair and edges, live while
+you frame the shot and in the photo you save. One mod, no ReShade, and photos are taken with the game's own key.
+
+*Unofficial fan work, not approved or endorsed by CD PROJEKT RED.*
+
+## Features
+
+- Solid light discs instead of the game's soft smear: round or 5 to 9 blades, cat-eye, tall oval (anamorphic),
+  soft or bright rim, colour fringe, five presets.
+- Photo Mode's own **aperture** sets the blur and the sharp range: 1 = razor thin, 100 = everything sharp.
+- Autofocus goes to the nearest eye. The vanilla **focus distance** slider starts at 0.10 m.
+- Photos blend 25 camera positions across the lens, for cleaner hair and edges at no extra photo time.
+- No pale ghost outline around sharp subjects.
+
+## Requirements
+
+- Cyberpunk 2077 **2.5** (PC). Other versions are not supported.
+- [RED4ext](https://github.com/WopsS/RED4ext) and
+  [Cyber Engine Tweaks](https://github.com/maximegmd/CyberEngineTweaks) for that game version
+
+Tested on an AMD Radeon RX 7900 XTX.
+
+## Install
+
+Install the release zip with Vortex, or extract it into the game folder (the one that contains `bin`).
+
+To uninstall, delete `red4ext/plugins/PhotoBokeh` and `bin/x64/plugins/cyber_engine_tweaks/mods/PhotoBokeh`.
+
+## Use
+
+Open Photo Mode and turn on its depth of field. Open the Cyber Engine Tweaks overlay to see the **Photo Mode Bokeh**
+panel; every change shows at once. Rest the mouse on a **(?)** for help. Close the overlay and take the photo as usual.
+
+If something goes wrong, look at `red4ext/plugins/PhotoBokeh/PhotoBokeh.log`.
+
+## Build
+
+Needs Git Bash, Python 3 and [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases) (built with 20261215, ucrt, x86_64).
+
+```bash
+git clone --recursive <this repo>
+echo 'LLVM_MINGW=/c/path/to/llvm-mingw' > local.env   # optional: PYTHON=..., GAME_DIR=...
+bash build.sh       # build/PhotoBokeh.dll
+bash package.sh     # release zip in dist/
+bash deploy.sh      # copy the build into the game
+```
+
+Offline tests: `pip install numpy opencv-python lupa`, then `bash tests/all.sh` (about 30 s, reads the installed game's
+exe but never changes it).
+
+| Folder | Content |
+|---|---|
+| `src/PhotoBokeh.cpp` | the plugin: finds the blur passes and swaps in ours |
+| `src/MultiView.h`, `src/DofConstants.h` | camera positions for photos, focus and aperture |
+| `src/shaders/PhotoBokeh.hlsl` | the blur itself, compiled when the game runs |
+| `src/cet/init.lua` | the panel and the focus slider |
+| `tests/` | offline tests |
+
+How it works: [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md). Versions: [CHANGELOG.md](CHANGELOG.md).
+
+## Credits
+
+- Frans Bouma (Otis) and Pascal Gilcher (Marty McFly): the idea of blending many camera positions across the lens comes
+  from their [IGCSDOF](https://opm.fransbouma.com/igcsdof.htm). This mod has its own implementation and shares no code.
+- [MinHook](https://github.com/TsudaKageyu/minhook) by Tsuda Kageyu.
+- [RED4ext](https://github.com/WopsS/RED4ext) and its SDK by WopsS, for the plugin interface.
+- [Cyberpunk Scripts](https://github.com/CDPR-Modding-Documentation/Cyberpunk-Scripts) by the CDPR Modding Documentation
+  project, as a reference for Photo Mode's menu.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Third-party parts keep their own licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

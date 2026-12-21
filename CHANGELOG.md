@@ -1,0 +1,21 @@
+# Changelog
+
+## 1.2.2
+- Photos show the same light discs as the live view: size, rim, cat-eye and blades.
+
+## 1.2.0
+- The aperture slider sets the sharp range as well as the blur, 1 to 100, in the live view and in photos.
+- Follows Photo Mode's autofocus on/off state.
+- No more stair steps on edges in the live view at low aperture.
+
+## 1.1.0
+- Photos blend 25 camera positions across the lens.
+- Autofocus on the nearest eye.
+- No more ghost line around sharp subjects.
+
+## 1.0.0
+- The vanilla focus distance slider starts at 0.10 m.
+- Presets, cat-eye, oval discs, disc edge, colour fringe.
+
+## 0.1.4 to 0.1.6
+- First test versions.
