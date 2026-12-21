@@ -60,6 +60,24 @@
 #define EDGE_SOFT 0.5           // own CoC (half-res texels) at which a pixel counts fully as out of focus
 #endif
 
+#ifndef SOLID_DISC
+#define SOLID_DISC FILL         // 1 = solid discs: the gather samples a fixed ring lattice (same for every pixel), the fill pass then
+                                // blurs with a small disc one lattice cell wide -> the gaps between taps close, no grain
+#endif
+#ifndef FILL_CELL
+#define FILL_CELL 1.25          // radius of that small disc, in lattice cells (ring spacings)
+#endif
+#define FILL_RINGS 4            // 61 taps
+// ring lattice: 1 + 6 + 12 + ... + 6J taps, each stands for the same area; J chosen from the quality setting
+#if SAMPLE_COUNT >= 128
+#define RINGS 6                 // 127 taps
+#elif SAMPLE_COUNT >= 96
+#define RINGS 5                 // 91
+#else
+#define RINGS 4                 // 61
+#endif
+#define RING_TAPS (1 + 3 * RINGS * (RINGS + 1))
+
 #define GOLDEN_ANGLE 2.39996323
 #define TWO_PI       6.28318531
 #define PI           3.14159265
@@ -112,6 +130,9 @@ float ShapeScale(float ang)
     return 1.0;
 #endif
 }
+
+// direction of tap i on ring j (1-based); odd rings are offset by half a step
+float RingAngle(uint j, uint i) { return TWO_PI * ((float)i + ((j & 1) ? 0.5 : 0.0)) / (6.0 * (float)j) + 0.35 * (float)j; }
 
 // ---------------------------------------------------------------- gather (first pass)
 Texture2D<float4>   g_colorCoc : register(t0, space0);   // half-res colour (+CoC)
@@ -178,11 +199,21 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
     float dW = 0.0, dCoc = 0.0, dTile = 0.0;
 #endif
 
+#if SOLID_DISC
+    uint ring = 1, slot = 0;
+    [loop]
+    for (uint i = 1; i < RING_TAPS; ++i)
+    {
+        const float r01 = (float)ring / ((float)RINGS + 0.5);
+        const float ang = RingAngle(ring, slot);
+        if (++slot == 6 * ring) { slot = 0; ++ring; }
+#else
     [loop]
     for (uint i = 0; i < SAMPLE_COUNT; ++i)
     {
         const float r01 = sqrt(((float)i + 0.5) / (float)SAMPLE_COUNT);
         const float ang = (float)i * GOLDEN_ANGLE + rot;
+#endif
         float s, c;
         sincos(ang, s, c);
         const float  dist = r01 * radius;                       // in aperture-shape units
@@ -217,11 +248,16 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
     // nothing out of focus nearby (e.g. a sharp pixel ringed by sharp pixels): keep its own colour
     const float3 outc = wsum > 1e-3 ? acc / wsum : centre.rgb;
     g_outReal[tid.xy] = float4(outc, tile);
+#if SOLID_DISC
+    g_outImag[tid.xy] = float4(0.0, 0.0, 0.0, wsum / (float)RING_TAPS);   // total weight: lets the fill pass average exactly
+#else
     g_outImag[tid.xy] = float4(0.0, 0.0, 0.0, tile);
+#endif
 }
 
 // ---------------------------------------------------------------- fill (second pass)
 Texture2D<float4>   f_real : register(t0, space0);   // gather result
+Texture2D<float4>   f_imag : register(t1, space0);   // .a = the gather's total weight (SOLID_DISC)
 Texture2D<float2>   f_tile : register(t2, space0);   // dilated CoC
 RWTexture2D<float4> f_out  : register(u0, space0);
 
@@ -237,6 +273,28 @@ void main_fill(uint3 tid : SV_DispatchThreadID)
     if (tile > 0.0)
     {
         const float  radius = min(tile * RADIUS_SCALE, MAX_RADIUS);
+#if SOLID_DISC
+        // small disc over one lattice cell, smooth falloff. Weighted by each neighbour's gather weight, so the two passes
+        // together equal one highlight-weighted disc, and neighbours with nothing out of focus (weight 0) add nothing.
+        const float2 cell = FILL_CELL * radius / ((float)RINGS + 0.5) * texel;
+        float  wsum = f_imag.SampleLevel(g_smp, uv, 0.0).a;
+        float3 acc  = col * wsum;
+        uint ring = 1, slot = 0;
+        [loop]
+        for (uint i = 1; i < 1 + 3 * FILL_RINGS * (FILL_RINGS + 1); ++i)
+        {
+            const float r01 = (float)ring / ((float)FILL_RINGS + 0.5);
+            const float ang = RingAngle(ring, slot);
+            if (++slot == 6 * ring) { slot = 0; ++ring; }
+            float s, c;
+            sincos(ang, s, c);
+            const float2 suv = saturate(uv + float2(c, s) * (r01 * ShapeScale(ang)) * cell);
+            const float  w   = f_imag.SampleLevel(g_smp, suv, 0.0).a * (1.0 - r01 * r01);
+            acc  += f_real.SampleLevel(g_smp, suv, 0.0).rgb * w;
+            wsum += w;
+        }
+        if (wsum > 1e-4) col = acc / wsum;
+#else
         const float2 step   = 0.5 * radius * sqrt(PI / (float)SAMPLE_COUNT) * texel;
         float3 acc = 0.0; float wsum = 0.0;
         [unroll] for (int y = -1; y <= 1; ++y)
@@ -247,6 +305,7 @@ void main_fill(uint3 tid : SV_DispatchThreadID)
             wsum += w;
         }
         col = acc / wsum;
+#endif
     }
 #endif
     f_out[tid.xy] = float4(col, 0.0);
@@ -376,6 +435,14 @@ void main_prep(uint3 tid : SV_DispatchThreadID)
 #define JBU_RADIUS 2.0          // spatial reach in depth texels
 #endif
 
+#ifndef NO_LEAK
+#define NO_LEAK SOLID_DISC      // 1 = clearly blurred pixels take the blurred layer fully; the game's pow(c, 1/16) stays a few percent
+                                // below 1 there, which lets sharp sparks and lines show through the discs
+#endif
+#ifndef LEAK_FULL
+#define LEAK_FULL 0.25          // share of the maximum blur at which the blend is complete
+#endif
+
 Texture2D<float4> c_near  : register(t0, space0);
 Texture2D<float4> c_far   : register(t1, space0);
 Texture2D<float4> c_scene : register(t2, space0);
@@ -411,7 +478,11 @@ float2 CompMask(float z)
 {
     const float nearC = clamp((g_c1.y - z) * g_c1.x, 0.0, g_c2.x);
     const float farC  = clamp((z - g_c1.w) * g_c1.z, 0.0, g_c2.x);
-    return float2(pow(abs(farC), 0.0625), pow(abs(nearC), 0.0625));
+    float2 m = float2(pow(abs(farC), 0.0625), pow(abs(nearC), 0.0625));
+#if NO_LEAK
+    m = max(m, pow(saturate(float2(farC, nearC) / max(g_c2.x * LEAK_FULL, 1e-6)), 0.0625));
+#endif
+    return m;
 }
 
 float3 Guide(float3 c) { return log2(1.0 + max(c, 0.0) * 4.0); }

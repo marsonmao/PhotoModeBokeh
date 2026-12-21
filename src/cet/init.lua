@@ -10,7 +10,7 @@ local DEFAULTS = {
     highlight_gain = 1.0,       -- extra weight for bright pixels (punchier light discs)
     highlight_threshold = 1.0,  -- brightness where the boost starts
     quality = 96,               -- samples per pixel
-    smooth = true,              -- 3x3 smoothing of sampling noise
+    smooth = true,              -- solid discs (fills the gaps between samples)
     clean_edges = true,         -- sharp pixels never leak into the background blur (no ghost halo)
 }
 
@@ -133,7 +133,7 @@ local HINTS = {
     hl_gain     = "Makes bright lights stay crisp, punchy discs instead of fading into the blur.\n0 = plain average.",
     hl_thresh   = "How bright a light must be to get the boost.\nLower = more lights turn into bright discs.",
     quality     = "Samples per pixel. Higher = smoother discs, slightly slower.\nFast is fine for framing; Normal or High for the final shot.",
-    smooth      = "Softens fine grain inside large discs.\nLeave on unless discs look too soft.",
+    smooth      = "Fills discs so they look solid instead of grainy.\nLeave on; off gives slightly crisper but speckled discs.",
     clean_edges = "Stops sharp subjects leaking a pale ghost outline into the blurred background.\nVanilla has this flaw too.",
 }
 

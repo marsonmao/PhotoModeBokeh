@@ -31,7 +31,7 @@ struct R4PluginInfo { R4SemVer sdk; const wchar_t *name; const wchar_t *author; 
 static const wchar_t *kName = L"Photo Mode Bokeh";
 #define PB_VERSION_MAJOR 0
 #define PB_VERSION_MINOR 1
-#define PB_VERSION_PATCH 4
+#define PB_VERSION_PATCH 5
 
 // ------------------------------------------------------------------------------------------------ logging
 static std::wstring g_dir;          // ...\red4ext\plugins\PhotoBokeh\  (trailing slash)
@@ -407,11 +407,24 @@ static void STDMETHODCALLTYPE h_SetPSO(ID3D12GraphicsCommandList *cl, ID3D12Pipe
 }
 
 // logs each DoF pass's dispatch grid whenever it changes (live view vs high-res capture vs vanilla)
+// hidden setting "log_frame_time": mean frame time over blocks of 100 DoF frames (one downsample dispatch per frame)
+static std::atomic<bool> g_logFrameTime{false};
+static void frame_time_tick()
+{
+	static std::atomic<unsigned> n{0};
+	static std::atomic<long long> t0{0};
+	LARGE_INTEGER now, f; QueryPerformanceCounter(&now); QueryPerformanceFrequency(&f);
+	const unsigned k = n.fetch_add(1) + 1;
+	if (k == 1) t0.store(now.QuadPart);
+	else if (k == 101) { logf("frame time: %.3f ms (100 frames)", 1000.0 * (double)(now.QuadPart - t0.load()) / (double)f.QuadPart / 100.0); n.store(0); }
+}
+
 static void STDMETHODCALLTYPE h_Dispatch(ID3D12GraphicsCommandList *cl, UINT x, UINT y, UINT z)
 {
 	const int t = tl_target;
 	if (t >= 0)
 	{
+		if (kTargets[t].kind == PREP && g_logFrameTime.load(std::memory_order_relaxed)) frame_time_tick();
 		const unsigned key = (x << 16) | (y & 0xffff);
 		if (g_lastGrid[t].exchange(key, std::memory_order_relaxed) != key)
 			logf("dispatch %s: %ux%u groups (= %ux%u px at 16x16)%s", kTargets[t].label, x, y, x * 16, y * 16,
@@ -511,6 +524,7 @@ struct Settings
 	int debugView = 0;               // hidden: 1 = own CoC, 2 = tile CoC, 3 = no blur
 	int edgeFix = -1;                // hidden override, -1 = follow cleanEdges
 	int prepSplit = -1;              // hidden override, -1 = follow cleanEdges
+	bool logFrameTime = false;       // hidden: log mean frame time (A/B cost tests)
 };
 
 static bool json_num(const std::string &s, const char *key, double &out)
@@ -548,6 +562,7 @@ static Settings load_settings(const std::wstring &path)
 	if (json_num(s, "clean_edges", v)) st.cleanEdges = v != 0;
 	if (json_num(s, "debug_view", v)) st.debugView = clampv((int)v, 0, 3);
 	if (json_num(s, "edge_fix", v)) st.edgeFix = clampv((int)v, -1, 1);
+	if (json_num(s, "log_frame_time", v)) st.logFrameTime = v != 0;
 	if (json_num(s, "prep_split", v)) st.prepSplit = clampv((int)v, -1, 1);
 	return st;
 }
@@ -626,6 +641,7 @@ static void worker()
 			lastSettings = fa.ftLastWriteTime;
 			cur = load_settings(settingsPath);
 			g_enabled = cur.enabled;
+			g_logFrameTime = cur.logFrameTime;
 			changed = true;
 		}
 		if (GetFileAttributesExW(shaderPath.c_str(), GetFileExInfoStandard, &fa) && CompareFileTime(&fa.ftLastWriteTime, &lastShader) != 0)
