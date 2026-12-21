@@ -87,6 +87,16 @@
                                 // own pixels, so a blurred hand keeps a cut-out edge. Here the near layer carries its own coverage (alpha),
                                 // and the scene hidden behind the soft edge is filled in from the surroundings.
 #endif
+#ifndef BEHIND_NEAR
+#define BEHIND_NEAR 16.0        // how strongly the nearest visible part of the background is preferred there
+#endif
+#ifndef BEHIND_CALM
+#define BEHIND_CALM 8.0
+#endif
+#ifndef BEHIND
+#define BEHIND 1                // 1 = what a blurred foreground object hides near its soft edge comes from the far layer, blurred like the rest of
+                                // the background. 0 = the near layer fills it with the unblurred picture (ragged, coloured edge in front of lights)
+#endif
 #define SPREAD (NEAR_SPREAD && SOLID_DISC && EDGE_FIX && DEBUG_VIEW == 0)
 // ring lattice: 1 + 6 + 12 + ... + 6J taps, each stands for the same area; J chosen from the quality setting
 #if SAMPLE_COUNT >= 128
@@ -371,7 +381,7 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
 #else
     const float2 texel = g_c0.xy;
     const float2 uv    = (float2(tid.xy) + 0.5) * texel;
-    const float  tile   = FieldCoc(g_tileCoc.SampleLevel(g_smp, uv, 0.0));
+    float        tile   = FieldCoc(g_tileCoc.SampleLevel(g_smp, uv, 0.0));
     const float4 centre = g_colorCoc.SampleLevel(g_smp, uv, 0.0);
 #if DEBUG_VIEW
     {
@@ -401,9 +411,42 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
     }
 #endif
 
+#if BEHIND && SPREAD && FIELD
+    // on a blurred foreground object: look past its edge for the background it hides. b* = sharp part, f* = blurred part of it
+    float3 bCol = 0.0, fCol = 0.0; float bW = 0.0, fW = 0.0, fCoc = 0.0;
+    const float nearR = min(g_tileCoc.SampleLevel(g_smp, uv, 0.0).x * RADIUS_SCALE, MAX_RADIUS);
+    [branch]
+    if (nearR > 0.5 && !(centre.a > 0.0))
+    {
+        float2 ls; g_colorCoc.GetDimensions(ls.x, ls.y);
+        uint ring = 1, slot = 0;
+        float first = -1.0;                                 // the nearest visible part counts most: it continues behind the edge
+        [loop]
+        for (uint i = 1; i < 127; ++i)
+        {
+            const float r01 = (float)ring / 6.0;
+            float s, c;
+            sincos(RingAngle(ring, slot), s, c);
+            if (++slot == 6 * ring) { slot = 0; ++ring; }
+            const float2 suv = saturate(uv + float2(c, s) * (r01 * (nearR + 3.0)) * texel);
+            if (g_tileCoc.SampleLevel(g_smp, suv, 0.0).x > 0.0) continue;
+            const float4 tap = g_colorCoc.Load(int3(min(int2(suv * ls), int2(ls) - 1), 0));
+            if (first < 0.0) first = r01;
+            const float  w   = exp2(-BEHIND_NEAR * (r01 - first));
+            if (tap.a > 0.0) { fCol += tap.rgb * w; fCoc += tap.a * w; fW += w; } else { bCol += tap.rgb * (w / (1.0 + BEHIND_CALM * Luma(tap.rgb))); bW += w; }
+        }
+        if (fW > 0.0) tile = max(tile, fCoc / fW);
+    }
+    const float hidden = bW + fW;
+    // averaged with bright spots held back, or a sharp light next to it would leave sparks
+    if (bW > 0.0) bCol *= 1.0 / max(1.0 - BEHIND_CALM * Luma(bCol) / bW, 0.02);
+#endif
     [branch]
     if (!(tile > 0.0))
     {
+#if BEHIND && SPREAD && FIELD
+        if (bW > 0.0) { g_outReal[tid.xy] = float4(bCol / bW, 0.0); g_outImag[tid.xy] = 0.0; return; }
+#endif
         g_outReal[tid.xy] = float4(centre.rgb, 0.0);
         g_outImag[tid.xy] = float4(centre.rgb, 0.0);
         return;
@@ -505,14 +548,26 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
 
     // nothing out of focus nearby (e.g. a sharp pixel ringed by sharp pixels): keep its own colour
 #if SOFT_BOOST
-    const float3 plain = wsum > 1e-3 ? acc / wsum : centre.rgb;
+#if BEHIND && SPREAD && FIELD
+    const float3 none = fW > 0.0 ? fCol / fW : centre.rgb;
+#else
+    const float3 none = centre.rgb;
+#endif
+    const float3 plain = wsum > 1e-3 ? acc / wsum : none;
 #if CELLS
     if (s_cells) { const float k = wFlat / max(wsum, 1e-3); acc *= k; bAcc *= k; bSoft *= k; wsum = wFlat; }   // this frame's share of the disc: average 1
 #endif
-    const float3 outc  = max(plain, (acc + bAcc + max(bFull - bSoft, 0.0) * plain) / max(wsum + bFull, 1e-3));
+    float3 outc  = max(plain, (acc + bAcc + max(bFull - bSoft, 0.0) * plain) / max(wsum + bFull, 1e-3));
     wsum = wFlat;
 #else
+#if BEHIND && SPREAD && FIELD
+    float3 outc = wsum > 1e-3 ? acc / wsum : fW > 0.0 ? fCol / fW : centre.rgb;
+#else
     const float3 outc = wsum > 1e-3 ? acc / wsum : centre.rgb;
+#endif
+#endif
+#if BEHIND && SPREAD && FIELD
+    if (bW > 0.0) { outc = (outc * fW + bCol) / hidden; wsum *= fW / hidden; }
 #endif
 #if FAR_OWN && FIELD
     g_outReal[tid.xy] = float4(outc, radius / max(RADIUS_SCALE, 1e-4));   // the fill pass uses the same size
@@ -566,6 +621,10 @@ void main_fill(uint3 tid : SV_DispatchThreadID)
         fg = fa / ws;
         bg.rgb = lerp(bg.rgb, ba / ws, saturate((tileR - 2.0) / 4.0));
     }
+#if BEHIND
+    f_out[tid.xy] = fg;                                 // the composite puts the far layer behind it
+    return;
+#endif
     // on the object itself (and the texels next to it) the sharp scene must not show: put the filled-in colour behind
     const float z = saturate(tileR - 0.5) * (1.0 - fg.a);
     f_out[tid.xy] = float4(fg.rgb + bg.rgb * z, fg.a + z);
@@ -1028,6 +1087,21 @@ float4 main_composite(CompVSOut i) : SV_Target
             accSpatial += sp * mt; wsSpatial += sp;
         }
         m = ws > 1e-4 ? acc / ws : accSpatial / max(wsSpatial, 1e-6);
+    }
+#endif
+#if SPREAD && BEHIND
+    // on a blurred foreground object the sharp picture must not show through its soft edge: there the far layer holds what is behind it
+    {
+        float n = NearFar(ViewZ1(c_depth.SampleLevel(p_pt, suv, 0.0).x)).x;
+#if COMPOSITE_FIX
+        if (dsz.x < ssz.x * 0.9)                            // live view: the coarse depth edge can sit a texel off the colour edge
+            [unroll] for (int k = 0; k < 4; ++k)
+            {
+                const float4 q = NearC4(ViewZ(c_depth.GatherRed(p_pt, uv + float2((k & 1) ? 1.0 : -1.0, (k & 2) ? 1.0 : -1.0) / dsz)));
+                n = max(n, max(max(q.x, q.y), max(q.z, q.w)) / g_c2.y);
+            }
+#endif
+        m.x = max(m.x, saturate(n * g_c2.y * RADIUS_SCALE - 0.5));
     }
 #endif
     float3 o = lerp(scene, farL, m.x);

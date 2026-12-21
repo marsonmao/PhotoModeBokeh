@@ -4,6 +4,7 @@ set -uo pipefail; cd "$(dirname "$0")/.."; . ./env.sh; mkdir -p build/log; bad=0
 declare -A P
 bash tests/run.sh   > build/log/run.txt   2>&1 & P[run]=$!
 bash tests/cells.sh > build/log/cells.txt 2>&1 & P[cells]=$!
+bash tests/foreground.sh > build/log/foreground.txt 2>&1 & P[foreground]=$!
 bash tests/zone.sh  > build/log/zone.txt  2>&1 & P[zone]=$!
 "$PYTHON" -I tests/hlsl_check.py src/shaders/PhotoBokeh.hlsl > build/log/hlsl.txt 2>&1 & P[hlsl]=$!
 "$PYTHON" -I tests/lua_check.py src/cet/init.lua > build/log/lua.txt 2>&1 & P[lua]=$!

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.3
+- Blurred objects in the foreground (a gun, a hand) keep a clean soft edge in front of bright lights. It was ragged.
+- Autofocus on the eyes also works in extreme close-ups.
+
 ## 1.2.2
 - Photos show the same light discs as the live view: size, rim, cat-eye and blades.
 

@@ -38,6 +38,7 @@ int main(int, char **a)
 			x->CSSetShader(g, nullptr, 0); x->CSSetShaderResources(0, 2, v); x->CSSetUnorderedAccessViews(0, 2, ug, nullptr); x->Dispatch((W + 15) / 16, (H + 15) / 16, 1); x->CSSetUnorderedAccessViews(0, 2, none, nullptr);
 			ID3D11ShaderResourceView *w[3] = { sg[0], sg[1], v[1] }; x->CSSetShader(fl, nullptr, 0); x->CSSetShaderResources(0, 3, w); x->CSSetUnorderedAccessViews(0, 1, &uo, nullptr); x->Dispatch((W + 15) / 16, (H + 15) / 16, 1); x->CSSetUnorderedAccessViews(0, 2, none, nullptr); x->CSSetShaderResources(0, 3, nos);
 			x->CopyResource(rd, o0); D3D11_MAPPED_SUBRESOURCE mp; x->Map(rd, 0, D3D11_MAP_READ, 0, &mp); out.resize(4 * 2 * B * 2 * B); for (int y = 0; y < 2 * B; ++y) memcpy(&out[y * 2 * B * 4], (char *)mp.pData + (LY - B + y) * mp.RowPitch + (LX - B) * 16, 2 * B * 16); x->Unmap(rd, 0);
+			if (!c.field) for (size_t i = 0; i < out.size(); i += 4) for (int k = 0; k < 3; ++k) out[i + k] += (1 - out[i + 3]) * 0.05f;      // the composite adds what is behind the foreground layer
 			for (int i = 0; i < 2; ++i) v[i]->Release(); tc->Release(); tt->Release(); };
 		ID3D11ComputeShader *lg = shader(false, "main_gather"), *lf = shader(false, "main_fill"), *pg = shader(true, "main_gather"), *pf = shader(true, "main_fill");
 		std::vector<float> live, one, sum(4 * 4 * B * B); run(lg, lf, LX, LY, -1, live);

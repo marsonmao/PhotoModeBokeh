@@ -181,12 +181,13 @@ static float photo_focus(const MvSettings &s, const DofInfo &d, const int pos[3]
 	const double x = q[0], y = q[1], z = q[2], w = q[3];
 	const double r[3] = { 1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w) }, u[3] = { 2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y) };
 	const double f[3] = { 2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w) };
-	const double t = tan(fovDeg * 0.5 * 0.01745329252), zone = 0.25;
+	const double t = tan(fovDeg * 0.5 * 0.01745329252);
+	const double reach = d.focus * 0.25 > 0.15 ? d.focus * 0.25 : 0.15;         // the bone is up to 12 cm behind the eyes: much, in a close-up
 	for (int i = 0; i < s.eyeNum; ++i)
 	{
 		double a = 0, b = 0, c = 0;
 		for (int k = 0; k < 3; ++k) { const double v = s.eyes[i][k] - pos[k] / 131072.0; a += v * r[k]; b += v * u[k]; c += v * f[k]; }
-		if (c < 0.05 || fabs(b) > c * t || fabs(a) > c * t * aspect || c < d.focus * (1 - zone) || c > d.focus * (1 + zone)) continue;
+		if (c < 0.05 || fabs(b) > c * t || fabs(a) > c * t * aspect || fabs(c - d.focus) > reach) continue;
 		if (eye < 0 || c < best) { best = (float)c; eye = i; }
 	}
 	return best;

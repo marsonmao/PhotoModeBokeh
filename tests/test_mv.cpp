@@ -113,6 +113,12 @@ int main(int argc, char **argv)
 		const float q[4] = { 0, 0, 0, 1 }; const int pos[3] = { 0, 0, 0 }; MvSettings s; DofInfo d = { 2.714f, 0.6857f, 8.64f, 2.0f / 1080, 0.25f }; int eye;   // camera looks along +y
 		auto set = [&](std::initializer_list<double> e) { int i = 0; for (double v : e) s.eyes[i / 3][i % 3] = v, ++i; s.eyeNum = i / 3; };
 		auto go = [&] { return photo_focus(s, d, pos, q, 15, 16 / 9.f, eye); };
+		{
+			// close-up: the head bone 20.6 cm away, the eyes 12 cm; at 2 m something 60 cm in front is not the eye of that head
+			MvSettings cs; DofInfo cd = d; const int cp[3] = {}; const float cq[4] = { 0, 0, 0, 1 }; int ce; cs.eyeNum = 1; cs.eyes[0][1] = 0.12; cd.focus = 0.206f;
+			CHECK(fabsf(photo_focus(cs, cd, cp, cq, 60, 16 / 9.f, ce) - 0.12f) < 1e-4f && ce == 0, "close-up at 12 cm: focus on the eye");
+			cs.eyes[0][1] = 1.4; cd.focus = 2.0f; CHECK(photo_focus(cs, cd, cp, cq, 60, 16 / 9.f, ce) == 2.0f && ce < 0, "an eye far from the game's focus is left alone");
+		}
 		CHECK(go() == 2.714f && eye == -1, "no eyes: the game's focus");
 		set({ -0.03, 2.66, 0, 0.03, 2.62, 0 }); CHECK(fabsf(go() - 2.62f) < 1e-5f && eye == 1, "nearest eye");
 		set({ 0, 1.9, 0 }); CHECK(go() == 2.714f, "eye that is blurred in the live view: ignored");
