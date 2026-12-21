@@ -68,6 +68,12 @@
 #define FILL_CELL 1.25          // radius of that small disc, in lattice cells (ring spacings)
 #endif
 #define FILL_RINGS 4            // 61 taps
+#ifndef NEAR_SPREAD
+#define NEAR_SPREAD SOLID_DISC  // 1 = foreground blur spreads past the object's outline. The game only shows the near layer on the object's
+                                // own pixels, so a blurred hand keeps a cut-out edge. Here the near layer carries its own coverage (alpha),
+                                // and the scene hidden behind the soft edge is filled in from the surroundings.
+#endif
+#define SPREAD (NEAR_SPREAD && SOLID_DISC && EDGE_FIX && DEBUG_VIEW == 0)
 // ring lattice: 1 + 6 + 12 + ... + 6J taps, each stands for the same area; J chosen from the quality setting
 #if SAMPLE_COUNT >= 128
 #define RINGS 6                 // 127 taps
@@ -132,7 +138,7 @@ float ShapeScale(float ang)
 }
 
 // direction of tap i on ring j (1-based); odd rings are offset by half a step
-float RingAngle(uint j, uint i) { return TWO_PI * ((float)i + ((j & 1) ? 0.5 : 0.0)) / (6.0 * (float)j) + 0.35 * (float)j; }
+float RingAngle(uint j, uint i) { return TWO_PI * ((float)i + ((j & 1) ? 0.5 : 0.0)) / (6.0 * (float)max(j, 1)) + 0.35 * (float)j; }
 
 // ---------------------------------------------------------------- gather (first pass)
 Texture2D<float4>   g_colorCoc : register(t0, space0);   // half-res colour (+CoC)
@@ -140,9 +146,77 @@ Texture2D<float2>   g_tileCoc  : register(t1, space0);   // dilated CoC (near, f
 RWTexture2D<float4> g_outReal  : register(u0, space0);
 RWTexture2D<float4> g_outImag  : register(u1, space0);
 
+// Near field with spread. Out: u0 = foreground colour x coverage, coverage; u1 = colour behind the foreground, search radius
+void GatherNearSpread(uint2 px)
+{
+    const float2 texel  = g_c0.xy;
+    const float2 uv     = (float2(px) + 0.5) * texel;
+    const float4 centre = g_colorCoc.Load(int3(px, 0));
+    const float  tileR  = min(g_tileCoc.SampleLevel(g_smp, uv, 0.0).x * RADIUS_SCALE, MAX_RADIUS);
+
+    // which blurred foreground can reach this pixel? coarse search over the largest possible radius
+    float R = tileR;
+    {
+        uint ring = 1, slot = 0;
+        [loop]
+        for (uint i = 1; i < 61; ++i)
+        {
+            const float dist = (float)ring / 4.5 * MAX_RADIUS;
+            float s, c;
+            sincos(RingAngle(ring, slot), s, c);
+            if (++slot == 6 * ring) { slot = 0; ++ring; }
+            const float r = min(g_tileCoc.SampleLevel(g_smp, saturate(uv + float2(c, s) * dist * texel), 0.0).x * RADIUS_SCALE, MAX_RADIUS);
+            if (r + MAX_RADIUS / 4.5 >= dist) R = max(R, r);
+        }
+    }
+    [branch]
+    if (R < 0.5)
+    {
+        g_outReal[px] = float4(0.0, 0.0, 0.0, 0.0);
+        g_outImag[px] = float4(centre.rgb, 0.0);
+        return;
+    }
+
+    float2 layerSize;
+    g_colorCoc.GetDimensions(layerSize.x, layerSize.y);
+    float3 fg = 0.0, bg = 0.0;
+    float  fw = 0.0, bw = 0.0, cov = 0.0;
+    uint ring = 0, slot = 0;
+    [loop]
+    for (uint i = 0; i < RING_TAPS; ++i)
+    {
+        const float r01 = (float)ring / ((float)RINGS + 0.5);
+        const float ang = ring > 0 ? RingAngle(ring, slot) : 0.0;
+        if (++slot >= 6 * ring) { slot = 0; ++ring; }
+        float s, c;
+        sincos(ang, s, c);
+        const float  dist = r01 * R;
+        const float2 suv  = saturate(uv + float2(c, s) * (dist * ShapeScale(ang)) * texel);
+        const float4 tap  = g_colorCoc.Load(int3(min(int2(suv * layerSize), int2(layerSize) - 1), 0));
+        const float  tapR = clamp(tap.a * RADIUS_SCALE, 1.0, MAX_RADIUS);
+        // a tap stands for R^2/N of area and spreads its light over tapR^2
+        const float  w    = saturate(tapR - dist + 1.0) * OwnMask(tap.a) * min(R * R / ((float)RING_TAPS * tapR * tapR), 1.0);
+        const float  hw   = w * (1.0 + HL_GAIN * max(Luma(tap.rgb) - HL_THRESHOLD, 0.0));
+        fg += tap.rgb * hw; fw += hw; cov += w;
+        // clearly outside any foreground (dilated CoC = 0): what is behind it
+        const float  b    = g_tileCoc.SampleLevel(g_smp, suv, 0.0).x > 0.0 ? 0.0 : 1.0 - 0.8 * r01;
+        bg += tap.rgb * b; bw += b;
+    }
+    cov = saturate(cov);
+    fg  = fw > 1e-6 ? fg / fw : centre.rgb;
+    bg  = bw > 1e-3 ? bg / bw : fg;
+    // barely blurred pixels keep their own colour
+    bg  = lerp(centre.rgb, bg, saturate((tileR - 2.0) / 4.0));
+    g_outReal[px] = float4(fg * cov, cov);
+    g_outImag[px] = float4(bg, R);
+}
+
 [numthreads(16, 16, 1)]
 void main_gather(uint3 tid : SV_DispatchThreadID)
 {
+#if SPREAD && !FIELD
+    GatherNearSpread(tid.xy);
+#else
     const float2 texel = g_c0.xy;
     const float2 uv    = (float2(tid.xy) + 0.5) * texel;
     const float  tile   = FieldCoc(g_tileCoc.SampleLevel(g_smp, uv, 0.0));
@@ -253,6 +327,7 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
 #else
     g_outImag[tid.xy] = float4(0.0, 0.0, 0.0, tile);
 #endif
+#endif
 }
 
 // ---------------------------------------------------------------- fill (second pass)
@@ -266,6 +341,39 @@ void main_fill(uint3 tid : SV_DispatchThreadID)
 {
     const float2 texel = g_c0.xy;
     const float2 uv    = (float2(tid.xy) + 0.5) * texel;
+#if SPREAD && !FIELD
+    // out: premultiplied near layer; alpha = how much of the scene it hides
+    float4 fg = f_real.Load(int3(tid.xy, 0));
+    float4 bg = f_imag.Load(int3(tid.xy, 0));
+    const float tileR = min(f_tile.SampleLevel(g_smp, uv, 0.0).x * RADIUS_SCALE, MAX_RADIUS);
+    [branch]
+    if (bg.a > 0.0)
+    {
+        const float2 cell = FILL_CELL * bg.a / ((float)RINGS + 0.5) * texel;
+        float4 fa = fg; float3 ba = bg.rgb; float ws = 1.0;
+        uint ring = 1, slot = 0;
+        [loop]
+        for (uint i = 1; i < 1 + 3 * FILL_RINGS * (FILL_RINGS + 1); ++i)
+        {
+            const float r01 = (float)ring / ((float)FILL_RINGS + 0.5);
+            const float ang = RingAngle(ring, slot);
+            if (++slot == 6 * ring) { slot = 0; ++ring; }
+            float s, c;
+            sincos(ang, s, c);
+            const float2 suv = saturate(uv + float2(c, s) * (r01 * ShapeScale(ang)) * cell);
+            const float  w   = 1.0 - r01 * r01;
+            fa += f_real.SampleLevel(g_smp, suv, 0.0) * w;
+            ba += f_imag.SampleLevel(g_smp, suv, 0.0).rgb * w;
+            ws += w;
+        }
+        fg = fa / ws;
+        bg.rgb = lerp(bg.rgb, ba / ws, saturate((tileR - 2.0) / 4.0));
+    }
+    // on the object itself (and the texels next to it) the sharp scene must not show: put the filled-in colour behind
+    const float z = saturate(tileR - 0.5) * (1.0 - fg.a);
+    f_out[tid.xy] = float4(fg.rgb + bg.rgb * z, fg.a + z);
+    return;
+#endif
     float3 col = f_real.SampleLevel(g_smp, uv, 0.0).rgb;
 #if FILL
     const float tile = FieldCoc(f_tile.SampleLevel(g_smp, uv, 0.0));
@@ -395,7 +503,22 @@ void main_prep(uint3 tid : SV_DispatchThreadID)
         nearA = max(max(nearC.x, nearC.y), max(nearC.z, nearC.w));
         if (sn < 3.999 || !PREP_TENT) nearCol = float3(dot(wn, r), dot(wn, g), dot(wn, b)) / sn;
     }
-    p_coc[tid.xy]  = float2(max(max(nearC.x, nearC.y), max(nearC.z, nearC.w)), max(max(farC.x, farC.y), max(farC.z, farC.w)));
+    float nearMax = max(max(nearC.x, nearC.y), max(nearC.z, nearC.w));
+#if SPREAD
+    // plain 2x2 mean where nothing is near (the tent would pick up the object's colour across its edge), and widen the
+    // near zone by +-2 depth texels: in live view the depth edge is jittered against the colour edge
+    if (sn <= 1e-4) nearCol = float3(dot(r, 0.25), dot(g, 0.25), dot(b, 0.25));
+    {
+        float2 dsz; p_depth.GetDimensions(dsz.x, dsz.y);
+        [unroll] for (int k = 0; k < 4; ++k)
+        {
+            const float2 d = float2((k & 1) ? 1.0 : -1.0, (k & 2) ? 1.0 : -1.0) / dsz;
+            const float4 n = clamp((g_c1.y - ViewZ(p_depth.GatherRed(p_pt, uv + d))) * g_c1.x, 0.0, g_c2.x) * g_c2.y;
+            nearMax = max(nearMax, max(max(n.x, n.y), max(n.z, n.w)));
+        }
+    }
+#endif
+    p_coc[tid.xy]  = float2(nearMax, max(max(farC.x, farC.y), max(farC.z, farC.w)));
     p_near[tid.xy] = float4(nearCol, nearA);
     p_far[tid.xy]  = float4(farCol, farA);
 #if DIAG_DIMS
@@ -492,7 +615,7 @@ float4 main_composite(CompVSOut i) : SV_Target
     const float2 uv = i.uv;
     const float3 scene = c_scene.Sample(p_pt, uv).rgb;
     const float3 farL  = c_far.Sample(p_lin, uv * g_c3.xy).rgb;
-    const float3 nearL = c_near.Sample(p_lin, uv * g_c3.xy).rgb;
+    const float4 nearL = c_near.Sample(p_lin, uv * g_c3.xy);
 
     float2 m = CompMask(ViewZ1(c_depth.Sample(p_pt, uv).x));
 #if COMPOSITE_FIX
@@ -527,6 +650,10 @@ float4 main_composite(CompVSOut i) : SV_Target
     }
 #endif
     float3 o = lerp(scene, farL, m.x);
-    o = lerp(o, nearL, m.y);
+#if SPREAD
+    o = o * (1.0 - saturate(nearL.a)) + nearL.rgb;      // the layer brings its own coverage
+#else
+    o = lerp(o, nearL.rgb, m.y);
+#endif
     return float4(o, 1.0);
 }
