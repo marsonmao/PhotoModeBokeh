@@ -6,11 +6,13 @@
 static const int W = 960, H = 640; static const float RL = 57, ZONEW = 0.166f, F = 1.898f; static float ZN = 1.45f, ZF = 40;   // full-res pixels, metres; the 12/22 gun photo
 static float cz(float z) { return 1 - F / z; }
 static bool inside(float x, float y) { const float u = (x - 480) * 0.985f + (y - 380) * -0.174f, v = (x - 480) * 0.174f + (y - 380) * 0.985f; return (fabsf(u) < 260 && fabsf(v) < 90) || hypotf(x - 330, y - 480) < 70; }
+static float g_lamp = 0, g_near = 0;                        // lamps behind and in front of the focus
 static void back(float x, float y, float *c)
 {
 	auto set = [&](float r, float g, float b) { c[0] = r; c[1] = g; c[2] = b; }; set(0.03f, 0.03f, 0.035f);
 	if (y > 60 && y < 600) { if (x > 300 && x < 400) set(3.f, 2.6f, 0.9f); else if (x > 420 && x < 470) set(0.9f, 0.3f, 2.2f); else if (x > 500 && x < 860) set(1.2f, 3.2f, 3.6f); }
 	if (hypotf(x - 640, y - 200) < 5) set(30, 30, 30);
+	if (g_lamp > 0 && hypotf(x - 130, y - 200) < 8) set(g_lamp, g_lamp * 0.8f, g_lamp * 0.5f);
 }
 // hair in focus in front of the lights: strands 1.5 to 4 pixels wide, drawn as dots at their edges (other dots in every frame), and a thin neon strip
 static bool g_hair = false; static int g_frame = 0;
@@ -18,7 +20,7 @@ static uint32_t dot(int x, int y, int n) { uint32_t h = x * 374761393u + y * 668
 static float strand(float x, float y) { float c = 0; for (int i = 0; i < 40; ++i) { const float d = fabsf(x - (200 + i * 14.3f + 6 * sinf(i * 7.1f) + 9 * sinf(y * 0.013f + i))), r = 0.75f + 0.6f * (i % 3); c = fmaxf(c, r + 0.8f - d); } return c < 0 ? 0 : c > 1 ? 1 : c; }
 static bool neon(float x, float y) { return x > 100.2f && x < 102.8f && y > 100 && y < 300; }
 static bool hair(float x, float y, int px, int py, float *q) { if (neon(x, y)) { q[0] = q[1] = q[2] = 20; return true; } if (strand(x, y) * 1024 <= dot(px, py, g_frame)) return false; q[0] = q[1] = q[2] = 0.01f; return true; }
-static void front(float x, float y, float *c) { const float t = 0.02f + 0.02f * (fmodf(x + 4000, 90) < 45); c[0] = t * 1.3f; c[1] = t; c[2] = t * 0.9f; }
+static void front(float x, float y, float *c) { const float t = 0.02f + 0.02f * (fmodf(x + 4000, 90) < 45); c[0] = t * 1.3f; c[1] = t; c[2] = t * 0.9f; if (g_near > 0 && hypotf(x - 560, y - 380) < 8) { c[0] = g_near; c[1] = g_near * 0.8f; c[2] = g_near * 0.5f; } }
 int main(int argc, char **a)
 {
 	FILE *f = fopen(a[1], "rb"); std::string s; char b[8192]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0) s.append(b, n); fclose(f);
@@ -30,8 +32,13 @@ int main(int argc, char **a)
 	auto mk = (PFN_D3D11_CREATE_DEVICE)GetProcAddress(LoadLibraryA("d3d11.dll"), "D3D11CreateDevice"); ID3D11Device *d = nullptr; ID3D11DeviceContext *x = nullptr;
 	if (FAILED(mk(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &d, nullptr, &x))) return 2;
 	MvSettings m; m.gap = 0.5f; const float strength = 4, maxR = 79; float gain = 8; bool live = false; for (int i = 3; i < argc; ++i) { if (!strncmp(a[i], "@back=", 6)) ZF = (float)atof(a[i] + 6); if (!strncmp(a[i], "@front=", 7)) ZN = (float)atof(a[i] + 7); if (!strcmp(a[i], "@live")) live = true; if (!strcmp(a[i], "@hair")) g_hair = true; } const float gap = live ? 1.f : m.gap; const int frames = live ? 1 : kFrames, ds = live ? 3 : 1; for (int i = 3; i < argc; ++i) if (!strncmp(a[i], "HL_GAIN=", 8)) gain = (float)atof(a[i] + 8);
+	for (int i = 3; i < argc; ++i) sscanf(a[i], "@lamp=%f", &g_lamp);
+	for (int i = 3; i < argc; ++i) sscanf(a[i], "@near=%f", &g_near); for (int i = 3; i < argc; ++i) ;
+	bool light = false; for (int i = 3; i < argc; ++i) if (!strcmp(a[i], "@light")) light = true;
+	bool fly = false; for (int i = 3; i < argc; ++i) if (!strcmp(a[i], "@fly")) fly = true;
+	LightSum::gain = gain; LightSum::from = 0.2f;
 	int part = 0; auto shader = [&](const char *entry, int field) {
-		std::vector<std::pair<std::string, std::string>> v = { { "FIELD", field ? "1" : "0" }, { "SAMPLE_COUNT", "128" }, { "RADIUS_SCALE", std::to_string(strength * gap) }, { "MAX_RADIUS", std::to_string(maxR * gap) }, { "HL_GAIN", std::to_string(gain) }, { "HL_THRESHOLD", "0.2" }, { "DISC_EDGE", live ? "0" : "(-1.0)" }, { "CELLS", live ? "0" : "1" }, { "GAP", "0.5" }, { "LENS_COC", live ? "0" : "1" }, { "FILL", "1" }, { "EDGE_FIX", "1" }, { "PREP_SPLIT", "1" }, { "PART", std::to_string(part) } };
+		std::vector<std::pair<std::string, std::string>> v = { { "FIELD", field ? "1" : "0" }, { "SAMPLE_COUNT", "128" }, { "RADIUS_SCALE", std::to_string(strength * gap) }, { "MAX_RADIUS", std::to_string(maxR * gap) }, { "HL_GAIN", std::to_string(gain) }, { "HL_THRESHOLD", "0.2" }, { "DISC_EDGE", live ? "0" : "(-1.0)" }, { "CELLS", live ? "0" : "1" }, { "GAP", "0.5" }, { "LENS_COC", live ? "0" : "1" }, { "FILL", "1" }, { "EDGE_FIX", "1" }, { "PREP_SPLIT", "1" }, { "PART", std::to_string(part) }, { "LIGHT", light ? "1" : "0" } };
 		for (int i = 3; i < argc; ++i) { if (a[i][0] == '@') continue; std::string q = a[i]; const size_t e = q.find('='); if (q.compare(0, e, "HL_GAIN")) v.push_back({ q.substr(0, e), q.substr(e + 1) }); }
 		std::vector<D3D_SHADER_MACRO> mc; for (auto &p : v) mc.push_back({ p.first.c_str(), p.second.c_str() }); mc.push_back({ nullptr, nullptr });
 		ID3DBlob *code = nullptr, *e = nullptr; ID3D11ComputeShader *r = nullptr; if (FAILED(comp(comp_src.data(), comp_src.size(), "t", mc.data(), nullptr, entry, "cs_5_0", 1 << 15, 0, &code, &e))) { puts((char *)e->GetBufferPointer()); exit(1); }
@@ -58,6 +65,7 @@ int main(int argc, char **a)
 		{
 			const float X = xx + jx, Y = y + jy, nx = X - sx * cz(ZN), ny = Y - sy * cz(ZN); bool in = !g_hair && inside(nx, ny); float *q = &cv[(y * W + xx) * 4]; if (g_hair) in = hair(X, Y, xx, y, q); else if (in) front(nx, ny, q); if (in) {} else back(X - sx * cz(ZF), Y - sy * cz(ZF), q); q[3] = 1; if (!live) dv[y * W + xx] = 1 / (in ? g_hair ? F : ZN : ZF); if (g_hair && xx == 60 + i * 2 && y == 50) q[0] = q[1] = q[2] = 100, dv[y * W + xx] = 1 / F;
 		}
+		if (fly && (live || i == 7)) for (int y = 0; y < 2; ++y) for (int q = 0; q < 2; ++q) for (int c = 0; c < 3; ++c) cv[((y + 90) * W + 200 + q) * 4 + c] = 100;
 		if (live) for (int y = 0; y < H / ds; ++y) for (int xx = 0; xx < W / ds; ++xx) dv[y * (W / ds) + xx] = 1 / (inside(xx * ds + 1 + 0.9f, y * ds + 1 - 0.8f) ? ZN : ZF);   // coarse, jittered depth
 		x->UpdateSubresource(col.t, 0, nullptr, cv.data(), W * 16, 0); x->UpdateSubresource(dep.t, 0, nullptr, dv.data(), W / ds * 4, 0);
 		const float k[16] = { 1.f / hw, 1.f / hh, 0, 0, sx / W, F, coc, sy / H, coc, 8.64f, ZONEW, live ? -1.f : -2.f - i, 1, 1, 1, 1 }; cb(6, k, 64);
@@ -72,11 +80,13 @@ int main(int argc, char **a)
 		for (int k2 = 0; k2 < 4; ++k2) { pass(pt4[k2], { nl, fl, col, dep }, { out }, W, H); x->CopyResource(rd, out.t); x->Map(rd, 0, D3D11_MAP_READ, 0, &mp); lp[k2].resize(W * H * 4); for (int y = 0; y < H; ++y) memcpy(&lp[k2][y * W * 4], (char *)mp.pData + y * mp.RowPitch, W * 16); x->Unmap(rd, 0); }
 		for (int q = 0; q < W * H; ++q) ls[q].add(&lp[0][q * 4], &lp[1][q * 4], &lp[2][q * 4], &lp[3][q * 4], w[1]);
 	}
-	int N = 0; for (int i = 3; i < argc; ++i) if (!strcmp(a[i], "@ref")) N = 800; std::vector<std::thread> th; for (int t = 0; t < 6; ++t) th.emplace_back([&, t] { for (int y = t; y < H; y += 6) for (int xx = 0; xx < W; ++xx) for (int j = 0; j < N; ++j)
+	int N = 0; for (int i = 3; i < argc; ++i) if (!strcmp(a[i], "@ref")) N = 800; std::vector<std::thread> th; const int from = g_hair ? 100 : 0; for (int t = 0; t < 6; ++t) th.emplace_back([&, t] { double hs = 0; for (int y = from + t; y < H - from; y += 6) for (int xx = 0; xx < W; ++xx) for (int j = 0; j < N; ++j)
 	{
-		const double l = sqrt((j + 0.5) / N), an = j * 2.399963229728653; const float sx = (float)(cos(an) * l * RL), sy = (float)(sin(an) * l * RL), cn = cz(ZN) + ZONEW, cb0 = cz(ZF), cf = cb0 > ZONEW ? (cb0 - ZONEW) / (1 - ZONEW) : 0; float q[3];
+		const double l = sqrt((j + 0.5) / N), an = j * 2.399963229728653; const float sx = (float)(cos(an) * l * RL), sy = (float)(sin(an) * l * RL), cn = cz(ZN) + ZONEW, cb0 = cz(ZF), cf = cb0 > ZONEW ? (cb0 - ZONEW) / (1 - ZONEW) : 0; float q[3]; if (!j) hs = 0;
 		if (!g_hair && inside(xx - sx * cn, y - sy * cn)) front(xx - sx * cn, y - sy * cn, q); else back(xx - sx * cf, y - sy * cf, q);
-		for (int c = 0; c < 3; ++c) ref[(y * W + xx) * 3 + c] += lc.fwd(q[c] > 1 ? 1 : lin_to_srgb(q[c])) / N, lin[(y * W + xx) * 3 + c] += (g_hair ? q[c] : q[c]) / N;
+		const double hw = 1 + gain * fmax(fmin(0.2126 * q[0] + 0.7152 * q[1] + 0.0722 * q[2], 4) - 0.2, 0); hs += hw;      // the live view's highlight boost
+		for (int c = 0; c < 3; ++c) ref[(y * W + xx) * 3 + c] += lc.fwd(q[c] > 1 ? 1 : lin_to_srgb(q[c])) / N, lin[(y * W + xx) * 3 + c] += q[c] * hw;
+		if (j == N - 1) for (int c = 0; c < 3; ++c) lin[(y * W + xx) * 3 + c] /= hs;
 	} }); for (auto &t : th) t.join();
 	// the new average against the reference (sharp things over it by how much they cover, as seen on screen)
 	if (N)
@@ -95,10 +105,12 @@ int main(int argc, char **a)
 		f = fopen((std::string(a[2]) + ".cmp").c_str(), "wb"); fwrite(img.data(), 4, img.size(), f); fclose(f);
 		if (g_hair) return 0;
 	}
+	{ std::vector<float> o(W * H * 3); for (int q = 0; q < W * H; ++q) if (live) for (int c = 0; c < 3; ++c) o[q * 3 + c] = (float)lc.inv(sum[q * 3 + c]); else { ls[q].get(&o[q * 3]); for (int c = 0; c < 3; ++c) o[q * 3 + c] = (float)disp(o[q * 3 + c]); } f = fopen((std::string(a[2]) + ".light").c_str(), "wb"); fwrite(o.data(), 4, o.size(), f); fclose(f); }
 	f = fopen(a[2], "wb"); for (auto &v : lin) v = lc.fwd(lin_to_srgb(v > 1 ? 1 : v));
 	for (auto *v : { &sum, &ref, &lin }) { std::vector<float> o(v->size()); for (size_t i = 0; i < o.size(); ++i) o[i] = (float)lc.inv((*v)[i]); fwrite(o.data(), 4, o.size(), f); } fclose(f);
 	// where does the upper edge of the object sit in every column? distance from a straight line
-	std::vector<double> ys; for (int xx = 520; xx < 700; ++xx) for (int y = 180; y < 440; ++y) { const double p0 = lc.inv(sum[((y - 1) * W + xx) * 3 + 1]), p1 = lc.inv(sum[(y * W + xx) * 3 + 1]); if (p1 < 0.55) { ys.push_back(y - 1 + (p0 - 0.55) / (p0 - p1 + 1e-9)); break; } }
+	auto val = [&](int q) { if (!light) return lc.inv(sum[q * 3 + 1]); float o[3]; ls[q].get(o); return disp(o[1]); };
+	std::vector<double> ys; for (int xx = 520; xx < 700; ++xx) for (int y = 180; y < 440; ++y) { const double p0 = val((y - 1) * W + xx), p1 = val(y * W + xx); if (p1 < 0.55) { ys.push_back(y - 1 + (p0 - 0.55) / (p0 - p1 + 1e-9)); break; } }
 	double mx = 0, my = 0, xy = 0, xx2 = 0, e2 = 0; const double cnt = (double)ys.size(); for (size_t i = 0; i < ys.size(); ++i) mx += i / cnt, my += ys[i] / cnt; for (size_t i = 0; i < ys.size(); ++i) xy += (i - mx) * (ys[i] - my), xx2 += (i - mx) * (i - mx); for (size_t i = 0; i < ys.size(); ++i) e2 += pow(ys[i] - my - xy / xx2 * (i - mx), 2) / cnt;
-	const double lim = live ? 1.5 : 0.25; const bool ok = cnt == 180 && sqrt(e2) < lim; printf("%s  edge of a blurred object in front of lights (%s): off a straight line by %.2f px, limit %.2f\n", ok ? "ok  " : "FAIL", live ? "live view" : "photo", sqrt(e2), lim); return !ok;
+	const double lim = live ? 1.5 : 0.25; const bool ok = cnt == 180 && sqrt(e2) < lim; printf("%s  edge of a blurred object in front of lights (%s): off a straight line by %.2f px, limit %.2f\n", ok ? "ok  " : "FAIL", live ? "live view" : light ? "photo, real light" : "photo", sqrt(e2), lim); return !ok;
 }

@@ -74,6 +74,15 @@
 #ifndef BOOST_CAP
 #define BOOST_CAP 2.0           // brightness up to which a boosted light counts there; its plain light is never reduced
 #endif
+#ifndef LIGHT
+#define LIGHT 0                 // 1 = the frames are averaged by src/Light.h: every frame also hands over how much its light counts, so that the
+#endif                          // frames together give the same disc as the live view's one gather
+#ifndef LIGHT_CAP
+#define LIGHT_CAP 4.0           // brightness from which light does not count more any longer
+#endif
+#ifndef SMALL_BLUR
+#define SMALL_BLUR 1.25         // half-res texels of a photo frame's own blur (4 x that in pixels of the photo): see main_composite
+#endif
 #ifndef SOLID_DISC
 #define SOLID_DISC FILL         // 1 = solid discs: the gather samples a fixed ring lattice (same for every pixel), the fill pass then
                                 // blurs with a small disc one lattice cell wide -> the gaps between taps close, no grain
@@ -479,7 +488,12 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
         wsum *= k; acc *= k; bSoft *= k;
     }
 #endif
+#if LIGHT && FIELD
+    bSoft *= HL_GAIN * max(min(Luma(centre.rgb), LIGHT_CAP) - HL_THRESHOLD, 0.0) / max(HL_GAIN * max(Luma(centre.rgb) - HL_THRESHOLD, 0.0), 1e-4);
+    float3 bAcc = centre.rgb * bSoft;
+#else
     float3 bAcc = centre.rgb * min(1.0, BOOST_CAP / max(Luma(centre.rgb), 1e-4)) * bSoft;
+#endif
 #endif
 #if DIAG_TAPS
     float dW = 0.0, dCoc = 0.0, dTile = 0.0;
@@ -522,11 +536,19 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
         // what lies clearly behind a slightly blurred object is hidden by it; single sharp samples of it would sparkle there
         if (centre.a > 0.0) cover *= 1.0 - saturate((tap.a - centre.a) * RADIUS_SCALE - 1.0) * smoothstep(1.3, 2.0, tap.a / centre.a);
 #endif
+#if LIGHT && FIELD
+        const float  hw     = 1.0 + HL_GAIN * max(min(Luma(tap.rgb), LIGHT_CAP) - HL_THRESHOLD, 0.0);
+#else
         const float  hw     = 1.0 + HL_GAIN * max(Luma(tap.rgb) - HL_THRESHOLD, 0.0);
+#endif
         const float  q      = dist / max(tapR, 1.0);
 #if SOFT_BOOST
         const float  flat   = cover * OwnMask(tap.a), w = flat * DiscProfile(float2(c, s) * -q, uv, tapR), e = hw - 1.0;
+#if LIGHT && FIELD
+        bAcc += tap.rgb * FringeTint2(float2(c, s) * -q) * (w * e);
+#else
         bAcc += tap.rgb * FringeTint2(float2(c, s) * -q) * (min(1.0, BOOST_CAP / max(Luma(tap.rgb), 1e-4)) * w * e);
+#endif
         bSoft += w * e; bFull += flat * e; wFlat += flat;
 #else
         const float  w      = cover * hw * OwnMask(tap.a) * DiscProfile(float2(c, s) * -q, uv, tapR);
@@ -554,11 +576,16 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
     const float3 none = centre.rgb;
 #endif
     const float3 plain = wsum > 1e-3 ? acc / wsum : none;
+#if LIGHT && FIELD
+    float3 outc = wsum > 1e-3 ? (acc + bAcc) / (wsum + bSoft) : none;
+    wsum = wFlat * (1.0 + bSoft / max(wsum, 1e-3));
+#else
 #if CELLS
     if (s_cells) { const float k = wFlat / max(wsum, 1e-3); acc *= k; bAcc *= k; bSoft *= k; wsum = wFlat; }   // this frame's share of the disc: average 1
 #endif
     float3 outc  = max(plain, (acc + bAcc + max(bFull - bSoft, 0.0) * plain) / max(wsum + bFull, 1e-3));
     wsum = wFlat;
+#endif
 #else
 #if BEHIND && SPREAD && FIELD
     float3 outc = wsum > 1e-3 ? acc / wsum : fW > 0.0 ? fCol / fW : centre.rgb;
@@ -631,7 +658,7 @@ void main_fill(uint3 tid : SV_DispatchThreadID)
     return;
 #endif
     float3 col = f_real.SampleLevel(g_smp, uv, 0.0).rgb;
-    float known = 0.0;                                  // is there anything out of focus in this layer here? (PART 4)
+    float known = 0.0;                                  // how much light went into this pixel, 0 = nothing out of focus here (PART 4)
 #if FILL
 #if FAR_OWN && FIELD
     const float tile = f_real.Load(int3(tid.xy, 0)).a;
@@ -647,7 +674,7 @@ void main_fill(uint3 tid : SV_DispatchThreadID)
         // together equal one highlight-weighted disc, and neighbours with nothing out of focus (weight 0) add nothing.
         const float2 cell = FILL_CELL * radius / ((float)RINGS + 0.5) * texel;
         float  wsum = f_imag.SampleLevel(g_smp, uv, 0.0).a;
-        float3 acc  = col * wsum;
+        float3 acc  = col * wsum; float all = 1.0;
         uint ring = 1, slot = 0;
         [loop]
         for (uint i = 1; i < 1 + 3 * FILL_RINGS * (FILL_RINGS + 1); ++i)
@@ -660,10 +687,10 @@ void main_fill(uint3 tid : SV_DispatchThreadID)
             const float2 suv = saturate(uv + float2(c, s) * (r01 * ShapeScale(ang)) * kSquash * cell);
             const float  w   = f_imag.SampleLevel(g_smp, suv, 0.0).a * (1.0 - r01 * r01);
             acc  += f_real.SampleLevel(g_smp, suv, 0.0).rgb * w;
-            wsum += w;
+            wsum += w; all += 1.0 - r01 * r01;
         }
         if (wsum > 1e-4) col = acc / wsum;
-        known = saturate(wsum);
+        known = wsum / all;
 #else
         const float2 step   = 0.5 * radius * sqrt(PI / (float)SAMPLE_COUNT) * texel;
         float3 acc = 0.0; float wsum = 0.0;
@@ -1095,6 +1122,10 @@ float4 main_composite(CompVSOut i) : SV_Target
         m = ws > 1e-4 ? acc / ws : accSpatial / max(wsSpatial, 1e-6);
     }
 #endif
+#if PART
+    // a small blur cannot spread the light of a one-frame spark: up to there the blurred layer is averaged like the sharp picture
+    float big = smoothstep(SMALL_BLUR, 2.5 * SMALL_BLUR, NearFar(ViewZ1(c_depth.SampleLevel(p_pt, suv, 0.0).x)).y * g_c2.y * RADIUS_SCALE);
+#endif
 #if SPREAD && BEHIND
     // on a blurred foreground object the sharp picture must not show through its soft edge: there the far layer holds what is behind it
     {
@@ -1108,6 +1139,9 @@ float4 main_composite(CompVSOut i) : SV_Target
             }
 #endif
         m.x = max(m.x, saturate(n * g_c2.y * RADIUS_SCALE - 0.5));
+#if PART
+        big = max(big, saturate(n * g_c2.y * RADIUS_SCALE - 0.5));
+#endif
     }
 #endif
 #if PART
@@ -1120,11 +1154,11 @@ float4 main_composite(CompVSOut i) : SV_Target
 #if PART == 1
     return float4(farL, 1.0);
 #elif PART == 2
-    return float4(scene, 1.0);
+    return float4(lerp(scene, farL, m.x * (1.0 - big) / max(1.0 - m.x * big, 1e-4)), 1.0);
 #elif PART == 3
     return float4(fg.rgb, 1.0);
 #else
-    return float4(m.x, fg.a, farA.a, 1.0);
+    return float4(m.x * big, fg.a, farA.a, 1.0);
 #endif
 #endif
     float3 o = lerp(scene, farL, m.x);

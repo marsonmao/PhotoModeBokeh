@@ -658,7 +658,7 @@ static Settings load_settings(const std::wstring &path)
 		st.mv.eyeNum = n / 3; memcpy(st.mv.eyes, e, sizeof(double) * 3 * st.mv.eyeNum);
 	}
 	st.mv.sharpDepth = st.sharpDepth;
-	st.mv.on = st.movingCamera; st.mv.strength = st.strength; st.mv.maxRadius = st.maxRadius; st.mv.gain = st.highlightGain;
+	st.mv.on = st.movingCamera; st.mv.strength = st.strength; st.mv.maxRadius = st.maxRadius; st.mv.gain = st.highlightGain; st.mv.boost = st.gapGain >= 0 ? st.gapGain : st.highlightGain; st.mv.boostFrom = st.highlightThreshold;
 	st.mv.blades = st.blades; st.mv.bladeRot = st.bladeRotation; st.mv.anamorphic = st.anamorphic; st.mv.discEdge = st.discEdge; st.mv.fringe = st.fringe; st.mv.catEye = st.catEye; st.mv.gap = st.gapCells ? st.gapFill : 0;
 	return st;
 }
@@ -687,12 +687,12 @@ using PFN_Compile = HRESULT(WINAPI *)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_
 static PFN_Compile g_compile = nullptr;
 
 // the settings a pass depends on; its twin is only rebuilt when this changes (moving the focus must stay quick)
-static bool light_on(const Settings &s) { return s.mv.hdr && s.lensCoc && cells_on(s.mv); }
+static bool light_on(const Settings &s) { return s.mv.hdr && s.lensCoc && cells_on(s.mv) && !g_lightBroken.load(); }
 static std::string shader_key(const Settings &s, Kind kind)
 {
 	char b[400];
 	if (kind == GATHER || kind == FILL)
-		snprintf(b, sizeof b, "g%d %.3f %.3f %d %.4f %.4f %.4f %.4f %d %.4f %d %d %d %.3f %.3f %.3f %.3f", (int)s.cells, s.lookEdge, s.gapFill, s.quality, s.strength, s.maxRadius, s.highlightGain, s.highlightThreshold,
+		snprintf(b, sizeof b, "g%d%d %.3f %.3f %d %.4f %.4f %.4f %.4f %d %.4f %d %d %d %.3f %.3f %.3f %.3f", (int)s.cells, (int)light_on(s), s.lookEdge, s.gapFill, s.quality, s.strength, s.maxRadius, s.highlightGain, s.highlightThreshold,
 			s.blades, s.bladeRotation, (int)s.smooth, (int)s.cleanEdges * 10 + s.edgeFix, s.debugView, s.catEye, s.anamorphic, s.discEdge, s.fringe);
 	else
 		snprintf(b, sizeof b, "p%d%d %d %.4f %.4f %d %d %d %d %.4f %d%d", (int)s.cells, (int)light_on(s), s.quality, s.strength, s.maxRadius, (int)s.smooth, (int)s.cleanEdges * 10 + s.edgeFix, s.prepSplit,
@@ -722,7 +722,7 @@ static ID3DBlob *compile_variant(const std::string &src, const Settings &st, int
 	snprintf(de, sizeof de, "(%.4f)", st.discEdge); snprintf(fr, sizeof fr, "%.4f", st.fringe);
 	snprintf(fs, sizeof fs, "%.4f", st.sharpDepth / 100.0f);
 	const D3D_SHADER_MACRO macros[] = {
-		{ "PART", pa }, { "CAT_EYE", ce }, { "ANAMORPHIC", an }, { "DISC_EDGE", de }, { "FRINGE", fr },
+		{ "PART", pa }, { "LIGHT", light_on(st) ? "1" : "0" }, { "CAT_EYE", ce }, { "ANAMORPHIC", an }, { "DISC_EDGE", de }, { "FRINGE", fr },
 		{ "CELLS", st.cells ? "1" : "0" }, { "GAP", gp }, { "LOOK_EDGE", le }, { "FOCUS_SHARP", fs }, { "FOCUS_VIEW", st.focusView ? "1" : "0" }, { "LENS_COC", st.lensCoc ? "1" : "0" },
 		{ "FIELD", f }, { "SAMPLE_COUNT", sc }, { "RADIUS_SCALE", rs }, { "MAX_RADIUS", mr }, { "HL_GAIN", hg },
 		{ "HL_THRESHOLD", ht }, { "BLADES", bl }, { "BLADE_ROT", br }, { "FILL", fi }, { "EDGE_FIX", ef }, { "PREP_SPLIT", ps }, { "DEBUG_VIEW", dv }, { nullptr, nullptr } };
@@ -851,6 +851,7 @@ static void worker()
 			for (int u = 0; u < t; ++u) if (first && g_slots[u].orig.load() && !strcmp(kTargets[u].hashPrefix, kTargets[t].hashPrefix)) first = false;
 			if (first) ++shaders;
 		}
+		if (v) { bool parts4 = light; for (int t = 0; t < kNumTargets; ++t) if (kTargets[t].kind == COMPOSITE && g_slots[t].orig.load()) for (auto &p : g_slots[t].part) parts4 &= p.load() != nullptr; g_lightReady = parts4 && all; }
 		(v ? g_photoSet : g_complete) = all && shaders == kNumShaders;
 	}
 	g_shaders = shaders;
@@ -905,7 +906,7 @@ static void worker()
 			built = cur; haveBuilt = true; builtGen = gen;
 		}
 		// the photo set waits until the sliders rest, so dragging one stays as quick as before
-		else if (dev && haveBuilt && g_complete && g_mvReady && cur.movingCamera && (!photoBuilt || photoKey != photo_key(cur)) &&
+		else if (dev && haveBuilt && g_complete && g_mvReady && cur.movingCamera && !photo_running() && (!photoBuilt || photoKey != photo_key(cur)) &&
 			std::chrono::steady_clock::now() - lastLiveBuild > std::chrono::milliseconds(400))
 		{
 			g_photoSet = false;

@@ -22,6 +22,7 @@ struct MvSettings
 	bool light = true;         // hidden: 0 = the game's own averaging
 	float sharpDepth = 20;     // percent of the focus distance that stays sharp at aperture 16; see sharp_zone
 	bool hdr = false;          // hidden: 1 = average real light inside the blur's last pass (Light.h)
+	float boost = 1, boostFrom = 1;  // highlight boost of a photo's frames
 	bool calm = true;          // hidden: 0 = keep sparks that only one or two frames saw
 	bool dump = false;         // hidden: write the photo's frames to disk (825 MB in 4K), for offline tests
 	int lag = 0;               // hidden: how many frames the drawing runs behind the camera update
@@ -36,7 +37,7 @@ static ULONGLONG g_dofAt = 0;
 extern std::atomic<int> g_focusSet;
 static float g_photoCoc = 0;                       // its blur at infinity, in the unit of the game's constants
 static float g_photoZone = 0;                      // its sharp zone, as a part of the focus distance
-static struct { float uv[64][2]; int idx[64], num, passes; char log[400]; } g_frames = {};   // picture shift (uv) of the photo's frames, in order
+static struct { float uv[64][2]; int idx[64], num, passes; ULONGLONG at; char log[700]; } g_frames = {};   // picture shift (uv) of the photo's frames, in order
 static struct { int pos[3]; float q[4], fov, aspect; ULONGLONG at; } g_liveCam = {};  // camera of the last normal frame
 static float g_photoAspect = 0;                    // picture width / height of the running photo
 static float g_photoFocus = 0;                     // focus distance of the running photo, 0 = no photo
@@ -46,8 +47,15 @@ constexpr ULONGLONG kPhotoGap = 60000;             // the game can stall for 8 s
 static std::atomic<ULONGLONG> g_photoAt{ 0 };      // time of the last moved photo frame, 0 = none
 static bool photo_running() { const ULONGLONG t = g_photoAt.load(std::memory_order_relaxed); return t && GetTickCount64() - t < kPhotoGap; }
 
-static std::atomic<int> g_lightFrames{ 0 };          // frames of the running photo averaged as real light (Light.h), 0 = the photo is averaged here
 constexpr int kFrames = 25;
+// Averaging as real light (Light.h) replaces the whole averaging below. The game renders some frames before the 25 it keeps (8 of them);
+// all but the first kLead already look through their own lens point, so the average is ready a few frames early. The frames left show
+// the finished average, and only they go into the photo. That also averages what the game draws after the blur (sparks, film grain).
+constexpr int kLead = 3, kShow = kFrames;            // kShow = frame number that stands for "show the finished average"
+static std::atomic<bool> g_lightReady{ false };      // its pipelines are built
+static std::atomic<bool> g_lightFail{ false };       // it could not run in this photo
+static std::atomic<int> g_lightFrames{ 0 };          // frames of the running photo in that average so far
+static std::atomic<int> g_showFrom{ -1 };            // first of the game's 25 frames that shows the finished average
 
 // ---------------------------------------------------------------- lens points
 struct LensPoint { float x, y, l, qx, qy; };       // offset on the lens (x right, y up, radius 1), radius before shaping; q = where this
@@ -198,9 +206,10 @@ static float photo_focus(const MvSettings &s, const DofInfo &d, const int pos[3]
 }
 
 // ---------------------------------------------------------------- 1. view update
-struct ViewState { uint8_t *view; int org[3], last[3]; float orgShift[2], lastShift[2]; };
+struct ViewState { uint8_t *view; int org[3], last[3]; float orgShift[2], lastShift[2], orgJit[2], lastJit[2]; int num; };
 static ViewState g_views[8];                       // views we moved (view == nullptr: free)
 static bool g_run = false;                         // decided once per photo
+static bool g_early = false;                       // this photo is averaged as real light, with lens points from the warm-up on
 static ULONGLONG g_runAt = 0;
 static int g_runFrames = 0, g_lastSample = 0;
 constexpr int kOffPos = 0x2c50, kOffQuat = 0x2c60, kOffFov = 0x2c70, kOffAspect = 0x2c78, kOffShift = 0x2c80, kOffJitter = 0x25c8;
@@ -222,8 +231,8 @@ static void store_live_cam(const uint8_t *v)
 
 extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 {
-	const float *jit = reinterpret_cast<const float *>(v + kOffJitter);
-	const int n = photo_sample(jit[0], jit[1]);
+	float *jit = reinterpret_cast<float *>(v + kOffJitter);
+	int n = photo_sample(jit[0], jit[1]);
 	const bool idle = n < 0 && !g_photoAt.load(std::memory_order_relaxed);    // normal frame, nothing to undo
 	if (idle && !active()) return;
 	std::lock_guard<std::mutex> lk(g_mvMx);
@@ -237,6 +246,7 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 	{
 		if (!memcmp(pos, s->last, 12)) memcpy(pos, s->org, 12);
 		if (!memcmp(shift, s->lastShift, 8)) memcpy(shift, s->orgShift, 8);
+		if (!memcmp(jit, s->lastJit, 8)) { memcpy(jit, s->orgJit, 8); n = photo_sample(jit[0], jit[1]); }
 	}
 	const ULONGLONG now = GetTickCount64();
 	if (n < 0)
@@ -248,7 +258,7 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 		if (!any)
 		{
 			g_photoAt = 0; photo_step(0);
-			if (g_run) logf("moving camera: photo done, %d frame updates, focus set in %d passes; passes before each frame:%s, after %d", g_runFrames, g_focusSet.exchange(0), g_frames.log, g_frames.passes);
+			if (g_run) logf("moving camera: photo done, %d frame updates, focus set in %d passes; passes (ms) before each frame:%s, after %d", g_runFrames, g_focusSet.exchange(0), g_frames.log, g_frames.passes);
 			for (auto &e : g_views) e.view = nullptr;
 			g_run = false; g_runAt = 0; g_photoFocus = 0;
 		}
@@ -258,20 +268,34 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 	g_lastSample = n;
 	if (now - g_runAt > kPhotoGap || newPhoto)                                                 // first frame of a photo
 	{
-		g_runFrames = 0; g_lightFrames = 0; g_photoFocus = 0; g_frames.num = g_frames.passes = 0; g_frames.log[0] = 0;
+		g_runFrames = 0; g_lightFrames = 0; g_lightFail = false; g_showFrom = -1; for (auto &e : g_views) e.num = 0;
+		g_early = g_mv.hdr && g_mv.light && cells_on(g_mv) && g_lightReady.load(std::memory_order_acquire);
+		g_photoFocus = 0; g_frames.num = g_frames.passes = 0; g_frames.at = 0; g_frames.log[0] = 0;
 		const bool fresh = g_dofAt && now - g_dofAt < 3000;
 		g_run = g_mv.on && active() && g_photoSet.load(std::memory_order_acquire) && fresh;
 		if (g_mv.on) logf("moving camera: photo starts, %s (mod active %d, photo shaders %d, focus known %d)", g_run ? "on" : "off", (int)active(), (int)g_photoSet.load(), (int)fresh);
 	}
 	g_runAt = now;
 	if (!g_run) { if (active()) store_live_cam(v); return; }                    // photo without camera movement: focuses like the live view
-	if (!s) { if (!spare) return; s = spare; s->view = v; }
+	if (!s) { if (!spare) return; s = spare; s->view = v; s->num = 0; }
 	const float *q = reinterpret_cast<const float *>(v + kOffQuat);
 	const float fov = *reinterpret_cast<const float *>(v + kOffFov), aspect = *reinterpret_cast<const float *>(v + kOffAspect);
-	memcpy(s->org, pos, 12); memcpy(s->orgShift, shift, 8);
+	memcpy(s->org, pos, 12); memcpy(s->orgShift, shift, 8); memcpy(s->orgJit, jit, 8);
 	const float norm = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
 	if (!(fov > 0.5f && fov < 170.0f && aspect > 0.2f && aspect < 8.0f && fabsf(norm - 1.0f) < 0.01f)) { s->view = nullptr; g_run = false; logf("moving camera: unexpected camera data, skipped"); return; }
-	const LensPoint p = lens_point(g_mv, n);
+	// which lens point: the game's frame number, or our own count
+	int m = n; const int u = s->num++;
+	if (g_early && (g_lightFail || (u >= 6 && !g_lightFrames))) { g_early = false; logf("light: not running, photo averaged the old way"); }
+	if (g_early)
+	{
+		m = u < kLead ? 0 : u - kLead;
+		static const int even[5] = { 2, 9, 11, 18, 20 };                       // sub-pixel offsets of the frames left: evenly spread
+		const int j = m < kFrames ? m : even[(m - kFrames) % 5];
+		if (m >= kFrames) { m = kShow; if (g_showFrom < 0) g_showFrom = n; }
+		jit[0] = -0.2f * (j % 5); jit[1] = 0.2f * (j / 5);                      // read by the game right after this
+	}
+	memcpy(s->lastJit, jit, 8);
+	const LensPoint p = m < kFrames ? lens_point(g_mv, m) : LensPoint{};
 	if (!g_photoFocus)
 	{
 		g_photoAspect = aspect;
@@ -289,9 +313,9 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 	shift[0] = s->orgShift[0] + a * k / aspect; shift[1] = s->orgShift[1] + b * k;
 	{
 		// far away the picture moved by this much (uv); the shader moves the sharp zone back by its part of it
-		auto &f = g_frames; f.idx[f.num & 63] = n; float *t = f.uv[f.num++ & 63]; t[0] = 0.5f * a * k / aspect; t[1] = -0.5f * b * k;
-		const size_t l = strlen(f.log); if (l < sizeof f.log - 12) snprintf(f.log + l, sizeof f.log - l, " %d", f.passes);
-		f.passes = 0;
+		auto &f = g_frames; f.idx[f.num & 63] = m; float *t = f.uv[f.num++ & 63]; t[0] = 0.5f * a * k / aspect; t[1] = -0.5f * b * k;
+		const size_t l = strlen(f.log); if (l < sizeof f.log - 12) snprintf(f.log + l, sizeof f.log - l, " %d(%d)", f.passes, f.at ? (int)(now - f.at) : 0);
+		f.passes = 0; f.at = now;
 	}
 	memcpy(s->last, pos, 12); memcpy(s->lastShift, shift, 8);
 	if (!g_runFrames) photo_step(1);
@@ -542,6 +566,25 @@ static PFN_AccAdd o_AccAdd = nullptr;
 static PFN_AccFinish o_AccFinish = nullptr;
 
 static bool g_accLight = false;
+// The frames that show the finished average: their mean without the darkest and the brightest value of every pixel, so that a spark the
+// game drew over one of them is gone.
+static struct { int num; std::vector<uint8_t> lo, hi; } g_show = {};
+static void show_add(float *d, const uint8_t *s, size_t n, bool finished)
+{
+	if (finished && g_show.num) in_threads(n, [&](size_t a, size_t b) { uint8_t *__restrict lo = g_show.lo.data(), *__restrict hi = g_show.hi.data(); float *__restrict o = d; const uint8_t *__restrict q = s; for (size_t i = a; i < b; ++i) { o[i] += q[i]; lo[i] = lo[i] < q[i] ? lo[i] : q[i]; hi[i] = hi[i] > q[i] ? hi[i] : q[i]; } });
+	else
+	{
+		in_threads(n, [&](size_t a, size_t b) { float *__restrict o = d; const uint8_t *__restrict q = s; for (size_t i = a; i < b; ++i) o[i] = q[i]; });
+		if (finished) { g_show.lo.assign(s, s + n); g_show.hi.assign(s, s + n); }
+	}
+	g_show.num += finished;
+}
+static void show_finish(float *d, size_t n, uint32_t count)                    // the game divides by the count afterwards
+{
+	const int N = g_show.num; const float k = count / 255.0f / (N > 2 ? N - 2 : N > 0 ? N : 1);
+	in_threads(n, [&](size_t a, size_t b) { float *__restrict o = d; const uint8_t *lo = g_show.lo.data(), *hi = g_show.hi.data(); for (size_t i = a; i < b; ++i) o[i] = (N > 2 ? o[i] - lo[i] - hi[i] : o[i]) * k; });
+	g_show = {};
+}
 
 static bool h_AccAdd(Acc *acc, void *src)
 {
@@ -549,8 +592,8 @@ static bool h_AccAdd(Acc *acc, void *src)
 	AccEntry &e = acc->entries[acc->num - 1];
 	if (e.count == 0)
 	{
-		g_accTrack = {}; g_cat = {}; g_accLight = g_lightFrames.load() > 0;
-		std::lock_guard<std::mutex> lk(g_mvMx);
+		g_accTrack = {}; g_cat = {}; g_show = {};
+		std::lock_guard<std::mutex> lk(g_mvMx); g_accLight = g_early && g_lightFrames.load() > 0;
 		if (g_run && g_mv.light)
 		{
 			g_accSet = g_mv; g_accTrack = { e.img->data, 0 };
@@ -570,9 +613,9 @@ static bool h_AccAdd(Acc *acc, void *src)
 	if (!g_accTrack.data || g_accTrack.data != e.img->data || g_accTrack.count != e.count) return o_AccAdd(acc, src);
 	if (g_accLight)
 	{
-		// every picture is the average so far: only the last one counts
+		// every picture is the average so far: only those with the finished one count (or the last, should none be)
 		const uint8_t *s = *reinterpret_cast<const uint8_t **>(static_cast<uint8_t *>(src) + 8); const size_t n = (size_t)e.img->rows * e.img->pitch / 4;
-		if (e.count == kFrames - 1) in_threads(n, [&](size_t a, size_t b) { float *d = e.img->data; for (size_t i = a; i < b; ++i) d[i] = s[i] * (kFrames / 255.0f); });
+		const int from = g_showFrom.load(); show_add(e.img->data, s, n, from >= 0 && (int)e.count >= from);
 		if (g_accSet.dump && e.count < kFrames) dump_frame(s, n, (int)e.count);
 		++e.count; g_accTrack.count = e.count; photo_step((int)e.count + 1); return true;
 	}
@@ -601,7 +644,11 @@ static bool h_AccFinish(Acc *acc, void *a, void *b, void *c)
 		{
 			AccEntry &e = acc->entries[i];
 			if (e.img->data != g_accTrack.data || !e.count || e.count != g_accTrack.count) continue;
-			if (g_accLight) { logf("light: photo made from the average of %d frames%s", g_lightFrames.load(), g_lightFrames.load() == kFrames && e.count == kFrames ? "" : " - NOT complete"); continue; }
+			if (g_accLight)
+			{
+				logf("light: photo made from the average of %d frames, shown in %d%s", g_lightFrames.load(), g_show.num, g_lightFrames.load() == kFrames && g_show.num && !g_lightFail ? "" : " - NOT complete");
+				show_finish(e.img->data, (size_t)e.img->rows * e.img->pitch / 4, e.count); continue;
+			}
 			const ULONGLONG t = GetTickCount64();
 			if (g_top.px && e.count >= 8 && e.count <= 32) { const size_t n = top_limit(e.img->data, g_curve); logf("moving camera: sparks calmed in %zu pixels", n); }
 			if (g_cat.on) acc_even(e.img->data, g_cat.W, g_cat.H, e.count, g_cat.sum);

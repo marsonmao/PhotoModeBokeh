@@ -108,6 +108,28 @@ int main(int argc, char **argv)
 		F(kOffJitter)[0] = -0.8f; F(kOffJitter)[1] = 0.8f; stub_check(v.data()); g_mv.on = true; F(kOffJitter)[0] = F(kOffJitter)[1] = 0; g_dofAt = GetTickCount64(); stub_check(v.data()); CHECK(photo_running() && memcmp(pos, home, 12), "on again right after a photo without it");
 		F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); CHECK(!memcmp(pos, home, 12), "camera restored again");
 	}
+	// 2c. averaging as real light: lens points from the warm-up on, then frames that show the finished average
+	{
+		std::vector<uint8_t> v(0x4000); auto F = [&](int o) { return (float *)&v[o]; }; int *pos = (int *)&v[kOffPos]; const int home[3] = { 1000, 2000, 3000 }; const float q[4] = { 0, 0, 0, 1 };
+		struct { const char *what; int warm; bool writes, runs; int from; } cases[] = { { "8 warm-up frames", 8, true, true, 20 }, { "game leaves its values alone in the warm-up", 8, false, true, 20 }, { "3 warm-up frames", 3, true, true, -1 }, { "it cannot run", 8, true, false, -1 } };
+		const MvSettings keep = g_mv; g_mv.hdr = true; g_mv.gap = 0.5f; g_lightReady = true;
+		for (auto &t : cases)
+		{
+			memcpy(pos, home, 12); memcpy(&v[kOffQuat], q, 16); *F(kOffFov) = 15; *F(kOffAspect) = 16 / 9.f; F(kOffShift)[0] = F(kOffShift)[1] = 0; F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); g_dofAt = GetTickCount64();
+			int seen[kFrames] = {}, bad = 0, shows = 0; float jx = 0, jy = 0; const float R = lens_radius(g_mv, g_dofInfo, 15);
+			for (int i = 0; i < t.warm + 25; ++i)
+			{
+				const int n = i < t.warm ? 0 : i - t.warm; if (t.writes || i == 0 || n > 0) F(kOffJitter)[0] = -0.2f * (n % 5), F(kOffJitter)[1] = 0.2f * (n / 5);
+				bad += stub_check(v.data()) != 1; const int m = g_frames.idx[(g_frames.num - 1) & 63], j = photo_sample(F(kOffJitter)[0], F(kOffJitter)[1]);
+				const float a = (pos[0] - home[0]) / 131072.f / R, b = (pos[2] - home[2]) / 131072.f / R; const LensPoint p = m < kFrames ? lens_point(g_mv, m) : LensPoint{};
+				bad += hypotf(a - p.x, b - p.y) > 0.002f; if (!t.runs) { if (n > 0) bad += m != n || j != n; continue; }
+				if (m == 0) g_lightFrames = 1; if (m == kShow) { ++shows; jx += F(kOffJitter)[0]; jy += F(kOffJitter)[1]; bad += g_lightFrames != kFrames; } else { bad += j != m; if (m) { bad += seen[m]; seen[m] = 1; bad += g_lightFrames != m; g_lightFrames = m + 1; } else seen[0] = 1; }
+			}
+			int all = 0; for (int s : seen) all += s; const bool ok = !bad && g_showFrom == t.from && (!t.runs || (all == 25 && (t.from < 0 ? !shows : shows == 5 && fabsf(jx / 5 + 0.4f) < 1e-5f && fabsf(jy / 5 - 0.4f) < 1e-5f)));
+			F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); CHECK(ok && !memcmp(pos, home, 12) && F(kOffJitter)[0] == 1 && !photo_running(), "real light, %s: %d lens points, %d frames show the average (%d wrong)", t.what, all, shows, bad);
+		}
+		g_mv = keep; g_lightReady = false; g_lightFrames = 0; g_showFrom = -1; g_early = false;
+	}
 	// 2b. focus on the eyes
 	{
 		const float q[4] = { 0, 0, 0, 1 }; const int pos[3] = { 0, 0, 0 }; MvSettings s; DofInfo d = { 2.714f, 0.6857f, 8.64f, 2.0f / 1080, 0.25f }; int eye;   // camera looks along +y
@@ -169,6 +191,24 @@ int main(int argc, char **argv)
 			CHECK(in[0] >= 24 && in[1] > 6 && in[1] < 20 && !wrong, "cat-eye: %d of 25 points in the middle, %d near the corner, shape as in the live view", in[0], in[1]);
 			printf("      4K cost: add %.1f ms per frame, finish %.0f ms\n", tAdd / 25, tFin); g_mv.catEye = 0; g_mv.fringe = 0; g_run = false;
 		}
+	}
+	// 3c. averaged as real light already: the photo is made of the frames that show it, without what flickers in one of them
+	{
+		const int W = 3840, H = 2160; std::vector<uint8_t> src((size_t)W * H * 4); std::vector<float> acc((size_t)W * H * 4);
+		AccImage im = {}; im.data = acc.data(); im.rows = W * H / 4; im.pitch = 64; AccEntry e = { &im, 0, 0, 0 }; Acc A = {}; A.entries = &e; A.num = A.cap = 1;
+		uint8_t holder[16]; *(uint8_t **)(holder + 8) = src.data(); o_AccAdd = fake_add; o_AccFinish = fake_finish; g_mv = {}; g_mv.hdr = true; g_mv.gap = 0.5f; g_run = g_early = true;
+		for (int from : { 20, 23, 24, -1 })
+		{
+			g_lightFrames = kFrames; g_showFrom = -1; e.count = 0; double tAdd = 0;
+			for (int n = 0; n < 25; ++n)
+			{
+				if (n == from) g_showFrom = from; const bool last = from >= 0 && n >= from; for (size_t i = 0; i < 4096 * 4; ++i) src[i] = (uint8_t)(i >= 8192 && last && n == 24 ? 255 : last || (from < 0 && n == 24) ? i / 4 % 200 + (n & 1) : 7);
+				const auto t = clk::now(); h_AccAdd(&A, holder); tAdd += ms(t);
+			}
+			h_AccFinish(&A, nullptr, nullptr, nullptr); double err = 0, spark = 0; for (int i = 0; i < 4096; ++i) (i >= 2048 ? spark : err) = fmax(i >= 2048 ? spark : err, fabs(acc[i * 4] * 255 - i % 200));
+			const int N = from < 0 ? 1 : 25 - from; CHECK(err < 1.01 && (N < 3 || spark < 1.01), "%d frames show the average: off by %.2f of 255, with a spark in one %.2f; %.1f ms per frame", N, err, spark, tAdd / 25);
+		}
+		g_mv = {}; g_run = g_early = false; g_lightFrames = 0; g_showFrom = -1;
 	}
 	// 3b. sparks: white in one or two frames only. Light discs, which several frames see in every pixel, must stay as they are
 	{

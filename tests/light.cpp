@@ -18,7 +18,7 @@ float4 ps(float4 q : SV_Position) : SV_Target
 #elif PART == 3
 	return float4(P(x, y, t + 1), P(x + 4, y, t), 0.25, 1) * (y > 60 ? P(x, 0, t) : 0);
 #elif PART == 4
-	return float4(still || x < 40 ? 0 : x > 290 ? 1 : P(x, y + 1, t) > 0.5, y > 60 ? P(x, 0, t) : 0, x % 3 ? 1 : 0.5, 1);
+	return float4(still || x < 40 ? 0 : x > 290 ? 1 : P(x, y + 1, t) > 0.5, y > 60 ? P(x, 0, t) : 0, P(x + 2, y, t) * (x % 3 ? 1 : 30), 1);
 #else
 	return float4(1, 0, 1, 1);
 #endif
@@ -53,20 +53,20 @@ int main()
 		D3D12_HEAP_PROPERTIES hp = {}; hp.Type = D3D12_HEAP_TYPE_DEFAULT; D3D12_RESOURCE_DESC td = {}; td.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; td.Width = W; td.Height = H; td.DepthOrArraySize = td.MipLevels = 1; td.Format = fmt; td.SampleDesc.Count = 1; td.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET; ID3D12Resource *rt = nullptr; d->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr, __uuidof(ID3D12Resource), (void **)&rt);
 		ID3D12DescriptorHeap *rh = nullptr; D3D12_DESCRIPTOR_HEAP_DESC hd = {}; hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV; hd.NumDescriptors = 2; d->CreateDescriptorHeap(&hd, __uuidof(ID3D12DescriptorHeap), (void **)&rh); D3D12_CPU_DESCRIPTOR_HANDLE h0; h0 = rh->GetCPUDescriptorHandleForHeapStart(); D3D12_CPU_DESCRIPTOR_HANDLE h1 = { h0.ptr + d->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV) };
 		d->CreateRenderTargetView(rt, nullptr, h0); d->CopyDescriptorsSimple(1, h1, h0, D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
-		g_mv = MvSettings(); g_mv.gap = 0.5f; g_mv.catEye = cat; g_mv.hdr = true; g_run = true; std::vector<LightSum> ls(W * H); std::vector<float> scene(W * H * 3);
-		for (int k = -3; k < kFrames; ++k)
+		g_mv = MvSettings(); g_mv.gap = 0.5f; g_mv.catEye = cat; g_mv.hdr = true; g_mv.boost = LightSum::gain = 8; g_mv.boostFrom = LightSum::from = 0.2f; g_run = true; std::vector<LightSum> ls(W * H); std::vector<float> scene(W * H * 3);
+		for (int k = -3; k < kFrames + 3; ++k)
 		{
-			const int n = k < 0 ? 0 : k; if (k == 0) expect = expect; g_photoAt = GetTickCount64(); g_frames.idx[g_frames.num++ & 63] = n;
+			const int n = k < 0 ? 0 : k < kFrames ? k : kShow; g_photoAt = GetTickCount64(); g_frames.idx[g_frames.num++ & 63] = n;
 			cl->SetComputeRootSignature(csig); const uint32_t v[3] = { 1, 2, 0 }; cl->SetComputeRoot32BitConstants(0, 3, v, 0); cl->SetComputeRoot32BitConstant(0, 3, 2); cl->SetComputeRootUnorderedAccessView(1, cnt->GetGPUVirtualAddress());
 			cl->OMSetRenderTargets(1, &h1, FALSE, nullptr); const D3D12_VIEWPORT vp = { 0, 0, W, H, 0, 1 }; const D3D12_RECT sc = { 0, 0, W, H }; cl->RSSetViewports(1, &vp); cl->RSSetScissorRects(1, &sc); cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-			cl->SetGraphicsRootSignature(gs); cl->SetGraphicsRoot32BitConstant(0, n, 0); cl->SetPipelineState(orig); cl->DrawInstanced(3, 1, 0, 0);
+			cl->SetGraphicsRootSignature(gs); cl->SetGraphicsRoot32BitConstant(0, n < kFrames ? n : 9, 0); cl->SetPipelineState(orig); cl->DrawInstanced(3, 1, 0, 0);
 			cl->SetPipelineState(cs); cl->Dispatch(1, 1, 1); expect += 10203; run();
-			if (k < 0) continue; float w[3]; lens_weights(g_mv, n, w); static CatGrid cg; if (cat > 0) cat_grid(g_mv, n, w, cg);
+			if (k < 0 || k >= kFrames) continue; float w[3]; lens_weights(g_mv, n, w); static CatGrid cg; if (cat > 0) cat_grid(g_mv, n, w, cg);
 			auto q11 = [&](float c, int c3) { if (fmt == DXGI_FORMAT_R16G16B16A16_FLOAT || c <= 0) return c; const int bits = c3 == 2 ? 5 : 6; int e; const float m = frexpf(c, &e); return ldexpf(floorf(ldexpf(m, bits + 1)), e - bits - 1); };
 			for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x)
 			{
 				const uint32_t t = y < 8 ? 0 : n; float b[3] = { P(x, y, t) * 40, P(x, y + 5, t), P(x + 9, y, t) * 0.1f }, a[3] = { P(x + 1, y, t) * 3, x % 50 == 7 && n == 3 ? P(x, y + 2, t) * 90 : 0, P(x + 3, y, t) }; const float fa = y > 60 ? P(x, 0, t) : 0;
-				float fr[3] = { P(x, y, t + 1) * fa, P(x + 4, y, t) * fa, 0.25f * fa }, m[3] = { y < 8 || x < 40 ? 0.f : x > 290 ? 1.f : P(x, y + 1, t) > 0.5f, fa, x % 3 ? 1.f : 0.5f }; for (int c = 0; c < 3; ++c) b[c] = q11(b[c], c), a[c] = q11(a[c], c), fr[c] = q11(fr[c], c), m[c] = q11(m[c], c);
+				float fr[3] = { P(x, y, t + 1) * fa, P(x + 4, y, t) * fa, 0.25f * fa }, m[3] = { y < 8 || x < 40 ? 0.f : x > 290 ? 1.f : P(x, y + 1, t) > 0.5f, fa, P(x + 2, y, t) * (x % 3 ? 1 : 30) }; for (int c = 0; c < 3; ++c) b[c] = q11(b[c], c), a[c] = q11(a[c], c), fr[c] = q11(fr[c], c), m[c] = q11(m[c], c);
 				float ww = w[0]; if (cat > 0) { const float gx = (x + .5f) / W * kGx, gy = (y + .5f) / H * kGy; const int i = (int)gx, j = (int)gy; const float u = gx - i, v2 = gy - j; ww = (cg.w[j][i][0] * (1 - u) + cg.w[j][i + 1][0] * u) * (1 - v2) + (cg.w[j + 1][i][0] * (1 - u) + cg.w[j + 1][i + 1][0] * u) * v2; }
 				ls[y * W + x].add(b, a, fr, m, ww); for (int c = 0; c < 3; ++c) scene[(y * W + x) * 3 + c] = a[c];
 			}
@@ -90,7 +90,7 @@ int main()
 	{
 		// the photo itself: every picture the game hands over is the average so far, so only the last one may count
 		const int N = 64 * 36; std::vector<uint8_t> pic(N * 4); std::vector<float> acc(N * 4); AccImage im = {}; im.data = acc.data(); im.rows = N / 4; im.pitch = 64; AccEntry e = { &im, 0, 0, 0 }; Acc A = {}; A.entries = &e; A.num = A.cap = 1; uint8_t h[16]; *(uint8_t **)(h + 8) = pic.data();
-		o_AccFinish = [](Acc *, void *, void *, void *) { return true; }; g_photoAspect = 16 / 9.f; for (int n = 0; n < 25; ++n) { for (size_t i = 0; i < pic.size(); ++i) pic[i] = (uint8_t)(i * 7 + n * 31); h_AccAdd(&A, h); } h_AccFinish(&A, 0, 0, 0);
+		g_early = true; g_showFrom = -1; o_AccFinish = [](Acc *, void *, void *, void *) { return true; }; g_photoAspect = 16 / 9.f; for (int n = 0; n < 25; ++n) { for (size_t i = 0; i < pic.size(); ++i) pic[i] = (uint8_t)(i * 7 + n * 31); h_AccAdd(&A, h); } h_AccFinish(&A, 0, 0, 0);
 		double w = 0; for (size_t i = 0; i < pic.size(); ++i) w = fmax(w, fabs(acc[i] / 25 * 255 - pic[i])); const bool ok = w < 0.01; printf("%s  the photo is the last picture: off by %.3f\n", ok ? "ok  " : "FAIL", w); bad += !ok;
 	}
 	puts(bad ? "FAILED" : "ALL PASS"); fflush(stdout); TerminateProcess(GetCurrentProcess(), bad != 0);
