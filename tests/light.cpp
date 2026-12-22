@@ -12,7 +12,7 @@ float4 ps(float4 q : SV_Position) : SV_Target
 	const uint x = q.x, y = q.y; const bool still = y < 8;
 	const uint t = still ? 0 : n;
 #if PART == 1
-	return float4(P(x, y, t) * 40, P(x, y + 5, t), P(x + 9, y, t) * 0.1, 1);
+	return float4(P(x, y, t) * (x % 50 == 9 && n == 5 && !still ? 4000 : 40), P(x, y + 5, t), P(x + 9, y, t) * 0.1, 1);
 #elif PART == 2
 	return float4(P(x + 1, y, t) * 3, P(x, y + 2, t) * 90 * (x % 50 == 7 && n == 3), P(x + 3, y, t), 1);
 #elif PART == 3
@@ -53,7 +53,7 @@ int main()
 		D3D12_HEAP_PROPERTIES hp = {}; hp.Type = D3D12_HEAP_TYPE_DEFAULT; D3D12_RESOURCE_DESC td = {}; td.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; td.Width = W; td.Height = H; td.DepthOrArraySize = td.MipLevels = 1; td.Format = fmt; td.SampleDesc.Count = 1; td.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET; ID3D12Resource *rt = nullptr; d->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr, __uuidof(ID3D12Resource), (void **)&rt);
 		ID3D12DescriptorHeap *rh = nullptr; D3D12_DESCRIPTOR_HEAP_DESC hd = {}; hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV; hd.NumDescriptors = 2; d->CreateDescriptorHeap(&hd, __uuidof(ID3D12DescriptorHeap), (void **)&rh); D3D12_CPU_DESCRIPTOR_HANDLE h0; h0 = rh->GetCPUDescriptorHandleForHeapStart(); D3D12_CPU_DESCRIPTOR_HANDLE h1 = { h0.ptr + d->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV) };
 		d->CreateRenderTargetView(rt, nullptr, h0); d->CopyDescriptorsSimple(1, h1, h0, D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
-		g_mv = MvSettings(); g_mv.gap = 0.5f; g_mv.catEye = cat; g_mv.hdr = true; g_mv.boost = LightSum::gain = 8; g_mv.boostFrom = LightSum::from = 0.2f; g_run = true; std::vector<LightSum> ls(W * H); std::vector<float> scene(W * H * 3);
+		g_mv = MvSettings(); g_mv.gap = 0.5f; g_mv.catEye = cat; g_mv.hdr = true; g_mv.boost = LightSum::gain = 8; g_mv.boostFrom = LightSum::from = 0.2f; g_dofInfo = { 2, 10, 1, 0.055f, 0.25f }; g_mv.strength = 1; g_run = true; std::vector<LightSum> ls(W * H); std::vector<float> scene(W * H * 3);
 		for (int k = -3; k < kLens + 3; ++k)
 		{
 			const int n = k < 0 ? 0 : k < kLens ? k : kShow; g_photoAt = GetTickCount64(); g_frames.idx[g_frames.num++ & 63] = n;
@@ -65,7 +65,7 @@ int main()
 			auto q11 = [&](float c, int c3) { if (fmt == DXGI_FORMAT_R16G16B16A16_FLOAT || c <= 0) return c; const int bits = c3 == 2 ? 5 : 6; int e; const float m = frexpf(c, &e); return ldexpf(floorf(ldexpf(m, bits + 1)), e - bits - 1); };
 			for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x)
 			{
-				const uint32_t t = y < 8 ? 0 : n; float b[3] = { P(x, y, t) * 40, P(x, y + 5, t), P(x + 9, y, t) * 0.1f }, a[3] = { P(x + 1, y, t) * 3, x % 50 == 7 && n == 3 ? P(x, y + 2, t) * 90 : 0, P(x + 3, y, t) }; const float fa = y > 60 ? P(x, 0, t) : 0;
+				const uint32_t t = y < 8 ? 0 : n; float b[3] = { P(x, y, t) * (x % 50 == 9 && n == 5 && y >= 8 ? 4000 : 40), P(x, y + 5, t), P(x + 9, y, t) * 0.1f }, a[3] = { P(x + 1, y, t) * 3, x % 50 == 7 && n == 3 ? P(x, y + 2, t) * 90 : 0, P(x + 3, y, t) }; const float fa = y > 60 ? P(x, 0, t) : 0;
 				float fr[3] = { P(x, y, t + 1) * fa, P(x + 4, y, t) * fa, 0.25f * fa }, m[3] = { y < 8 || x < 40 ? 0.f : x > 290 ? 1.f : P(x, y + 1, t) > 0.5f, fa, P(x + 2, y, t) * (x % 3 ? 1 : 30) }; for (int c = 0; c < 3; ++c) b[c] = q11(b[c], c), a[c] = q11(a[c], c), fr[c] = q11(fr[c], c), m[c] = q11(m[c], c);
 				float ww = w[0]; if (cat > 0) { const float gx = (x + .5f) / W * kGx, gy = (y + .5f) / H * kGy; const int i = (int)gx, j = (int)gy; const float u = gx - i, v2 = gy - j; ww = (cg.w[j][i][0] * (1 - u) + cg.w[j][i + 1][0] * u) * (1 - v2) + (cg.w[j + 1][i][0] * (1 - u) + cg.w[j + 1][i + 1][0] * u) * v2; }
 				ls[y * W + x].add(b, a, fr, m, ww); for (int c = 0; c < 3; ++c) scene[(y * W + x) * 3 + c] = a[c];
@@ -74,14 +74,15 @@ int main()
 		const UINT pitch = (W * (fmt == DXGI_FORMAT_R16G16B16A16_FLOAT ? 8 : 4) + 255) & ~255u; D3D12_RESOURCE_BARRIER br = {}; br.Transition = { rt, 0, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE }; cl->ResourceBarrier(1, &br);
 		D3D12_TEXTURE_COPY_LOCATION tl = {}, bl = {}; tl.pResource = rt; tl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; bl.pResource = back; bl.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT; bl.PlacedFootprint.Footprint = { fmt, (UINT)W, (UINT)H, 1, pitch }; cl->CopyTextureRegion(&bl, 0, 0, 0, &tl, nullptr); run();
 		uint8_t *p; back->Map(0, nullptr, (void **)&p); auto hf = [](uint32_t h) { const int e = h >> 10 & 31, m = h & 1023; return e ? ldexpf(1024.f + m, e - 25) : ldexpf((float)m, -24); };
+		const float reach = kReach * 0.5f * H * lens_texels(g_mv, g_dofInfo) * g_dofInfo.ndcPerTexel;
 		double worst = 0, still = 0, sq = 0; int wx = 0, wy = 0;
 		for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x)
 		{
 			float g[3], r[3]; if (fmt == DXGI_FORMAT_R16G16B16A16_FLOAT) { const uint16_t *h = (uint16_t *)(p + y * pitch) + x * 4; for (int c = 0; c < 3; ++c) g[c] = hf(h[c]); } else { const uint32_t v = ((uint32_t *)(p + y * pitch))[x]; g[0] = hf((v & 2047) << 4); g[1] = hf((v >> 11 & 2047) << 4); g[2] = hf(v >> 22 << 5); }
-			ls[y * W + x].get(r); for (int c = 0; c < 3; ++c) { const double e = 255 * fabs(lin_to_srgb(g[c] / (1 + g[c])) - lin_to_srgb(r[c] / (1 + r[c]))); sq += e * e; if (e > worst) worst = e, wx = x, wy = y; if (y < 8 && x % 50 != 7) { const float s2 = scene[(y * W + x) * 3 + c]; still = fmax(still, 255 * fabs(lin_to_srgb(g[c] / (1 + g[c])) - lin_to_srgb(s2 / (1 + s2)))); } }
+			float nb[2]; light_near(ls.data(), W, H, x, y, reach, nb); ls[y * W + x].get(r, nb[0], nb[1]); for (int c = 0; c < 3; ++c) { const double e = 255 * fabs(lin_to_srgb(g[c] / (1 + g[c])) - lin_to_srgb(r[c] / (1 + r[c]))); sq += e * e; if (e > worst) worst = e, wx = x, wy = y; if (y < 8 && x % 50 != 7) { const float s2 = scene[(y * W + x) * 3 + c]; still = fmax(still, 255 * fabs(lin_to_srgb(g[c] / (1 + g[c])) - lin_to_srgb(s2 / (1 + s2)))); } }
 		}
 		back->Unmap(0, nullptr); const double lim = fmt == DXGI_FORMAT_R16G16B16A16_FLOAT ? 0.5 : 2.5; const bool ok = worst < lim && still < lim && g_lightFrames == kLens; bad += !ok;
-		printf("%s  format %d, cat-eye %.0f: %d frames, graphics card and CPU differ by %.2f on average, %.2f at worst at %d,%d (of 255), still pixels moved by %.2f\n", ok ? "ok  " : "FAIL", (int)fmt, cat, g_lightFrames.load(), sqrt(sq / (W * H * 3)), worst, wx, wy, still);
+		printf("%s  format %d, cat-eye %.0f: %d frames, graphics card and CPU looking %.1f px around: differ by %.2f on average, %.2f at worst at %d,%d (of 255), still pixels moved by %.2f\n", ok ? "ok  " : "FAIL", (int)fmt, cat, g_lightFrames.load(), reach, sqrt(sq / (W * H * 3)), worst, wx, wy, still);
 		g_frames.num = 0;
 	}
 	D3D12_RESOURCE_BARRIER br = {}; br.Transition = { cnt, 0, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE }; cl->ResourceBarrier(1, &br); cl->CopyBufferRegion(back, 0, cnt, 0, 4); run(); uint32_t *u; back->Map(0, nullptr, (void **)&u); const uint32_t got = *u;

@@ -15,4 +15,5 @@ a, b = R('fg_near_live')[..., 0], R('fg_near')[..., 0]; la, lb = (np.maximum(q[1
 check(0.8 < lb / la < 1.2 and f < 120, f'just outside the sharp zone: light {100 * lb / la:.0f} % of the live view, one-frame spark at {f:.0f} (base 48)')
 a, b = (R(n)[315:445, 495:625, 0] for n in ('fg_near_live', 'fg_near')); la, lb = (np.maximum(q - 48, 0).sum() for q in (a, b))
 check(0.94 < lb / la < 1.06, f'light on a blurred object in front: {100 * lb / la:.0f} % of the live view')
+s = R('fg_light')[10:125, 150:236, 0].max(); check(s < 60, f'one-frame spark far out of focus: at {s:.0f} (base 48; without the limit 187, v1.2.5 180)')
 sys.exit(bad > 0)
