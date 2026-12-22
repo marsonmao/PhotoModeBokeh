@@ -27,7 +27,7 @@ struct MvSettings
 	int total = 1, index = 0;  // hidden: photo `index` of a set of `total` that together cover total x 25 lens points (reference shots)
 	bool light = true;         // hidden: 0 = the game's own averaging
 	float sharpDepth = 20;     // percent of the focus distance that stays sharp at aperture 16; see sharp_zone
-	bool hdr = false;          // hidden: 1 = average real light inside the blur's last pass (Light.h)
+	bool hdr = true;           // hidden: 0 = average the finished pictures instead of real light inside the blur's last pass (Light.h)
 	float boost = 1, boostFrom = 1;  // highlight boost of a photo's frames
 	bool calm = true;          // hidden: 0 = keep sparks that only one or two frames saw
 	bool dump = false;         // hidden: write the photo's frames to disk (825 MB in 4K), for offline tests

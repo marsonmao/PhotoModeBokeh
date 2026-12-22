@@ -65,6 +65,7 @@ back_here:
 
 int main(int argc, char **argv)
 {
+	g_mv.hdr = false;          // first the old averaging, which is the fallback; the real-light one is switched on where it is tested
 	g_log = stdout;
 	// 1. the three places in the real exe
 	{
@@ -219,7 +220,7 @@ int main(int argc, char **argv)
 			h_AccFinish(&A, nullptr, nullptr, nullptr); double err = 0; for (int i = 0; i < 4096; ++i) err = fmax(err, fabs(acc[i * 4] * 255 - i % 200));
 			CHECK(err < 1.01, "3 frames show the average, one of them with a spark: off by %.2f of 255; %.1f ms per frame", err, tAdd / 25);
 		}
-		g_mv = {}; g_run = g_lit = false; g_lightFrames = 0;
+		g_mv = {}; g_mv.hdr = false; g_run = g_lit = false; g_lightFrames = 0;
 	}
 	// 3b. sparks: white in one or two frames only. Light discs, which several frames see in every pixel, must stay as they are
 	{
@@ -231,7 +232,7 @@ int main(int argc, char **argv)
 		{
 			for (int calm = 0; calm < 2; ++calm)
 			{
-				g_mv = {}; g_mv.gap = 0.5f; g_mv.gain = 8; g_mv.catEye = cat; g_mv.calm = calm; g_run = true; std::fill(acc.begin(), acc.end(), 0.f); e.count = 0; double tAdd = 0;
+				g_mv = {}; g_mv.hdr = false; g_mv.gap = 0.5f; g_mv.gain = 8; g_mv.catEye = cat; g_mv.calm = calm; g_run = true; std::fill(acc.begin(), acc.end(), 0.f); e.count = 0; double tAdd = 0;
 				for (int n = 0; n < 25; ++n)
 				{
 					memset(src.data(), 60, src.size()); const LensPoint p = lens_point(g_mv, n);

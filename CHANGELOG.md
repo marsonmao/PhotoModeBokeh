@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.6
+- Photos average the light itself instead of finished pictures: light discs are as bright as in the live view, and hair in front
+  of lights is clean.
+- Small lights are solid discs in photos. They had a dark centre.
+- Fewer sparks from ray tracing in photos.
+
 ## 1.2.5
 - While a Space photo is taken, the shaking picture is dimmed like in the game's own "photo saved" message.
 
