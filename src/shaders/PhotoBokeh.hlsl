@@ -220,8 +220,10 @@ static const float2 kSquash = float2(1.0 - 0.5 * ANAMORPHIC, 1.0);
 // live view, with its rim, cat-eye and edge. MultiView.h (cell_samples) weights the frames by the size of their share.
 static bool   s_cells = false;
 static float2 s_point = 0.0;
+#define LENS_ORDER(n) ((POINTS == 22 ? (n) * 3 + 5 : (n) * 7 + 6) % POINTS)      // see lens_order in MultiView.h
 float2 LensPointAt(uint n)
 {
+    n = LENS_ORDER(n);
     const float l = sqrt(((float)n + 0.5) / POINTS), a = (float)n * GOLDEN_ANGLE;
     return -float2(cos(a), sin(a)) * (l * ShapeScale(a));
 }

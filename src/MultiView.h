@@ -61,9 +61,12 @@ static int lens_points(const MvSettings &s) { return s.hdr && !g_lightBroken.loa
 // ---------------------------------------------------------------- lens points
 struct LensPoint { float x, y, l, qx, qy; };       // offset on the lens (x right, y up, radius 1), radius before shaping; q = where this
                                                    // point's light lands in a background disc, before shaping (y down, as in the shader)
+// The points lie on a spiral, but are not taken from the centre outwards: many lights in the game get brighter during the first frames
+// after a camera move, which would give their discs a dark centre. This order spreads the frames evenly over the disc.
+static int lens_order(int n, int points) { return points == kLens ? (n * 3 + 5) % kLens : (n * 7 + 6) % kFrames; }   // the same as LENS_ORDER in the shader
 static LensPoint lens_point(const MvSettings &s, int n)
 {
-	const int N = lens_points(s) * s.total, j = n * s.total + s.index;
+	const int N = lens_points(s) * s.total, j = s.total > 1 ? n * s.total + s.index : lens_order(n, N);
 	const double l = sqrt((j + 0.5) / N), a = j * 2.399963229728653;
 	double shape = 1.0;
 	if (s.blades >= 3)

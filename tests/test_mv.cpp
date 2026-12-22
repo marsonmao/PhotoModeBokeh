@@ -169,6 +169,18 @@ int main(int argc, char **argv)
 		}
 		std::fill(acc.begin(), acc.end(), 0.f); e.count = 0; g_run = false; for (int n = 0; n < 25; ++n) h_AccAdd(&A, holder); h_AccFinish(&A, nullptr, nullptr, nullptr);
 		CHECK(fabs(acc[1200] * 255 - 40) < 0.01, "feature not running: the game's own averaging is used");
+		// a light that gets brighter during the photo (0.6 to 1.4, as measured in the game) must not give a ring
+		for (int real = 0; real < 2; ++real)
+		{
+			MvSettings t; t.gap = 0.5f; t.hdr = real; const int N = lens_points(t); double mid[2] = {}, rim[2] = {};
+			for (int y = -50; y <= 50; ++y) for (int x = -50; x <= 50; ++x)
+			{
+				const float X = x / 50.f, Y = y / 50.f, r = hypotf(X, Y); if (r > 0.97f || (r > 0.25f && r < 0.75f)) continue; double sum = 0, v = 0;
+				for (int n = 0; n < N; ++n) { const LensPoint p = lens_point(t, n); const double w = fmax(0, 1 - (pow(X - p.qx, 2) + pow(Y - p.qy, 2)) * 4); sum += w; v += w * (0.6 + 0.8 * n / (N - 1)); }
+				double *o = r < 0.5f ? mid : rim; o[0] += v / sum; o[1] += 1;
+			}
+			const double q = mid[0] / mid[1] / (rim[0] / rim[1]); CHECK(q > 0.9 && q < 1.1, "a light that gets brighter during the photo, %d points: centre of its disc at %.2f of the rim (centre-out order: 0.61)", N, q);
+		}
 		// cat-eye: a far lamp near a corner and one in the middle; 25 frames, the lamp moves with the camera as in the game
 		{
 			std::fill(acc.begin(), acc.end(), 0.f); e.count = 0; g_run = true; g_mv.gain = 8; g_mv.fringe = 1; g_mv.discEdge = 0; g_mv.catEye = 1; g_photoAspect = 16 / 9.f;
