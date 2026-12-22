@@ -6,6 +6,7 @@ bash tests/run.sh   > build/log/run.txt   2>&1 & P[run]=$!
 bash tests/cells.sh > build/log/cells.txt 2>&1 & P[cells]=$!
 bash tests/foreground.sh > build/log/foreground.txt 2>&1 & P[foreground]=$!
 bash tests/cover.sh > build/log/cover.txt 2>&1 & P[cover]=$!
+bash tests/light.sh > build/log/light.txt 2>&1 & P[light]=$!
 bash tests/zone.sh  > build/log/zone.txt  2>&1 & P[zone]=$!
 "$PYTHON" -I tests/hlsl_check.py src/shaders/PhotoBokeh.hlsl > build/log/hlsl.txt 2>&1 & P[hlsl]=$!
 "$PYTHON" -I tests/lua_check.py src/cet/init.lua > build/log/lua.txt 2>&1 & P[lua]=$!

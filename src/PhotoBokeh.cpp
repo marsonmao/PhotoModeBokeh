@@ -84,6 +84,7 @@ struct Slot
 	D3D12_GRAPHICS_PIPELINE_STATE_DESC g = {};
 	std::vector<D3D12_INPUT_ELEMENT_DESC> il;
 	std::vector<std::string> ilNames;
+	std::atomic<ID3D12PipelineState *> part[4]{};          // composite of a photo frame, one layer each (Light.h)
 	std::string builtKey[2];                             // shader settings each twin was built with ("" = none)
 };
 static Slot g_slots[kNumTargets];
@@ -405,9 +406,23 @@ static HRESULT STDMETHODCALLTYPE h_LoadStream(ID3D12PipelineLibrary1 *lib, LPCWS
 	return hr;
 }
 
+#include "Light.h"
+static thread_local int tl_light = -1;              // slot of the photo composite that is bound, -1 = none
+static thread_local ID3D12PipelineState *tl_lightPso = nullptr;
+
+static void STDMETHODCALLTYPE h_Draw(ID3D12GraphicsCommandList *cl, UINT vc, UINT ic, UINT sv, UINT si)
+{
+	if (tl_light >= 0)
+	{
+		const Slot &s = g_slots[tl_light]; ID3D12PipelineState *p[4]; bool all = true; for (int i = 0; i < 4; ++i) all &= (p[i] = s.part[i].load(std::memory_order_acquire)) != nullptr;
+		if (all && light_draw(cl, p, tl_lightPso, s.g.RTVFormats[0], o_SetPSO, vc, ic, sv, si)) return;
+	}
+	o_Draw(cl, vc, ic, sv, si);
+}
+
 static void STDMETHODCALLTYPE h_SetPSO(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *pso)
 {
-	tl_target = -1;
+	tl_target = -1; tl_light = -1;
 	if (pso)
 		for (int t = 0; t < kNumTargets; ++t)
 			if (g_slots[t].orig.load(std::memory_order_relaxed) == pso) { tl_target = t; break; }
@@ -419,6 +434,7 @@ static void STDMETHODCALLTYPE h_SetPSO(ID3D12GraphicsCommandList *cl, ID3D12Pipe
 			if (g_slots[t].orig.load(std::memory_order_relaxed) == pso)
 			{
 				ID3D12PipelineState *tw = g_slots[t].twin[photo_running() && g_photoSet.load(std::memory_order_acquire) ? 1 : 0].load(std::memory_order_acquire);
+				if (tw && kTargets[t].kind == COMPOSITE && tw == g_slots[t].twin[1].load(std::memory_order_relaxed) && g_light.cs.load(std::memory_order_acquire)) { tl_light = t; tl_lightPso = tw; }
 				if (tw) pso = tw;
 				break;
 			}
@@ -512,7 +528,17 @@ static bool install_d3d12_hooks()
 	{
 		ok &= hook(vfunc(cl, 25), (void *)h_SetPSO, (void **)&o_SetPSO, "ID3D12GraphicsCommandList::SetPipelineState");
 		hook(vfunc(cl, 14), (void *)h_Dispatch, (void **)&o_Dispatch, "ID3D12GraphicsCommandList::Dispatch");
-		if (g_mvReady) install_constant_hooks(dev);
+		if (g_mvReady)
+		{
+			install_constant_hooks(dev);
+			hook(vfunc(cl, 12), (void *)h_Draw, (void **)&o_Draw, "ID3D12GraphicsCommandList::DrawInstanced");
+			hook(vfunc(cl, 10), (void *)h_Reset, (void **)&o_Reset, "Reset"); hook(vfunc(cl, 46), (void *)h_SetRts, (void **)&o_SetRts, "OMSetRenderTargets");
+			hook(vfunc(cl, 29), (void *)h_RootSig, (void **)&o_RootSig, "SetComputeRootSignature"); hook(vfunc(cl, 31), (void *)h_Table, (void **)&o_Table, "SetComputeRootDescriptorTable");
+			hook(vfunc(cl, 33), (void *)h_Const, (void **)&o_Const, "SetComputeRoot32BitConstant"); hook(vfunc(cl, 35), (void *)h_Consts, (void **)&o_Consts, "SetComputeRoot32BitConstants");
+			hook(vfunc(cl, 37), (void *)h_RootBuf<0>, (void **)&o_RootBuf[0], "SetComputeRootConstantBufferView"); hook(vfunc(cl, 39), (void *)h_RootBuf<1>, (void **)&o_RootBuf[1], "SetComputeRootShaderResourceView"); hook(vfunc(cl, 41), (void *)h_RootBuf<2>, (void **)&o_RootBuf[2], "SetComputeRootUnorderedAccessView");
+			hook(vfunc(dev, 20), (void *)h_CreateRtv, (void **)&o_CreateRtv, "CreateRenderTargetView"); hook(vfunc(dev, 23), (void *)h_Copy, (void **)&o_Copy, "CopyDescriptors"); hook(vfunc(dev, 24), (void *)h_CopySimple, (void **)&o_CopySimple, "CopyDescriptorsSimple");
+			ID3D12GraphicsCommandList4 *c4 = nullptr; if (SUCCEEDED(cl->QueryInterface(__uuidof(ID3D12GraphicsCommandList4), (void **)&c4)) && c4) { hook(vfunc(c4, 68), (void *)h_BeginPass, (void **)&o_BeginPass, "BeginRenderPass"); c4->Release(); }
+		}
 		cl->Close();
 		// compute queues use the same command-list class; check and log just in case
 		ID3D12CommandAllocator *calloc = nullptr; ID3D12GraphicsCommandList *ccl = nullptr;
@@ -618,6 +644,7 @@ static Settings load_settings(const std::wstring &path)
 	if (json_num(s, "mv_scale", v)) st.mv.scale = clampv((float)v, 0.0f, 4.0f);
 	if (json_num(s, "mv_white", v)) st.mv.white = clampv((float)v, -1.0f, 100.0f);
 	if (json_num(s, "mv_light", v)) st.mv.light = v != 0;
+	if (json_num(s, "mv_light_gpu", v)) st.mv.hdr = v != 0;
 	if (json_num(s, "mv_calm", v)) st.mv.calm = v != 0;
 	if (json_num(s, "mv_dump", v)) st.mv.dump = v != 0;
 	if (json_num(s, "mv_total", v)) st.mv.total = clampv((int)v, 1, 100);
@@ -660,6 +687,7 @@ using PFN_Compile = HRESULT(WINAPI *)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_
 static PFN_Compile g_compile = nullptr;
 
 // the settings a pass depends on; its twin is only rebuilt when this changes (moving the focus must stay quick)
+static bool light_on(const Settings &s) { return s.mv.hdr && s.lensCoc && cells_on(s.mv); }
 static std::string shader_key(const Settings &s, Kind kind)
 {
 	char b[400];
@@ -667,13 +695,14 @@ static std::string shader_key(const Settings &s, Kind kind)
 		snprintf(b, sizeof b, "g%d %.3f %.3f %d %.4f %.4f %.4f %.4f %d %.4f %d %d %d %.3f %.3f %.3f %.3f", (int)s.cells, s.lookEdge, s.gapFill, s.quality, s.strength, s.maxRadius, s.highlightGain, s.highlightThreshold,
 			s.blades, s.bladeRotation, (int)s.smooth, (int)s.cleanEdges * 10 + s.edgeFix, s.debugView, s.catEye, s.anamorphic, s.discEdge, s.fringe);
 	else
-		snprintf(b, sizeof b, "p%d %d %.4f %.4f %d %d %d %d %.4f %d%d", (int)s.cells, s.quality, s.strength, s.maxRadius, (int)s.smooth, (int)s.cleanEdges * 10 + s.edgeFix, s.prepSplit,
+		snprintf(b, sizeof b, "p%d%d %d %.4f %.4f %d %d %d %d %.4f %d%d", (int)s.cells, (int)light_on(s), s.quality, s.strength, s.maxRadius, (int)s.smooth, (int)s.cleanEdges * 10 + s.edgeFix, s.prepSplit,
 			s.debugView, s.sharpDepth, (int)s.focusView, (int)s.lensCoc);
 	return b;
 }
 
-static ID3DBlob *compile_variant(const std::string &src, const Settings &st, int field, Kind kind, std::string &err, bool vertex = false)
+static ID3DBlob *compile_variant(const std::string &src, const Settings &st, int field, Kind kind, std::string &err, bool vertex = false, int part = 0)
 {
+	char pa[8]; snprintf(pa, sizeof pa, "%d", part);
 	char f[8], sc[16], rs[32], mr[32], hg[32], ht[32], bl[8], br[32], fi[8], ef[8], dv[8], ps[8];
 	snprintf(f, sizeof f, "%d", field);
 	snprintf(sc, sizeof sc, "%d", st.quality);
@@ -693,7 +722,7 @@ static ID3DBlob *compile_variant(const std::string &src, const Settings &st, int
 	snprintf(de, sizeof de, "(%.4f)", st.discEdge); snprintf(fr, sizeof fr, "%.4f", st.fringe);
 	snprintf(fs, sizeof fs, "%.4f", st.sharpDepth / 100.0f);
 	const D3D_SHADER_MACRO macros[] = {
-		{ "CAT_EYE", ce }, { "ANAMORPHIC", an }, { "DISC_EDGE", de }, { "FRINGE", fr },
+		{ "PART", pa }, { "CAT_EYE", ce }, { "ANAMORPHIC", an }, { "DISC_EDGE", de }, { "FRINGE", fr },
 		{ "CELLS", st.cells ? "1" : "0" }, { "GAP", gp }, { "LOOK_EDGE", le }, { "FOCUS_SHARP", fs }, { "FOCUS_VIEW", st.focusView ? "1" : "0" }, { "LENS_COC", st.lensCoc ? "1" : "0" },
 		{ "FIELD", f }, { "SAMPLE_COUNT", sc }, { "RADIUS_SCALE", rs }, { "MAX_RADIUS", mr }, { "HL_GAIN", hg },
 		{ "HL_THRESHOLD", ht }, { "BLADES", bl }, { "BLADE_ROT", br }, { "FILL", fi }, { "EDGE_FIX", ef }, { "PREP_SPLIT", ps }, { "DEBUG_VIEW", dv }, { nullptr, nullptr } };
@@ -751,7 +780,7 @@ static void worker()
 	const auto t0 = std::chrono::steady_clock::now();
 	std::string err; int found = 0; bool fail = false;
 	ID3DBlob *blobs[kNumTargets] = {}, *vsBlobs[kNumTargets] = {};
-	std::string keys[kNumTargets];
+	std::string keys[kNumTargets]; ID3DBlob *parts[4] = {}; const bool light = v && light_on(cur) && light_build(dev, g_compile);
 	ID3D12PipelineState *origs[kNumTargets] = {};
 	for (int t = 0; t < kNumTargets && !fail; ++t)
 	{
@@ -765,6 +794,7 @@ static void worker()
 		{
 			vsBlobs[t] = compile_variant(src, cur, kTargets[t].field, kTargets[t].kind, err, true);
 			if (!vsBlobs[t]) fail = true;
+			if (light && !fail) for (int i = 0; i < 4 && !fail; ++i) if (!parts[i]) { parts[i] = compile_variant(src, cur, kTargets[t].field, COMPOSITE, err, false, i + 1); if (!parts[i]) fail = true; }
 		}
 	}
 	if (!fail)
@@ -786,6 +816,12 @@ static void worker()
 				d.PS = { blobs[t]->GetBufferPointer(), blobs[t]->GetBufferSize() };
 				hr = o_CreateGraphics ? o_CreateGraphics(dev, &d, __uuidof(ID3D12PipelineState), (void **)&tw)
 				                      : dev->CreateGraphicsPipelineState(&d, __uuidof(ID3D12PipelineState), (void **)&tw);
+				if (v) for (int i = 0; i < 4; ++i)
+				{
+					ID3D12PipelineState *q = nullptr;
+					if (light && parts[i]) { d.PS = { parts[i]->GetBufferPointer(), parts[i]->GetBufferSize() }; const HRESULT h2 = o_CreateGraphics ? o_CreateGraphics(dev, &d, __uuidof(ID3D12PipelineState), (void **)&q) : dev->CreateGraphicsPipelineState(&d, __uuidof(ID3D12PipelineState), (void **)&q); if (FAILED(h2)) { q = nullptr; logf("light: pipeline %d failed: %08lx", i, (unsigned long)h2); } }
+					ID3D12PipelineState *was = s.part[i].exchange(q, std::memory_order_acq_rel); if (was) g_retired.push_back({ was, std::chrono::steady_clock::now() });
+				}
 			}
 			else
 			{
@@ -821,6 +857,7 @@ static void worker()
 	if (!fail && (v || !g_mvReady || !cur.movingCamera)) srcChanged = false;
 	for (auto *b : blobs) if (b) b->Release();
 	for (auto *b : vsBlobs) if (b) b->Release();
+	for (auto *b : parts) if (b) b->Release();
 	const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 	if (fail) { logf("build failed: %s", err.c_str()); write_status("shader error", shaders, ms, err); }
 	else
@@ -884,6 +921,7 @@ static void worker()
 
 		// release retired twins after the GPU can no longer be using them
 		const auto now = std::chrono::steady_clock::now();
+		light_idle();
 		while (!g_retired.empty() && now - g_retired.front().at > std::chrono::seconds(5))
 		{
 			g_retired.front().pso->Release();

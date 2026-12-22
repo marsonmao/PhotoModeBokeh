@@ -631,6 +631,7 @@ void main_fill(uint3 tid : SV_DispatchThreadID)
     return;
 #endif
     float3 col = f_real.SampleLevel(g_smp, uv, 0.0).rgb;
+    float known = 0.0;                                  // is there anything out of focus in this layer here? (PART 4)
 #if FILL
 #if FAR_OWN && FIELD
     const float tile = f_real.Load(int3(tid.xy, 0)).a;
@@ -662,6 +663,7 @@ void main_fill(uint3 tid : SV_DispatchThreadID)
             wsum += w;
         }
         if (wsum > 1e-4) col = acc / wsum;
+        known = saturate(wsum);
 #else
         const float2 step   = 0.5 * radius * sqrt(PI / (float)SAMPLE_COUNT) * texel;
         float3 acc = 0.0; float wsum = 0.0;
@@ -676,7 +678,7 @@ void main_fill(uint3 tid : SV_DispatchThreadID)
 #endif
     }
 #endif
-    f_out[tid.xy] = float4(col, 0.0);
+    f_out[tid.xy] = float4(col, known);
 }
 
 // ---------------------------------------------------------------- prep (replaces the game's downsample + CoC pass)
@@ -744,6 +746,9 @@ float4 ViewZ(float4 d)
 // Frames of a moving-camera photo: every frame is seen from another point of the lens, so everything off the focus distance
 // moves: by SHIFT * (1 - F / z). That blurs the sharp zone too. So the zone is moved back in every frame, and what lies
 // outside keeps exactly the movement that its blur size asks for.
+#ifndef PART
+#define PART 0                  // composite: 1 = blurred background, 2 = sharp picture, 3 = foreground, 4 = their shares; 0 = the finished picture
+#endif
 #ifndef KEEP_ZONE
 #define KEEP_ZONE LENS_COC
 #endif
@@ -1045,7 +1050,8 @@ float4 main_composite(CompVSOut i) : SV_Target
     const float2 suv = uv;
     const float3 scene = c_scene.Sample(p_pt, uv).rgb;
 #endif
-    const float3 farL  = c_far.Sample(p_lin, uv * g_c3.xy).rgb;
+    const float4 farA  = c_far.Sample(p_lin, uv * g_c3.xy);
+    const float3 farL  = farA.rgb;
     const float4 nearL = c_near.Sample(p_lin, uv * g_c3.xy);
 
     float2 m = CompMask(ViewZ1(c_depth.SampleLevel(p_pt, suv, 0.0).x));
@@ -1103,6 +1109,23 @@ float4 main_composite(CompVSOut i) : SV_Target
 #endif
         m.x = max(m.x, saturate(n * g_c2.y * RADIUS_SCALE - 0.5));
     }
+#endif
+#if PART
+    // a photo frame's layers one by one, for the average in real light (src/Light.h)
+#if SPREAD
+    const float4 fg = float4(nearL.rgb, saturate(nearL.a));
+#else
+    const float4 fg = float4(nearL.rgb * m.y, m.y);
+#endif
+#if PART == 1
+    return float4(farL, 1.0);
+#elif PART == 2
+    return float4(scene, 1.0);
+#elif PART == 3
+    return float4(fg.rgb, 1.0);
+#else
+    return float4(m.x, fg.a, farA.a, 1.0);
+#endif
 #endif
     float3 o = lerp(scene, farL, m.x);
 #if SPREAD
