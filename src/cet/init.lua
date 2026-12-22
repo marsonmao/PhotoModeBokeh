@@ -177,51 +177,6 @@ local function inPhotoMode()
     return ok and on == true
 end
 
--- While a Space photo is taken the game shows all 25 camera positions, which looks like a shaking camera. A dark screen dims
--- that. CET draws on the finished picture on the screen, not in the frames the photo is made of.
--- Colour, opacity and fade are those of the game's own "photo saved" screen (system_notification_screenshot_saved).
-local COVER = { r = 0.027, g = 0.031, b = 0.039, opacity = 0.7, fade = 0.49 }
-local cover = { step = 0, since = 0, read = -10, shown = 0, last = 0 }     -- shown: 0..1
-local function readCover()
-    cover.read = os.clock()
-    local f = io.open("status.json", "r")
-    if not f then return end
-    local ok, data = pcall(function() return json.decode(f:read("*a")) end)
-    f:close()
-    if not ok or type(data) ~= "table" then return end          -- the plugin is writing it right now
-    local step = tonumber(data.photo) or 0
-    if step ~= cover.step then cover.step, cover.since = step, os.clock() end
-end
-
-local function drawCover()
-    local now = os.clock()
-    local change = math.min(now - cover.last, 0.1) / COVER.fade
-    cover.last = now
-    if photoMode and cover.step > 0 and now - cover.since < 15 then           -- 15 s without a new frame: never stay stuck
-        cover.shown = math.min(1, cover.shown + change)
-    else
-        cover.shown = math.max(0, cover.shown - change)
-    end
-    if cover.shown == 0 then return end
-    local w, h = GetDisplayResolution()
-    ImGui.SetNextWindowPos(0, 0)
-    ImGui.SetNextWindowSize(w, h)
-    ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 0)
-    ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 0)
-    ImGui.PushStyleColor(ImGuiCol.WindowBg, COVER.r, COVER.g, COVER.b, COVER.opacity * cover.shown)
-    ImGui.PushStyleColor(ImGuiCol.Text, 0.369, 0.965, 1.0, cover.shown)
-    if ImGui.Begin("##PhotoBokehCover", ImGuiWindowFlags.NoDecoration + ImGuiWindowFlags.NoInputs + ImGuiWindowFlags.NoSavedSettings + ImGuiWindowFlags.NoMove) then
-        local text = "Shaking...hold up"
-        ImGui.SetWindowFontScale(h / 1080 * 36 / ImGui.GetFontSize())         -- same size on every screen
-        local tw, th = ImGui.CalcTextSize(text)
-        ImGui.SetCursorPos((w - tw) / 2, (h - th) / 2)
-        ImGui.Text(text)
-    end
-    ImGui.End()
-    ImGui.PopStyleColor(2)
-    ImGui.PopStyleVar(2)
-end
-
 registerForEvent("onUpdate", function(dt)
     if os.clock() - lastModeCheck > 0.1 then
         lastModeCheck = os.clock()
@@ -306,8 +261,6 @@ local HINTS = {
 }
 
 registerForEvent("onDraw", function()
-    if photoMode and os.clock() - cover.read > 0.03 then readCover() end
-    drawCover()
     if not overlayOpen then return end
     if os.clock() - lastStatusRead > 0.5 then readStatus(); lastStatusRead = os.clock() end
 

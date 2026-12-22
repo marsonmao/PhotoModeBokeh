@@ -7,5 +7,5 @@ for f in $MH/src/buffer.c $MH/src/hook.c $MH/src/trampoline.c $MH/src/hde/hde64.
   "$T/x86_64-w64-mingw32-clang" -O2 -c "$f" -I$MH/include -o "build/obj/$(basename "$f" .c).o"
 done
 "$T/x86_64-w64-mingw32-clang++" -std=c++20 -O2 -shared -static -Wall -Wno-unused-function \
-  -I$MH/include src/PhotoBokeh.cpp build/obj/*.o -o build/PhotoBokeh.dll -luuid -Wl,--exclude-all-symbols
+  -I$MH/include src/PhotoBokeh.cpp build/obj/*.o -o build/PhotoBokeh.dll -luuid -lgdi32 -Wl,--exclude-all-symbols
 ls -la build/PhotoBokeh.dll

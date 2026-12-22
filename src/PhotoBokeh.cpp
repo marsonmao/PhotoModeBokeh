@@ -96,6 +96,7 @@ static std::atomic<bool> g_incompatible{ false };  // a pipeline we can't replac
 static bool active() { return g_enabled.load(std::memory_order_relaxed) && g_gate.load(std::memory_order_relaxed) && g_complete.load(std::memory_order_acquire); }
 static std::atomic<uint32_t> g_rebuildGen{ 1 };          // bump to ask the worker to rebuild twins
 
+#include "Cover.h"
 #include "MultiView.h"
 #include "DofConstants.h"
 
@@ -715,8 +716,8 @@ static void write_status(const char *state, int hooked, double ms, const std::st
 	if (!f) return;
 	std::string e;
 	for (char c : err.substr(0, 300)) { if (c == '"' || c == '\\') e += '\\'; if (c == '\n' || c == '\r') c = ' '; e += c; }
-	fprintf(f, "{\"version\":\"%d.%d.%d\",\"state\":\"%s\",\"passes_found\":%d,\"compile_ms\":%.0f,\"photo\":%d,\"error\":\"%s\"}\n",
-		PB_VERSION_MAJOR, PB_VERSION_MINOR, PB_VERSION_PATCH, state, hooked, ms, photo_running() ? g_photoStep.load() : 0, e.c_str());
+	fprintf(f, "{\"version\":\"%d.%d.%d\",\"state\":\"%s\",\"passes_found\":%d,\"compile_ms\":%.0f,\"error\":\"%s\"}\n",
+		PB_VERSION_MAJOR, PB_VERSION_MINOR, PB_VERSION_PATCH, state, hooked, ms, e.c_str());
 	fclose(f);
 }
 
@@ -733,7 +734,6 @@ static std::thread g_worker;
 
 static void worker()
 {
-	int shownStep = 0;
 	const std::wstring settingsPath = g_cetDir + L"settings.json";
 	const std::wstring shaderPath = g_dir + L"PhotoBokeh.hlsl";
 	FILETIME lastSettings = {}, lastShader = {};
@@ -889,9 +889,7 @@ static void worker()
 			g_retired.front().pso->Release();
 			g_retired.pop_front();
 		}
-		const int step = g_photoStep;
-		if (step != shownStep) { shownStep = step; write_status(state_text(), g_shaders, 0, ""); }
-		WaitForSingleObject(g_wake, 100);
+		Sleep(100);
 	}
 }
 
@@ -929,11 +927,13 @@ extern "C" __declspec(dllexport) bool Main(HMODULE self, uint8_t reason, const v
 		if (!install_d3d12_hooks()) logf("some D3D12 hooks failed; bokeh may not work");
 		write_status("waiting for photo mode DoF", 0, 0, "");
 		g_worker = std::thread(worker);
+		cover::start();
 	}
 	else if (reason == 1)   // unload
 	{
 		g_stop = true;
 		if (g_worker.joinable()) g_worker.join();
+		cover::stop();
 		MH_DisableHook(MH_ALL_HOOKS);
 		MH_Uninitialize();
 		logf("unloaded");

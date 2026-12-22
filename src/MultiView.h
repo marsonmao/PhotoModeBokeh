@@ -47,11 +47,6 @@ static bool photo_running() { const ULONGLONG t = g_photoAt.load(std::memory_ord
 
 constexpr int kFrames = 25;
 
-// how far the photo is, for the panel's cover: 0 = no photo, 1 = started, 2.. = frames averaged + 1
-static std::atomic<int> g_photoStep{ 0 };
-static HANDLE g_wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);           // the worker thread passes it on
-static void photo_step(int n) { if (g_photoStep.exchange(n) != n) SetEvent(g_wake); }
-
 // ---------------------------------------------------------------- lens points
 struct LensPoint { float x, y, l, qx, qy; };       // offset on the lens (x right, y up, radius 1), radius before shaping; q = where this
                                                    // point's light lands in a background disc, before shaping (y down, as in the shader)
