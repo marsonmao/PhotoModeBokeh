@@ -2,7 +2,7 @@
 #include "../src/PhotoBokeh.cpp"
 #include <d3d11.h>
 struct Case { const char *name; int field, blades; float cat, ana, edge, fringe, gain; };
-int main(int, char **a)
+int main(int argc, char **a)
 {
 	FILE *f = fopen(a[1], "rb"); std::string s; char b[8192]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0) s.append(b, n); fclose(f);
 	for (size_t p; (p = s.find(", space0")) != std::string::npos;) s.erase(p, 8);
@@ -20,10 +20,10 @@ int main(int, char **a)
 	int bad = 0;
 	for (const Case &c : { Case{ "round", 1, 0, 0, 0, 0, 0, 0 }, { "boost 8", 1, 0, 0, 0, 0, 0, 8 }, { "cat-eye 1", 1, 0, 1, 0, 0, 0, 0 }, { "6 blades", 1, 6, 0, 0, 0, 0, 0 }, { "anamorphic", 1, 0, 0, 1, 0, 0, 0 }, { "bright rim", 1, 0, 0, 0, 1, 0, 0 }, { "soft rim", 1, 0, 0, 0, -1, 0, 0 }, { "fringe", 1, 0, 0, 0, 0, 1, 0 }, { "near, cat-eye 1", 0, 0, 1, 0, 0, 0, 0 } })
 	{
-		MvSettings m; m.gap = gap; m.blades = c.blades; m.bladeRot = 10; m.catEye = c.cat; m.anamorphic = c.ana; m.discEdge = c.edge; m.fringe = c.fringe;
+		MvSettings m; m.gap = gap; m.hdr = argc > 3; m.blades = c.blades; m.bladeRot = 10; m.catEye = c.cat; m.anamorphic = c.ana; m.discEdge = c.edge; m.fringe = c.fringe;
 		auto shader = [&](bool photo, const char *entry) {
 			char v[12][32]; const float vals[] = { photo ? R * gap : R, 96, c.gain, 0.2f, (float)c.blades, 10 * 3.14159265f / 180, c.cat, c.ana, photo ? -1.f : c.edge, c.fringe, gap, c.edge }; for (int i = 0; i < 12; ++i) snprintf(v[i], 32, i == 4 ? "%.0f" : "(%.5f)", vals[i]);
-			const D3D_SHADER_MACRO mc[] = { { "FIELD", c.field ? "1" : "0" }, { "SAMPLE_COUNT", "128" }, { "RADIUS_SCALE", v[0] }, { "MAX_RADIUS", v[1] }, { "HL_GAIN", v[2] }, { "HL_THRESHOLD", v[3] }, { "BLADES", v[4] }, { "BLADE_ROT", v[5] }, { "CAT_EYE", v[6] }, { "ANAMORPHIC", v[7] }, { "DISC_EDGE", v[8] }, { "FRINGE", v[9] }, { "GAP", v[10] }, { "LOOK_EDGE", v[11] }, { "CELLS", photo ? "1" : "0" }, { "LENS_COC", photo ? "1" : "0" }, { nullptr, nullptr } };
+			const D3D_SHADER_MACRO mc[] = { { "FIELD", c.field ? "1" : "0" }, { "SAMPLE_COUNT", "128" }, { "POINTS", argc > 3 ? "22" : "25" }, { "RADIUS_SCALE", v[0] }, { "MAX_RADIUS", v[1] }, { "HL_GAIN", v[2] }, { "HL_THRESHOLD", v[3] }, { "BLADES", v[4] }, { "BLADE_ROT", v[5] }, { "CAT_EYE", v[6] }, { "ANAMORPHIC", v[7] }, { "DISC_EDGE", v[8] }, { "FRINGE", v[9] }, { "GAP", v[10] }, { "LOOK_EDGE", v[11] }, { "CELLS", photo ? "1" : "0" }, { "LENS_COC", photo ? "1" : "0" }, { nullptr, nullptr } };
 			ID3DBlob *code = nullptr, *e = nullptr; ID3D11ComputeShader *r = nullptr; if (FAILED(comp(s.data(), s.size(), "t", mc, nullptr, entry, "cs_5_0", 1 << 15, 0, &code, &e))) { puts((char *)e->GetBufferPointer()); exit(1); }
 			d->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &r); code->Release(); return r; };
 		auto run = [&](ID3D11ComputeShader *g, ID3D11ComputeShader *fl, float lx, float ly, int frame, std::vector<float> &out) {
@@ -42,9 +42,9 @@ int main(int, char **a)
 			for (int i = 0; i < 2; ++i) v[i]->Release(); tc->Release(); tt->Release(); };
 		ID3D11ComputeShader *lg = shader(false, "main_gather"), *lf = shader(false, "main_fill"), *pg = shader(true, "main_gather"), *pf = shader(true, "main_fill");
 		std::vector<float> live, one, sum(4 * 4 * B * B); run(lg, lf, LX, LY, -1, live);
-		static CatGrid cg; double ws = 0, wt[25];
-		for (int i = 0; i < 25; ++i) { float w[3]; lens_weights(m, i, w); if (c.cat > 0) { cat_grid(m, i, w, cg); cat_row(cg, W, H, LY, [&](int x0, int cnt, const float *a0, const float *kk) { if (LX >= x0 && LX < x0 + cnt) wt[i] = a0[0] + kk[0] * (LX - x0); }); } else wt[i] = w[0]; ws += wt[i]; }
-		for (int i = 0; i < 25; ++i)
+		const int N = lens_points(m); static CatGrid cg; double ws = 0, wt[25];
+		for (int i = 0; i < N; ++i) { float w[3]; lens_weights(m, i, w); if (c.cat > 0) { cat_grid(m, i, w, cg); cat_row(cg, W, H, LY, [&](int x0, int cnt, const float *a0, const float *kk) { if (LX >= x0 && LX < x0 + cnt) wt[i] = a0[0] + kk[0] * (LX - x0); }); } else wt[i] = w[0]; ws += wt[i]; }
+		for (int i = 0; i < N; ++i)
 		{
 			const LensPoint p = lens_point(m, i); const float sg2 = c.field ? 1 : -1;
 			run(pg, pf, LX + sg2 * p.x * R, LY - sg2 * p.y * R, i, one); for (size_t j = 0; j < sum.size(); ++j) sum[j] += (float)(one[j] * wt[i] / ws);

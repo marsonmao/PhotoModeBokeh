@@ -130,7 +130,10 @@
 #ifndef FRINGE
 #define FRINGE 0.0              // 0..1: colour fringe, red rim / blue centre; neutral over even areas
 #endif
-// ---- photo frames: 25 pictures from 25 points of the lens, every one fills its own part of the disc (see CellProfile)
+#ifndef POINTS
+#define POINTS 25                // lens points of a photo
+#endif
+// ---- photo frames: pictures from POINTS points of the lens, every one fills its own part of the disc (see CellProfile)
 #ifndef CELLS
 #define CELLS 0
 #endif
@@ -213,13 +216,13 @@ static const float2 kSquash = float2(1.0 - 0.5 * ANAMORPHIC, 1.0);
 #if CELLS
 // A lamp shows up in frame n at the place of lens point n within its disc. If the frames only blurred that spot, the 25 spots
 // would add up to a disc with a soft rim. So the spots share the disc: every place x in it belongs to the frames nearby
-// (weights phi, divided by their sum), and nothing reaches past the rim. The average of the 25 frames is then exactly the disc of the
+// (weights phi, divided by their sum), and nothing reaches past the rim. The average of all frames is then exactly the disc of the
 // live view, with its rim, cat-eye and edge. MultiView.h (cell_samples) weights the frames by the size of their share.
 static bool   s_cells = false;
 static float2 s_point = 0.0;
 float2 LensPointAt(uint n)
 {
-    const float l = sqrt(((float)n + 0.5) / 25.0), a = (float)n * GOLDEN_ANGLE;
+    const float l = sqrt(((float)n + 0.5) / POINTS), a = (float)n * GOLDEN_ANGLE;
     return -float2(cos(a), sin(a)) * (l * ShapeScale(a));
 }
 float Phi(float2 v)
@@ -232,7 +235,7 @@ float Phi(float2 v)
 void CellFrame(float code)      // code = what main_prep left in texel (0,0)
 {
     const uint n1 = (uint)(code * 1024.0 + 0.5);
-    s_cells = n1 >= 1 && n1 <= 25;
+    s_cells = n1 >= 1 && n1 <= POINTS;
     s_point = LensPointAt(max(n1, 1) - 1);
 }
 // q -> place in the whole disc, before the shape (length 1 = rim)
@@ -249,7 +252,7 @@ float CellProfile(float2 q, float2 uv, float tapR)
     [branch] if (w > 0.0)
     {
         float sum = 0.0;
-        [loop] for (uint m = 0; m < 25; ++m) sum += Phi(x - LensPointAt(m));
+        [loop] for (uint m = 0; m < POINTS; ++m) sum += Phi(x - LensPointAt(m));
         w /= max(sum, 1e-3);
     }
     if (LOOK_EDGE < 0.0) w *= 1.0 + LOOK_EDGE * saturate(l * l);

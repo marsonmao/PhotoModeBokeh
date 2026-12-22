@@ -722,7 +722,7 @@ static ID3DBlob *compile_variant(const std::string &src, const Settings &st, int
 	snprintf(de, sizeof de, "(%.4f)", st.discEdge); snprintf(fr, sizeof fr, "%.4f", st.fringe);
 	snprintf(fs, sizeof fs, "%.4f", st.sharpDepth / 100.0f);
 	const D3D_SHADER_MACRO macros[] = {
-		{ "PART", pa }, { "LIGHT", light_on(st) ? "1" : "0" }, { "CAT_EYE", ce }, { "ANAMORPHIC", an }, { "DISC_EDGE", de }, { "FRINGE", fr },
+		{ "PART", pa }, { "LIGHT", light_on(st) ? "1" : "0" }, { "POINTS", lens_points(st.mv) == kLens ? "22" : "25" }, { "CAT_EYE", ce }, { "ANAMORPHIC", an }, { "DISC_EDGE", de }, { "FRINGE", fr },
 		{ "CELLS", st.cells ? "1" : "0" }, { "GAP", gp }, { "LOOK_EDGE", le }, { "FOCUS_SHARP", fs }, { "FOCUS_VIEW", st.focusView ? "1" : "0" }, { "LENS_COC", st.lensCoc ? "1" : "0" },
 		{ "FIELD", f }, { "SAMPLE_COUNT", sc }, { "RADIUS_SCALE", rs }, { "MAX_RADIUS", mr }, { "HL_GAIN", hg },
 		{ "HL_THRESHOLD", ht }, { "BLADES", bl }, { "BLADE_ROT", br }, { "FILL", fi }, { "EDGE_FIX", ef }, { "PREP_SPLIT", ps }, { "DEBUG_VIEW", dv }, { nullptr, nullptr } };
@@ -851,7 +851,7 @@ static void worker()
 			for (int u = 0; u < t; ++u) if (first && g_slots[u].orig.load() && !strcmp(kTargets[u].hashPrefix, kTargets[t].hashPrefix)) first = false;
 			if (first) ++shaders;
 		}
-		if (v) { bool parts4 = light; for (int t = 0; t < kNumTargets; ++t) if (kTargets[t].kind == COMPOSITE && g_slots[t].orig.load()) for (auto &p : g_slots[t].part) parts4 &= p.load() != nullptr; g_lightReady = parts4 && all; }
+		if (v) { bool parts4 = light; for (int t = 0; t < kNumTargets; ++t) if (kTargets[t].kind == COMPOSITE && g_slots[t].orig.load()) for (auto &p : g_slots[t].part) parts4 &= p.load() != nullptr; g_lightReady = parts4 && all; if (light && all && !parts4) g_lightBroken = true; }
 		(v ? g_photoSet : g_complete) = all && shaders == kNumShaders;
 	}
 	g_shaders = shaders;

@@ -3,7 +3,7 @@
 // Rules (tests/foreground.cpp checks them):
 //  - Blurred light, in front of and behind the focus, is averaged as real light: the same disc as in the live view, no guess.
 //  - Sharp things and the edges in front of blurred light are averaged as they look on screen (bright values count less), so a
-//    single odd frame can change a pixel by 1/25 of white at most, and edges are smooth.
+//    single odd frame can change a pixel by 1/22 of white at most, and edges are smooth.
 //  - Behind a sharp edge (hair) the blurred light is known in every frame, not only in those that see it through a gap.
 //  - What is the same in all frames stays exactly as it is.
 #pragma once
@@ -95,7 +95,6 @@ struct LightGpu
 };
 static LightGpu g_light;
 static std::mutex g_lightMx;
-static std::atomic<bool> g_lightBroken{ false };    // it failed once: later photos are averaged in MultiView.h from the start
 using PFN_Draw = void(STDMETHODCALLTYPE *)(ID3D12GraphicsCommandList *, UINT, UINT, UINT, UINT);
 static PFN_Draw o_Draw = nullptr;
 
@@ -220,7 +219,7 @@ static void light_grids(const MvSettings &s, uint8_t *to)      // what each fram
 	static CatGrid g; static const uint8_t *at = nullptr; static float is[8];
 	const float now[8] = { s.gap, (float)s.blades, s.bladeRot, s.anamorphic, s.discEdge, s.fringe, s.catEye, 1 }; if (at == to && !memcmp(is, now, sizeof is)) return;
 	at = to; memcpy(is, now, sizeof is);
-	for (int n = 0; n < kFrames; ++n)
+	for (int n = 0; n < lens_points(s); ++n)
 	{
 		float w[3]; lens_weights(s, n, w); if (s.catEye > 0) cat_grid(s, n, w, g);
 		float *o = (float *)(to + n * kGridBytes); for (int j = 0; j <= kGy; ++j) for (int i = 0; i <= kGx; ++i) *o++ = s.catEye > 0 ? g.w[j][i][0] : w[0];

@@ -54,14 +54,14 @@ int main()
 		ID3D12DescriptorHeap *rh = nullptr; D3D12_DESCRIPTOR_HEAP_DESC hd = {}; hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV; hd.NumDescriptors = 2; d->CreateDescriptorHeap(&hd, __uuidof(ID3D12DescriptorHeap), (void **)&rh); D3D12_CPU_DESCRIPTOR_HANDLE h0; h0 = rh->GetCPUDescriptorHandleForHeapStart(); D3D12_CPU_DESCRIPTOR_HANDLE h1 = { h0.ptr + d->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV) };
 		d->CreateRenderTargetView(rt, nullptr, h0); d->CopyDescriptorsSimple(1, h1, h0, D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
 		g_mv = MvSettings(); g_mv.gap = 0.5f; g_mv.catEye = cat; g_mv.hdr = true; g_mv.boost = LightSum::gain = 8; g_mv.boostFrom = LightSum::from = 0.2f; g_run = true; std::vector<LightSum> ls(W * H); std::vector<float> scene(W * H * 3);
-		for (int k = -3; k < kFrames + 3; ++k)
+		for (int k = -3; k < kLens + 3; ++k)
 		{
-			const int n = k < 0 ? 0 : k < kFrames ? k : kShow; g_photoAt = GetTickCount64(); g_frames.idx[g_frames.num++ & 63] = n;
+			const int n = k < 0 ? 0 : k < kLens ? k : kShow; g_photoAt = GetTickCount64(); g_frames.idx[g_frames.num++ & 63] = n;
 			cl->SetComputeRootSignature(csig); const uint32_t v[3] = { 1, 2, 0 }; cl->SetComputeRoot32BitConstants(0, 3, v, 0); cl->SetComputeRoot32BitConstant(0, 3, 2); cl->SetComputeRootUnorderedAccessView(1, cnt->GetGPUVirtualAddress());
 			cl->OMSetRenderTargets(1, &h1, FALSE, nullptr); const D3D12_VIEWPORT vp = { 0, 0, W, H, 0, 1 }; const D3D12_RECT sc = { 0, 0, W, H }; cl->RSSetViewports(1, &vp); cl->RSSetScissorRects(1, &sc); cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 			cl->SetGraphicsRootSignature(gs); cl->SetGraphicsRoot32BitConstant(0, n < kFrames ? n : 9, 0); cl->SetPipelineState(orig); cl->DrawInstanced(3, 1, 0, 0);
 			cl->SetPipelineState(cs); cl->Dispatch(1, 1, 1); expect += 10203; run();
-			if (k < 0 || k >= kFrames) continue; float w[3]; lens_weights(g_mv, n, w); static CatGrid cg; if (cat > 0) cat_grid(g_mv, n, w, cg);
+			if (k < 0 || k >= kLens) continue; float w[3]; lens_weights(g_mv, n, w); static CatGrid cg; if (cat > 0) cat_grid(g_mv, n, w, cg);
 			auto q11 = [&](float c, int c3) { if (fmt == DXGI_FORMAT_R16G16B16A16_FLOAT || c <= 0) return c; const int bits = c3 == 2 ? 5 : 6; int e; const float m = frexpf(c, &e); return ldexpf(floorf(ldexpf(m, bits + 1)), e - bits - 1); };
 			for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x)
 			{
@@ -80,7 +80,7 @@ int main()
 			float g[3], r[3]; if (fmt == DXGI_FORMAT_R16G16B16A16_FLOAT) { const uint16_t *h = (uint16_t *)(p + y * pitch) + x * 4; for (int c = 0; c < 3; ++c) g[c] = hf(h[c]); } else { const uint32_t v = ((uint32_t *)(p + y * pitch))[x]; g[0] = hf((v & 2047) << 4); g[1] = hf((v >> 11 & 2047) << 4); g[2] = hf(v >> 22 << 5); }
 			ls[y * W + x].get(r); for (int c = 0; c < 3; ++c) { const double e = 255 * fabs(lin_to_srgb(g[c] / (1 + g[c])) - lin_to_srgb(r[c] / (1 + r[c]))); sq += e * e; if (e > worst) worst = e, wx = x, wy = y; if (y < 8 && x % 50 != 7) { const float s2 = scene[(y * W + x) * 3 + c]; still = fmax(still, 255 * fabs(lin_to_srgb(g[c] / (1 + g[c])) - lin_to_srgb(s2 / (1 + s2)))); } }
 		}
-		back->Unmap(0, nullptr); const double lim = fmt == DXGI_FORMAT_R16G16B16A16_FLOAT ? 0.5 : 2.5; const bool ok = worst < lim && still < lim && g_lightFrames == 25; bad += !ok;
+		back->Unmap(0, nullptr); const double lim = fmt == DXGI_FORMAT_R16G16B16A16_FLOAT ? 0.5 : 2.5; const bool ok = worst < lim && still < lim && g_lightFrames == kLens; bad += !ok;
 		printf("%s  format %d, cat-eye %.0f: %d frames, graphics card and CPU differ by %.2f on average, %.2f at worst at %d,%d (of 255), still pixels moved by %.2f\n", ok ? "ok  " : "FAIL", (int)fmt, cat, g_lightFrames.load(), sqrt(sq / (W * H * 3)), worst, wx, wy, still);
 		g_frames.num = 0;
 	}
@@ -88,10 +88,10 @@ int main()
 	printf("%s  the game's compute arguments after our pass: %u, expected %u\n", got == expect ? "ok  " : "FAIL", got, expect); bad += got != expect;
 	if (iq) { int err = 0; for (UINT64 i = 0; i < iq->GetNumStoredMessages(); ++i) { SIZE_T n = 0; iq->GetMessage(i, nullptr, &n); std::vector<char> m(n); auto *x = (D3D12_MESSAGE *)m.data(); iq->GetMessage(i, x, &n); if (x->Severity <= D3D12_MESSAGE_SEVERITY_ERROR && err++ < 5) printf("      %s\n", x->pDescription); } printf("%s  Direct3D's own checks: %d errors\n", err ? "FAIL" : "ok  ", err); bad += err != 0; } else puts("      (Direct3D's own checks are not installed here)");
 	{
-		// the photo itself: every picture the game hands over is the average so far, so only the last one may count
+		// the photo itself: only the last three pictures show the finished average, and of those the middle value counts
 		const int N = 64 * 36; std::vector<uint8_t> pic(N * 4); std::vector<float> acc(N * 4); AccImage im = {}; im.data = acc.data(); im.rows = N / 4; im.pitch = 64; AccEntry e = { &im, 0, 0, 0 }; Acc A = {}; A.entries = &e; A.num = A.cap = 1; uint8_t h[16]; *(uint8_t **)(h + 8) = pic.data();
-		g_early = true; g_showFrom = -1; o_AccFinish = [](Acc *, void *, void *, void *) { return true; }; g_photoAspect = 16 / 9.f; for (int n = 0; n < 25; ++n) { for (size_t i = 0; i < pic.size(); ++i) pic[i] = (uint8_t)(i * 7 + n * 31); h_AccAdd(&A, h); } h_AccFinish(&A, 0, 0, 0);
-		double w = 0; for (size_t i = 0; i < pic.size(); ++i) w = fmax(w, fabs(acc[i] / 25 * 255 - pic[i])); const bool ok = w < 0.01; printf("%s  the photo is the last picture: off by %.3f\n", ok ? "ok  " : "FAIL", w); bad += !ok;
+		g_lit = true; o_AccFinish = [](Acc *, void *, void *, void *) { return true; }; g_photoAspect = 16 / 9.f; for (int n = 0; n < 25; ++n) { for (size_t i = 0; i < pic.size(); ++i) pic[i] = (uint8_t)(n < kLens ? i * 7 + n * 31 : i % 200 + (n == 23 ? 50 : n == 22 ? 1 : 0)); h_AccAdd(&A, h); } h_AccFinish(&A, 0, 0, 0);
+		double w = 0; for (size_t i = 0; i < pic.size(); ++i) w = fmax(w, fabs(acc[i] / 25 * 255 - i % 200 - 1)); const bool ok = w < 0.01; printf("%s  the photo is the middle value of the last three pictures: off by %.3f\n", ok ? "ok  " : "FAIL", w); bad += !ok;
 	}
 	puts(bad ? "FAILED" : "ALL PASS"); fflush(stdout); TerminateProcess(GetCurrentProcess(), bad != 0);
 }
