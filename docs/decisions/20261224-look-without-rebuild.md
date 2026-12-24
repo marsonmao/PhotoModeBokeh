@@ -1,0 +1,8 @@
+# Look settings are values, not shader variants
+
+**Decision:** size, shape and highlights are passed to the shader as values. Only quality, clean edges and solid discs are compiled in.
+
+**Why:** compiled settings took half a second to a second to show, and a photo right after a change had to wait. Now the next frame has them.
+
+**Trade-off:** the values travel behind the game's own constants and in five hidden pixels, which is harder to follow than a
+compiled setting. The three compiled ones still take a few seconds the first time.

@@ -12,6 +12,7 @@ bash tests/light.sh > build/log/light.txt 2>&1 & P[light]=$!
 bash tests/meter.sh > build/log/meter.txt 2>&1 & P[meter]=$!
 bash tests/zone.sh  > build/log/zone.txt  2>&1 & P[zone]=$!
 "$PYTHON" -I tests/hlsl_check.py src/shaders/PhotoBokeh.hlsl > build/log/hlsl.txt 2>&1 & P[hlsl]=$!
-"$PYTHON" -I tests/lua_check.py src/cet/init.lua > build/log/lua.txt 2>&1 & P[lua]=$!
+bash tests/lua.sh   > build/log/lua.txt   2>&1 & P[lua]=$!
+"$PYTHON" -I tests/zip_check.py > build/log/zip.txt 2>&1 & P[zip]=$!
 for n in "${!P[@]}"; do if wait "${P[$n]}"; then echo "ok    $n"; else echo "FAIL  $n (build/log/$n.txt)"; bad=1; fi; done
 exit $bad

@@ -1,5 +1,5 @@
 """The panel with a stand-in for CET: every control pressed, then thousands of random clicks. Needs lupa; no game."""
-import json, random, sys, lupa
+import json, os, random, subprocess, sys, lupa
 L = lupa.LuaRuntime(unpack_returned_tuples=True); src = open(sys.argv[1], encoding="utf-8").read(); bad = False
 def check(ok, what):
     global bad; print("ok   " if ok else "FAIL ", what); bad |= not ok
@@ -88,12 +88,20 @@ for _ in range(50): hot["pb_stronger"]()
 check(saved()["strength"] == 6, "stronger stops at the end"); lines = {}
 for st in ("ready", "building", "off", "closed", "waiting", "no_dof", "unsupported", "error", "stopped", "???"): state["state"] = st; [frame() for _ in range(8)]; lines[st] = texts[0]
 check(all(lines.values()) and max(map(len, lines.values())) < 46 and lines["???"] == lines["stopped"], "every status has a short text"); state["state"] = "ready"
-rnd = random.Random(7); ok = True; choices = list(names)
+rnd = random.Random(7); ok = True; samples = []; choices = list(names)
 for i in range(6000):
     n = rnd.choice(choices); act.clear(); act[n] = {"slider": lambda lo, hi: rnd.uniform(lo - 1, hi + 1), "combo": rnd.randrange(9)}.get(names[n], True); G.frame(rnd.choice([.004, .017, .05])); ok &= not any(stack.values()) and fine(saved()); seen.clear(); texts.clear(); disabled.clear(); highlighted.clear()
+    if i % 100 == 0: samples.append(saved())
 check(ok, "6000 random clicks: always valid settings")
 act.clear(); do("Reset to defaults"); L.execute("added(person(true)); added(person(false))")
 for _ in range(20): frame()
 b = saved().get("bodies", [])
 check(len(b) == 42 and b[:12] == [0.967, 1.9, 3.049, 1.033, 1.9, 3.049, 1, 2, 3, 1, 1, 3] and b[12::3] == [10, 20, 30, 20, 50, 20, 30, 20, 40, 20], "characters: 14 points in the plugin's order, missing slots replaced, one without a head skipped " + str(b[12::3]))
+L.execute("added(person(true))"); [frame() for _ in range(20)]; samples.append(saved()); check(len(saved()["bodies"]) == 84, "two characters")
+os.makedirs("build/contract", exist_ok=True); paths = ["build/contract/%d.json" % i for i in range(len(samples))]
+for f, t in zip(paths, samples): json.dump(t, open(f, "w"))
+got = [json.loads(l) for l in subprocess.run([os.path.abspath(sys.argv[2]), *paths], capture_output=True, text=True, check=True).stdout.splitlines()]; lost = set()
+def same(a, b): return len(a) == len(b) and all(map(same, a, b)) if isinstance(a, list) else abs(a - b) < 1e-4
+for a, b in zip(samples, got): lost |= {k for k in a if b is None or k not in b or not same(a[k], b[k])}
+check(len(got) == len(samples) and not lost, "the plugin reads all %d values of %d files as the panel wrote them %s" % (len(samples[-1]), len(samples), sorted(lost)))
 L.execute("events.onOverlayClose()"); frame(); check(not seen and not saved()["focus_view"], "closed: nothing drawn, no green in photos"); sys.exit(bad)
