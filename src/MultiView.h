@@ -53,6 +53,32 @@ constexpr ULONGLONG kPhotoGap = 60000;             // the game can stall for 8 s
 static std::atomic<ULONGLONG> g_photoAt{ 0 };      // time of the last moved photo frame, 0 = none
 static bool photo_running() { const ULONGLONG t = g_photoAt.load(std::memory_order_relaxed); return t && GetTickCount64() - t < kPhotoGap; }
 
+// A photo keeps the settings it started with: the worker leaves everything as it is while one is taken.
+static std::atomic<ULONGLONG> g_photoSeen{ 0 };    // time of the last photo frame of any kind
+static bool photo_frozen() { return photo_running() || GetTickCount64() - g_photoSeen.load(std::memory_order_relaxed) < 1500; }
+
+// A photo taken right after a change of the settings waits for its shaders, with the cover on the screen.
+static HANDLE g_wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+static std::atomic<bool> g_photoWait{ false }, g_canPhoto{ false }, g_workerOn{ false };   // canPhoto: nothing but building stands between now and a moving-camera photo
+static std::atomic<uint64_t> g_readStamp{ 0 };     // file time of the settings the worker works with
+static std::wstring g_settingsPath;
+static uint64_t file_stamp(const std::wstring &p) { WIN32_FILE_ATTRIBUTE_DATA a; return GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &a) ? (uint64_t)a.ftLastWriteTime.dwHighDateTime << 32 | a.ftLastWriteTime.dwLowDateTime : 0; }
+static ULONGLONG photo_wait()
+{
+	if (!g_workerOn) return 0;
+	const ULONGLONG t0 = GetTickCount64(); const uint64_t now = file_stamp(g_settingsPath); ULONGLONG t = 0;
+	auto ready = [&] { return g_readStamp == now && (!g_canPhoto || g_photoSet); }; if (ready()) return 0;
+	g_photoWait = true;
+	while ((t = GetTickCount64() - t0) < 6000)
+	{
+		SetEvent(g_wake); Sleep(3);
+		if (ready()) break;
+		if (t > 40 && g_canPhoto) photo_step(1);
+	}
+	g_photoWait = false; if (t > 60) logf("photo: waited %d ms for its shaders%s", (int)t, g_canPhoto && !g_photoSet ? ", still not ready" : "");
+	return t;
+}
+
 static std::atomic<bool> g_lightReady{ false };      // its pipelines are built
 static std::atomic<bool> g_lightFail{ false };       // it could not run in this photo
 static std::atomic<int> g_lightFrames{ 0 };          // frames of the running photo in that average so far
@@ -241,8 +267,16 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 	float *jit = reinterpret_cast<float *>(v + kOffJitter);
 	int n = photo_sample(jit[0], jit[1]);
 	const bool idle = n < 0 && !g_photoAt.load(std::memory_order_relaxed);    // normal frame, nothing to undo
+	ULONGLONG waited = 0;
+	if (n >= 0 && !g_photoAt.load(std::memory_order_relaxed))
+	{
+		bool first; { std::lock_guard<std::mutex> lk(g_mvMx); first = GetTickCount64() - g_runAt > kPhotoGap || (n == 0 && g_lastSample > 0); }
+		if (first) waited = photo_wait();
+	}
+	if (n >= 0) g_photoSeen = GetTickCount64();
 	if (idle && !active()) return;
 	std::lock_guard<std::mutex> lk(g_mvMx);
+	if (g_dofAt) g_dofAt += waited;
 	int *pos = reinterpret_cast<int *>(v + kOffPos);
 	if (idle) { store_live_cam(v); return; }
 	float *shift = reinterpret_cast<float *>(v + kOffShift);
@@ -264,7 +298,7 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 		bool any = false; if (s) for (auto &e : g_views) any |= e.view != nullptr;
 		if (!any)
 		{
-			g_photoAt = 0; photo_step(0);
+			g_photoAt = 0; g_photoSeen = 0; photo_step(0);
 			if (g_run) logf("moving camera: photo done, %d frame updates, focus set in %d passes; passes (ms) before each frame:%s, after %d", g_runFrames, g_focusSet.exchange(0), g_frames.log, g_frames.passes);
 			for (auto &e : g_views) e.view = nullptr;
 			g_run = false; g_runAt = 0; g_photoFocus = 0;
@@ -280,6 +314,7 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 		g_photoFocus = 0; g_frames.num = g_frames.passes = 0; g_frames.at = 0; g_frames.log[0] = 0;
 		const bool fresh = g_dofAt && now - g_dofAt < 3000;
 		g_run = g_mv.on && active() && g_photoSet.load(std::memory_order_acquire) && fresh;
+		if (!g_run) photo_step(0);
 		if (g_mv.on) logf("moving camera: photo starts, %s (mod active %d, photo shaders %d, focus known %d)", g_run ? "on" : "off", (int)active(), (int)g_photoSet.load(), (int)fresh);
 	}
 	g_runAt = now;

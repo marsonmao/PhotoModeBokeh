@@ -178,11 +178,13 @@ static void STDMETHODCALLTYPE h_Copy(ID3D12Device *d, UINT nd, const D3D12_CPU_D
 	}
 	o_Copy(d, nd, to, cd, ns, from, cs, t);
 }
-static thread_local struct { ID3D12GraphicsCommandList *cl; SIZE_T rtv; bool pass; } tl_rt = {};
+static thread_local struct { ID3D12GraphicsCommandList *cl; SIZE_T rtv; bool pass, one, hasDs; UINT n; D3D12_CPU_DESCRIPTOR_HANDLE all[8], ds; } tl_rt = {};
 static void (STDMETHODCALLTYPE *o_SetRts)(ID3D12GraphicsCommandList *, UINT, const D3D12_CPU_DESCRIPTOR_HANDLE *, BOOL, const D3D12_CPU_DESCRIPTOR_HANDLE *) = nullptr;
 static void STDMETHODCALLTYPE h_SetRts(ID3D12GraphicsCommandList *cl, UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE *h, BOOL one, const D3D12_CPU_DESCRIPTOR_HANDLE *ds)
 {
-	tl_rt = { cl, n && h ? h[0].ptr : 0, false }; o_SetRts(cl, n, h, one, ds);
+	tl_rt = { cl, n && h ? h[0].ptr : 0, false, one != FALSE, ds != nullptr, n < 8 ? n : 8 }; if (ds) tl_rt.ds = *ds;
+	if (h) for (UINT i = 0; i < tl_rt.n; ++i) tl_rt.all[i] = h[one ? 0 : i];
+	o_SetRts(cl, n, h, one, ds);
 }
 static void (STDMETHODCALLTYPE *o_BeginPass)(ID3D12GraphicsCommandList4 *, UINT, const D3D12_RENDER_PASS_RENDER_TARGET_DESC *, const D3D12_RENDER_PASS_DEPTH_STENCIL_DESC *, D3D12_RENDER_PASS_FLAGS) = nullptr;
 static void STDMETHODCALLTYPE h_BeginPass(ID3D12GraphicsCommandList4 *cl, UINT n, const D3D12_RENDER_PASS_RENDER_TARGET_DESC *r, const D3D12_RENDER_PASS_DEPTH_STENCIL_DESC *ds, D3D12_RENDER_PASS_FLAGS f)
@@ -190,7 +192,9 @@ static void STDMETHODCALLTYPE h_BeginPass(ID3D12GraphicsCommandList4 *cl, UINT n
 	tl_rt = { cl, n && r ? r[0].cpuDescriptor.ptr : 0, true }; o_BeginPass(cl, n, r, ds, f);
 }
 
-// ---- the game's compute root arguments, noted while a photo is taken
+// ---- the game's compute root arguments, noted while a photo is taken or the exposure pass is ours (Meter.h)
+static std::atomic<bool> g_noteArgs{ false };
+static bool noting() { return g_noteArgs.load(std::memory_order_relaxed) || photo_running(); }
 struct RootArgs { std::atomic<ID3D12GraphicsCommandList *> cl; bool fresh; ID3D12RootSignature *rs; struct Arg { uint8_t kind, num; UINT64 v; uint32_t c[16]; } a[24]; };   // kind: 1 table, 2 constants, 3 CBV, 4 SRV, 5 UAV, 9 too long
 static RootArgs g_args[1024];               // by command list; a list is only ever recorded by one thread at a time
 static RootArgs *args_of(ID3D12GraphicsCommandList *cl, bool make)
@@ -203,12 +207,12 @@ static RootArgs *args_of(ID3D12GraphicsCommandList *cl, bool make)
 	static RootArgs none; none.fresh = false; return make ? &none : nullptr;
 }
 static void clear_args(RootArgs &e) { for (auto &a : e.a) a.kind = a.num = 0; e.rs = nullptr; }
-static void note_arg(ID3D12GraphicsCommandList *cl, UINT i, uint8_t kind, UINT64 v) { if (!photo_running() || i >= 24) return; auto &a = args_of(cl, true)->a[i]; a.kind = kind; a.v = v; }
-static void note_consts(ID3D12GraphicsCommandList *cl, UINT i, UINT n, const void *p, UINT at) { if (!photo_running() || i >= 24) return; auto &a = args_of(cl, true)->a[i]; if (a.kind != 2) { a.kind = 2; a.num = 0; } for (UINT k = 0; k < n && at + k < 16; ++k) a.c[at + k] = ((const uint32_t *)p)[k]; if (at + n > a.num) a.num = (uint8_t)(at + n < 16 ? at + n : 16); if (at + n > 16) a.kind = 9; }
+static void note_arg(ID3D12GraphicsCommandList *cl, UINT i, uint8_t kind, UINT64 v) { if (!noting() || i >= 24) return; auto &a = args_of(cl, true)->a[i]; a.kind = kind; a.v = v; }
+static void note_consts(ID3D12GraphicsCommandList *cl, UINT i, UINT n, const void *p, UINT at) { if (!noting() || i >= 24) return; auto &a = args_of(cl, true)->a[i]; if (a.kind != 2) { a.kind = 2; a.num = 0; } for (UINT k = 0; k < n && at + k < 16; ++k) a.c[at + k] = ((const uint32_t *)p)[k]; if (at + n > a.num) a.num = (uint8_t)(at + n < 16 ? at + n : 16); if (at + n > 16) a.kind = 9; }
 static void (STDMETHODCALLTYPE *o_RootSig)(ID3D12GraphicsCommandList *, ID3D12RootSignature *) = nullptr;
 static void STDMETHODCALLTYPE h_RootSig(ID3D12GraphicsCommandList *cl, ID3D12RootSignature *r)
 {
-	if (photo_running()) { RootArgs *a = args_of(cl, true); if (a->rs != r) clear_args(*a); a->rs = r; }
+	if (noting()) { RootArgs *a = args_of(cl, true); if (a->rs != r) clear_args(*a); a->rs = r; }
 	o_RootSig(cl, r);
 }
 static void (STDMETHODCALLTYPE *o_Table)(ID3D12GraphicsCommandList *, UINT, D3D12_GPU_DESCRIPTOR_HANDLE) = nullptr;
@@ -223,8 +227,18 @@ template <int K> static void STDMETHODCALLTYPE h_RootBuf(ID3D12GraphicsCommandLi
 static HRESULT (STDMETHODCALLTYPE *o_Reset)(ID3D12GraphicsCommandList *, ID3D12CommandAllocator *, ID3D12PipelineState *) = nullptr;
 static HRESULT STDMETHODCALLTYPE h_Reset(ID3D12GraphicsCommandList *cl, ID3D12CommandAllocator *a, ID3D12PipelineState *p)
 {
-	const bool on = photo_running(); if (RootArgs *e = args_of(cl, on)) { clear_args(*e); e->fresh = on; }
+	const bool on = noting(); if (RootArgs *e = args_of(cl, on)) { clear_args(*e); e->fresh = on; }
 	return o_Reset(cl, a, p);
+}
+
+// binds them again
+static void put_args(ID3D12GraphicsCommandList *cl, const RootArgs &r)
+{
+	for (UINT i = 0; i < 24; ++i)
+	{
+		const auto &a = r.a[i];
+		if (a.kind == 1) o_Table(cl, i, { a.v }); else if (a.kind == 2) o_Consts(cl, i, a.num, a.c, 0); else if (a.kind >= 3 && a.kind <= 5) o_RootBuf[a.kind - 3](cl, i, a.v);
+	}
 }
 
 // ---- building it (worker thread)
@@ -327,15 +341,7 @@ static bool light_draw(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *const
 	turn({ { g_light.pic, UA, SRC }, { rt, RT, DST } }); cl->CopyTextureRegion(&tex, 0, 0, 0, &buf, nullptr);
 	turn({ { rt, DST, RT }, { g_light.pic, SRC, COM }, { g_light.sum, UA, COM } });
 	setPso(cl, whole);
-	if (args->rs)
-	{
-		o_RootSig(cl, args->rs);
-		for (UINT i = 0; i < 24; ++i)
-		{
-			auto &a = args->a[i];
-			if (a.kind == 1) o_Table(cl, i, { a.v }); else if (a.kind == 2) o_Consts(cl, i, a.num, a.c, 0); else if (a.kind >= 3 && a.kind <= 5) o_RootBuf[a.kind - 3](cl, i, a.v);
-		}
-	}
+	if (args->rs) { o_RootSig(cl, args->rs); put_args(cl, *args); }
 	if (again) return true;
 	if (n != g_lightFrames.exchange(n + 1) && n) logf("light: frame %d came after %d", n, g_light.last);
 	g_light.last = n; return true;
