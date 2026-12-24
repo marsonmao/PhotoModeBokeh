@@ -30,7 +30,7 @@ To uninstall, delete `red4ext/plugins/PhotoBokeh` and `bin/x64/plugins/cyber_eng
 
 ## Use
 
-Open Photo Mode and turn on its depth of field. Open the Cyber Engine Tweaks overlay to see the **Photo Mode Bokeh**
+Open Photo Mode and turn on its depth of field. Open the Cyber Engine Tweaks overlay to see the **3 Background Problem**
 panel; every change shows at once. Rest the mouse on a **(?)** for help. Close the overlay and take the photo as usual.
 
 If something goes wrong, look at `red4ext/plugins/PhotoBokeh/PhotoBokeh.log`.

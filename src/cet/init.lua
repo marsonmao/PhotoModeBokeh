@@ -305,7 +305,7 @@ registerForEvent("onDraw", function()
 
     local _, screen = GetDisplayResolution()
     ImGui.SetNextWindowSizeConstraints(0, 0, 10000, math.max(screen * 0.3, screen * 0.93 - panelY))
-    if ImGui.Begin("Photo Mode Bokeh", ImGuiWindowFlags.AlwaysAutoResize) then
+    if ImGui.Begin("3 Background Problem", ImGuiWindowFlags.AlwaysAutoResize) then
         _, panelY = ImGui.GetWindowPos()
         local c
         S.enabled, c = ImGui.Checkbox("Bokeh on  (off = vanilla DoF)", S.enabled); changed(c); help(HINTS.enabled)

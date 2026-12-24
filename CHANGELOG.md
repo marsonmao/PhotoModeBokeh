@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.1
+- The panel window is now called "3 Background Problem", like the Nexus page.
+
 ## 1.3.0
 - Presets and sliders act at once. The picture used to follow half a second to a second later, and a photo right after a change had
   to wait. Only Quality, Clean edges and Solid discs still take a moment the first time.

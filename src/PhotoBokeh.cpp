@@ -23,7 +23,7 @@ struct R4PluginInfo { R4SemVer sdk; const wchar_t *name; const wchar_t *author; 
 static const wchar_t *kName = L"Photo Mode Bokeh";
 #define PB_VERSION_MAJOR 1
 #define PB_VERSION_MINOR 3
-#define PB_VERSION_PATCH 0
+#define PB_VERSION_PATCH 1
 
 static std::wstring g_dir;
 static std::wstring g_cetDir;
