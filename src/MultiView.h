@@ -203,7 +203,7 @@ static float lens_texels(const MvSettings &s, const DofInfo &d)              // 
 	auto at = [&](float depth) { const float part = 1.0f - F / depth; return d.coc / (part > 0.5f ? part : 0.5f); };
 	const float wide = at(1.2f * F + d.coc / d.farSlope);
 	const float lens = 5.0f * d.farSlope, close = lens > d.coc ? at(1.2f * F / (1.0f - d.coc / lens)) : lens;
-	float r = (close + (wide - close) * mix) * d.scale * s.strength, cap = s.maxRadius * 2.0f;
+	float r = (close + (wide - close) * mix) * d.scale * s.strength, cap = s.maxRadius;
 	return r > cap ? cap : r;
 }
 static float lens_radius(const MvSettings &s, const DofInfo &d, float fovDeg) { return lens_texels(s, d) * d.ndcPerTexel * d.focus * tanf(fovDeg * 0.5f * 0.01745329252f) * s.scale; }

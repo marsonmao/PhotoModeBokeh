@@ -5,7 +5,8 @@ their shader hash. For each one it builds a twin with the same inputs and our ow
 Mode's blur runs. Nothing on disk is changed. If a hash is not found (another game version), the vanilla blur stays.
 
 **Settings.** The CET panel writes `settings.json`. The plugin watches that file, recompiles the shader with the
-system's `d3dcompiler_47.dll` and swaps it in.
+system's `d3dcompiler_47.dll` and swaps it in. Shaders are compiled in parallel and kept, so a preset used before is ready at once.
+A photo waits for its shaders (6 s at most, `photo_wait` in `src/MultiView.h`), and settings stay as they are until it is done.
 
 **Lens.** Focus distance and aperture are read from the constants the game passes to its blur, and replaced by one lens
 formula, the same in the live view and in photos (`set_lens` in `src/DofConstants.h`).
@@ -14,6 +15,10 @@ formula, the same in the live view and in photos (`set_lens` in `src/DofConstant
 another point of the lens and shifts the view so that the focus plane stays still. Each frame's blur fills only its own
 share of the disc, so the average has the same disc as the live view (`src/MultiView.h`). The last 3 frames
 show the finished average, and only those go into the photo.
+
+**Exposure.** The game sets the exposure from the average (logarithmic) brightness of the picture after the blur. Large light discs cover
+dark areas, so the average goes up and the picture gets darker. The plugin draws the picture without blur into a small copy
+first, and the game's exposure pass measures that one (`src/Meter.h`).
 
 **Averaging.** The frames are added up as real light on the graphics card, inside the blur's last pass and before the game limits the
 picture to white (`src/Light.h`). In 4K this needs about 500 MB of graphics memory while a photo is taken. If it cannot run, the
@@ -27,6 +32,8 @@ finished pictures are averaged instead. The rules, and what the tests in `tests/
 | A light that gets brighter during the photo gives no ring | centre 0.9 to 1.1 of the rim | 1.05 |
 | Edge of a blurred object in front of a light | 0.25 px off a straight line | 0.08 px |
 | Light on a blurred object in front | 94 to 106 % of the live view | 98 % |
+| Light much nearer than the focus: full round disc | 250 everywhere in it | 255 |
+| Exposure with strong blur against no blur | 0.05 stops | 0.004 |
 | A ray-tracing spark in one frame, far out of focus | 60 on a base of 48 | 52 |
 | The same on something sharp or nearly sharp | 80 (120 nearly sharp) on a base of 48 | 79 |
 

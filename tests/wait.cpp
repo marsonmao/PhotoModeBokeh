@@ -27,6 +27,11 @@ int main(int, char **argv)
 	ULONGLONG t = GetTickCount64(); write_settings(1.5f); const ULONGLONG w1 = photo_wait(); const double t1 = ms(t); test(g_photoSet && g_complete && strength() == 1.5f, "a photo right after a change waits and has the new settings"); test(g_photoStep == 1 && w1 > 60, "the cover is up while it waits"); photo_step(0);
 	t = GetTickCount64(); write_settings(4); photo_wait(); const double t2 = ms(t); test(g_photoSet && strength() == 4, "back to known settings"); test(t2 < 0.5 * t1, "known settings take no compiling"); photo_step(0);
 	t = GetTickCount64(); photo_wait(); const double t3 = ms(t); test(t3 < 120 && g_photoStep == 0, "nothing changed: no wait, no early cover");
+	// the panel is writing the file at this moment: empty, cut off or locked. The old settings stay, the new ones follow
+	for (const char *part : { "", "{\"strength\":1.2" }) { FILE *q = _wfopen(g_settingsPath.c_str(), L"wb"); fputs(part, q); fclose(q); Sleep(300); test(strength() == 4 && g_photoSet && g_enabled, *part ? "half a settings file changes nothing" : "an empty settings file changes nothing"); }
+	HANDLE lock = CreateFileW(g_settingsPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); Sleep(200); const bool kept = strength() == 4; CloseHandle(lock); write_settings(4.25f); photo_wait(); test(kept && strength() == 4.25f, "a locked settings file is read when it is free"); photo_step(0);
+	{ FILE *q = _wfopen(g_settingsPath.c_str(), L"wb"); fclose(q); t = GetTickCount64(); photo_wait(); test(ms(t) < 2500 && strength() == 4.25f, "a file that stays broken does not hold a photo up for long"); photo_step(0); }
+	write_settings(4); photo_wait(); photo_step(0);
 	// a change during a photo
 	auto *tw = g_slots[0].twin[1].load(); g_photoSeen = GetTickCount64(); g_photoAt = GetTickCount64(); Sleep(150); write_settings(2, false); Sleep(700); test(g_enabled && strength() == 4 && g_photoSet && g_slots[0].twin[1] == tw, "a change during a photo is held back"); g_photoAt = 0; g_photoSeen = 0; test(until([] { return !g_enabled.load(); }, 3000), "and used after it");
 	t = GetTickCount64(); photo_wait(); test(ms(t) < 1000 && g_photoStep == 0, "mod off: a photo does not wait for shaders");

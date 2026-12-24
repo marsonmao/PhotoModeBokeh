@@ -619,14 +619,17 @@ static bool json_num(const std::string &s, const char *key, double &out)
 
 template <typename T> static T clampv(T v, T lo, T hi) { return v < lo ? lo : v > hi ? hi : v; }
 
-static Settings load_settings(const std::wstring &path)
+// false: the file is being written right now (cannot be opened, empty or cut off) -> keep the settings we have and read again
+static bool load_settings(const std::wstring &path, Settings &out)
 {
 	Settings st;
 	FILE *f = _wfopen(path.c_str(), L"rb");
-	if (!f) return st;
+	if (!f) return false;
 	std::string s; char buf[4096]; size_t n;
 	while ((n = fread(buf, 1, sizeof(buf), f)) > 0) s.append(buf, n);
 	fclose(f);
+	const size_t end = s.find_last_not_of(" \t\r\n");
+	if (end == std::string::npos || s[end] != '}') return false;
 	double v;
 	if (json_num(s, "enabled", v)) st.enabled = v != 0;
 	if (json_num(s, "strength", v)) st.strength = clampv((float)v, 0.25f, 6.0f);
@@ -675,7 +678,8 @@ static Settings load_settings(const std::wstring &path)
 	st.mv.sharpDepth = st.sharpDepth;
 	st.mv.on = st.movingCamera; st.mv.strength = st.strength; st.mv.maxRadius = st.maxRadius; st.mv.gain = st.highlightGain; st.mv.boost = st.gapGain >= 0 ? st.gapGain : st.highlightGain; st.mv.boostFrom = st.highlightThreshold;
 	st.mv.blades = st.blades; st.mv.bladeRot = st.bladeRotation; st.mv.anamorphic = st.anamorphic; st.mv.discEdge = st.discEdge; st.mv.fringe = st.fringe; st.mv.catEye = st.catEye; st.mv.gap = st.gapCells ? st.gapFill : 0;
-	return st;
+	out = st;
+	return true;
 }
 
 static bool same_shader_settings(const Settings &a, const Settings &b)
@@ -691,7 +695,7 @@ static bool same_shader_settings(const Settings &a, const Settings &b)
 static Settings photo_settings(Settings s)
 {
 	s.cells = cells_on(s.mv); s.lookEdge = s.discEdge;
-	s.strength *= s.gapFill; s.maxRadius = clampv(s.maxRadius * s.gapFill, 2.0f, 96.0f);
+	s.strength *= s.gapFill;      // the largest radius stays: something very close to the lens gets a disc of up to twice that
 	s.focusView = false; s.discEdge = s.gapEdge; s.lensCoc = true;
 	if (s.gapGain >= 0) s.highlightGain = s.gapGain;
 	return s;
@@ -795,7 +799,7 @@ static void worker()
 	const std::wstring shaderPath = g_dir + L"PhotoBokeh.hlsl";
 	FILETIME lastSettings = {}, lastShader = {};
 	Settings cur; bool haveBuilt = false; Settings built;
-	uint32_t builtGen = 0;
+	uint32_t builtGen = 0; int unread = 0;
 	std::string src; bool srcChanged = false;
 
 	bool photoBuilt = false, failed = false; std::string photoKey;
@@ -896,8 +900,9 @@ static void worker()
 		WIN32_FILE_ATTRIBUTE_DATA fa;
 		if (GetFileAttributesExW(settingsPath.c_str(), GetFileExInfoStandard, &fa) && CompareFileTime(&fa.ftLastWriteTime, &lastSettings) != 0)
 		{
-			lastSettings = fa.ftLastWriteTime;
-			cur = load_settings(settingsPath);
+			if (!load_settings(settingsPath, cur) && ++unread < 20) { WaitForSingleObject(g_wake, 50); continue; }     // after a second: leave it, a broken file changes nothing
+			if (unread >= 20) logf("settings.json is not readable: the settings stay as they were");
+			unread = 0; lastSettings = fa.ftLastWriteTime;
 			g_enabled = cur.enabled;
 			g_gate = cur.photoMode != 0;
 			g_logFrameTime = cur.logFrameTime; g_meter.on = cur.meter;

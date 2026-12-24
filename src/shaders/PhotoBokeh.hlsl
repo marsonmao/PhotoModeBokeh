@@ -765,7 +765,10 @@ float2 NearFar(float z)
     const float farC = lerp(lens, (z - f0) * g_c1.z, saturate(F - 1.0));
     nf = float2((n0 - z) * g_c1.x, farC);
     }
-    return clamp(nf, 0.0, g_c2.x);
+    // Nothing far away gets a larger disc than infinity, but something close in front of the focus does (nearer than half the
+    // focus distance): only the largest allowed radius stops it. In photos the camera moves over the whole lens, so a smaller
+    // blur per frame would leave gaps between the lens points.
+    return clamp(nf, 0.0, float2(OWN_LENS ? max(g_c2.x, MAX_RADIUS / max(RADIUS_SCALE * g_c2.y, 1e-3)) : g_c2.x, g_c2.x));
 }
 float4 NearC4(float4 z) { return float4(NearFar(z.x).x, NearFar(z.y).x, NearFar(z.z).x, NearFar(z.w).x) * g_c2.y; }
 float4 FarC4(float4 z)  { return float4(NearFar(z.x).y, NearFar(z.y).y, NearFar(z.z).y, NearFar(z.w).y) * g_c2.y; }

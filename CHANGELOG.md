@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.7
+- Strong blur no longer darkens the picture. The game measures its automatic exposure after the blur, so lights that were spread
+  out pulled the brightness down, by up to half. It is now measured from the sharp picture: every preset is as bright as with the
+  mod off, in the live view and in photos.
+- Press Space at any time: a photo taken right after a change waits for its shaders behind the "Shaking...hold up" cover.
+  Before, it was taken without the lens blur. Building the shaders is also twice as fast, and presets used before are ready at once.
+- Changing settings while a photo is taken no longer spoils it. The change is used after the photo.
+- Things much nearer than the focus blur like through a real lens, and bright spots on them are clean discs in photos.
+  They fell apart into dots.
+- The settings no longer jump to the defaults if their file is read while it is being written.
+
 ## 1.2.6
 - Photos average the light itself instead of finished pictures: light discs are as bright as in the live view, and hair in front
   of lights is clean.
