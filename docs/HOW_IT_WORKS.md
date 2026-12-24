@@ -33,7 +33,7 @@ finished pictures are averaged instead. The rules, and what the tests in `tests/
 | Edge of a blurred object in front of a light | 0.25 px off a straight line | 0.08 px |
 | Light on a blurred object in front | 94 to 106 % of the live view | 98 % |
 | Light much nearer than the focus: full round disc | 250 everywhere in it | 255 |
-| Exposure with strong blur against no blur | 0.05 stops | 0.004 |
+| Exposure with strong blur against no blur | 0.03 stops | 0.004 |
 | A ray-tracing spark in one frame, far out of focus | 60 on a base of 48 | 52 |
 | The same on something sharp or nearly sharp | 80 (120 nearly sharp) on a base of 48 | 79 |
 
