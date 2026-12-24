@@ -9,14 +9,14 @@ you frame the shot and in the photo you save. One mod, no ReShade, and photos ar
 
 - Solid light discs instead of the game's soft smear: round or 5 to 9 blades, cat-eye, tall oval (anamorphic),
   soft or bright rim, colour fringe, five presets.
-- Photo Mode's own **aperture** sets the blur and the sharp range: 1 = razor thin, 100 = everything sharp.
+- Photo Mode's own **aperture** sets the blur and the sharp range: lowest = razor thin, highest = everything sharp.
 - Autofocus that lands on V: the nearest eye, the back of the head, or the body when the head is not in the picture. The vanilla **focus distance** slider starts at 0.10 m.
 - Photos blend 22 camera positions across the lens, for cleaner hair and edges at no extra photo time.
 - No pale ghost outline around sharp subjects.
 
 ## Requirements
 
-- Cyberpunk 2077 **2.5** (PC). Other versions are not supported.
+- Cyberpunk 2077 **2.5** or **2.51** (PC). Other versions are not supported.
 - [RED4ext](https://github.com/WopsS/RED4ext) and
   [Cyber Engine Tweaks](https://github.com/maximegmd/CyberEngineTweaks) for that game version
 

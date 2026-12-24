@@ -52,7 +52,7 @@ Each pass gets 256 bytes, of which the game uses 14 floats:
 - Settings and shaders stay as they are while a photo is taken.
 - The cover is a separate click-through window with its own thread, because the game's UI and CET stand still during a photo. Its darkness and fade are
   measured from the game's "photo saved" screen.
-- The three places in the game's code (camera update, frame adder, finish) are found by byte patterns. All three or none.
+- The three places in the game's code (camera update, frame adder, finish) are found by byte patterns, one set per game version. All three or none.
 
 ## Plugin
 

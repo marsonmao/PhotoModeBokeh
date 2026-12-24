@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.0
+- Works with game version 2.51 as well as 2.5.
+- The help texts no longer say that aperture goes to 100: that is only so with a mod that extends the slider.
+
 ## 1.3.1
 - The panel window is now called "3 Background Problem", like the Nexus page.
 

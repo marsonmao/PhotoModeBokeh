@@ -61,16 +61,41 @@ back_here:
 	retq
 )");
 
+static int g_calls = 0;
+static decltype(&h_AccAdd) o_countAdd = nullptr; static decltype(&h_AccFinish) o_countFin = nullptr;
+static bool count_add(Acc *a, void *src) { ++g_calls; return o_countAdd(a, src); }
+static bool count_fin(Acc *a, void *b, void *c, void *d) { ++g_calls; return o_countFin(a, b, c, d); }
+
+static void real_game_code(const char *exe)
+{
+	HMODULE m = LoadLibraryExA(exe, nullptr, DONT_RESOLVE_DLL_REFERENCES); CHECK(m, "game file loaded without running it: %s", exe); if (!m) return;
+	auto *base = reinterpret_cast<uint8_t *>(m); auto *nt = reinterpret_cast<IMAGE_NT_HEADERS64 *>(base + reinterpret_cast<IMAGE_DOS_HEADER *>(base)->e_lfanew);
+	const auto *sec = IMAGE_FIRST_SECTION(nt); uint8_t *text = base + sec->VirtualAddress; const size_t size = sec->Misc.VirtualSize;
+	MvSites s = {}; const auto t = clk::now(); const char *game = find_sites(text, size, s);
+	CHECK(game, "code of game %s recognised in %.0f ms: view +%llx add +%llx finish +%llx", game ? game : "?", ms(t), (unsigned long long)(s.view - base), (unsigned long long)(s.add - base), (unsigned long long)(s.fin - base));
+	if (!game) return;
+	uint8_t head[8]; memcpy(head, s.view, 8);
+	void *view = nullptr;
+	const bool made = MH_CreateHook(s.view, (void *)pb_view_stub, &view) == MH_OK && MH_CreateHook(s.add, (void *)count_add, (void **)&o_countAdd) == MH_OK && MH_CreateHook(s.fin, (void *)count_fin, (void **)&o_countFin) == MH_OK;
+	CHECK(made && MH_EnableHook(s.view) == MH_OK && MH_EnableHook(s.add) == MH_OK && MH_EnableHook(s.fin) == MH_OK, "game %s: all three hooks go in", game);
+	CHECK(view && !memcmp(view, head, 8), "game %s: the camera code we replace runs unchanged afterwards", game);
+	alignas(16) float sum[64 * 4] = {}; uint8_t px[64 * 4]; for (int i = 0; i < 256; ++i) px[i] = (uint8_t)(i * 7);
+	AccImage img = {}; img.data = sum; img.rows = 64; img.pitch = 16; AccEntry en = {}; en.img = &img; Acc acc = {}; acc.entries = &en; acc.cap = acc.num = 1;
+	struct { void *a; const uint8_t *p; } src = { nullptr, px };
+	auto add = reinterpret_cast<decltype(&h_AccAdd)>(s.add); g_calls = 0; bool ran = true; for (int i = 0; i < 3; ++i) ran &= add(&acc, &src);
+	float worst = 0; for (int i = 0; i < 256; ++i) worst = fmaxf(worst, fabsf(sum[i] - 3 * px[i] / 255.0f));
+	CHECK(ran && g_calls == 3 && en.count == 3 && worst < 1e-4f, "game %s: its own frame adder runs through our hook, data layout right (3 frames, error %.1e)", game, worst);
+	struct { void *p; uint32_t cap, num; uint64_t more[8]; } none = {}; Acc empty = {}; auto fin = reinterpret_cast<decltype(&h_AccFinish)>(s.fin); g_calls = 0;
+	if (!strcmp(game, "2.51")) { const bool r = fin(&empty, &none, &none, &none); CHECK(!r && g_calls == 1, "game %s: finish runs through our hook and refuses an empty photo", game); }
+	for (void *h : { (void *)s.view, (void *)s.add, (void *)s.fin }) { MH_DisableHook(h); MH_RemoveHook(h); }
+	std::vector<uint8_t> b(text, text + size); b[s.add - text] ^= 1; MvSites z = {}; CHECK(!find_sites(b.data(), b.size(), z), "changed game code is refused");
+}
+
 int main(int argc, char **argv)
 {
 	g_mv.hdr = false;
-	g_log = stdout;
-	{
-		FILE *f = fopen(argv[1], "rb"); fseek(f, 0, SEEK_END); std::vector<uint8_t> b(ftell(f)); rewind(f); fread(b.data(), 1, b.size(), f); fclose(f);
-		MvSites s = {}; const auto t = clk::now(); const bool ok = find_sites(b.data(), b.size(), s);
-		CHECK(ok, "game code recognised in %.0f ms: view +%llx add +%llx finish +%llx (file offsets + 0xa00)", ms(t), (unsigned long long)(s.view - b.data() + 0xa00), (unsigned long long)(s.add - b.data() + 0xa00), (unsigned long long)(s.fin - b.data() + 0xa00));
-		b[s.add - b.data()] ^= 1; MvSites z = {}; CHECK(!find_sites(b.data(), b.size(), z), "changed game code is refused");
-	}
+	g_log = stdout; MH_Initialize();
+	for (int e = 1; e < argc; e += e == 1 ? 2 : 1) real_game_code(argv[e]);
 	{
 		std::vector<uint8_t> v(0x4000); auto F = [&](int o) { return (float *)&v[o]; }; int *pos = (int *)&v[kOffPos];
 		const int home[3] = { -181434000, 166776000, 16353000 }; memcpy(pos, home, 12);
