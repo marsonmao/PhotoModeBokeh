@@ -1,5 +1,3 @@
-// Runs the shader's own ZoneUv + SampleCrisp on the CPU (WARP, D3D11): zone.exe shader.hlsl in.bin out.bin
-// in.bin: int W, H, N; float focus, zone; N x { float shiftX, shiftY (uv); W*H depth (1 / metres); W*H*4 colour }
 #include <windows.h>
 #include <d3d11.h>
 #include <d3dcompiler.h>

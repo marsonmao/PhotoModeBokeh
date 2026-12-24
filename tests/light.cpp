@@ -1,5 +1,3 @@
-// Runs the real-light average (src/Light.h) through the plugin's own Direct3D hooks on Windows' software renderer, like the game would:
-// 25 frames, both picture formats. Checks the result against the same sum on the CPU, and that the game's compute root arguments survive.
 #include "../src/PhotoBokeh.cpp"
 #include <dxgi1_4.h>
 static const int W = 333, H = 77;
@@ -89,7 +87,6 @@ int main()
 	printf("%s  the game's compute arguments after our pass: %u, expected %u\n", got == expect ? "ok  " : "FAIL", got, expect); bad += got != expect;
 	if (iq) { int err = 0; for (UINT64 i = 0; i < iq->GetNumStoredMessages(); ++i) { SIZE_T n = 0; iq->GetMessage(i, nullptr, &n); std::vector<char> m(n); auto *x = (D3D12_MESSAGE *)m.data(); iq->GetMessage(i, x, &n); if (x->Severity <= D3D12_MESSAGE_SEVERITY_ERROR && err++ < 5) printf("      %s\n", x->pDescription); } printf("%s  Direct3D's own checks: %d errors\n", err ? "FAIL" : "ok  ", err); bad += err != 0; } else puts("      (Direct3D's own checks are not installed here)");
 	{
-		// the photo itself: only the last three pictures show the finished average, and of those the middle value counts
 		const int N = 64 * 36; std::vector<uint8_t> pic(N * 4); std::vector<float> acc(N * 4); AccImage im = {}; im.data = acc.data(); im.rows = N / 4; im.pitch = 64; AccEntry e = { &im, 0, 0, 0 }; Acc A = {}; A.entries = &e; A.num = A.cap = 1; uint8_t h[16]; *(uint8_t **)(h + 8) = pic.data();
 		g_lit = true; o_AccFinish = [](Acc *, void *, void *, void *) { return true; }; g_photoAspect = 16 / 9.f; for (int n = 0; n < 25; ++n) { for (size_t i = 0; i < pic.size(); ++i) pic[i] = (uint8_t)(n < kLens ? i * 7 + n * 31 : i % 200 + (n == 23 ? 50 : n == 22 ? 1 : 0)); h_AccAdd(&A, h); } h_AccFinish(&A, 0, 0, 0);
 		double w = 0; for (size_t i = 0; i < pic.size(); ++i) w = fmax(w, fabs(acc[i] / 25 * 255 - i % 200 - 1)); const bool ok = w < 0.01; printf("%s  the photo is the middle value of the last three pictures: off by %.3f\n", ok ? "ok  " : "FAIL", w); bad += !ok;

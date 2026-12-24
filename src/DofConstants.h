@@ -1,14 +1,11 @@
-// Reads the game's own DoF constants (focus distance, blur size) when the first DoF pass is recorded.
-// The game creates a constant buffer view (256 bytes in an upload buffer) for every pass, on the recording thread.
 #pragma once
 
 struct RangeTag;
 struct UploadRange { D3D12_GPU_VIRTUAL_ADDRESS va; UINT64 size; const uint8_t *cpu; RangeTag *tag; ID3D12Resource *res; };
 static std::mutex g_upMx;
-static std::map<D3D12_GPU_VIRTUAL_ADDRESS, UploadRange> g_uploads;            // buffers that are mapped now
+static std::map<D3D12_GPU_VIRTUAL_ADDRESS, UploadRange> g_uploads;
 static const GUID kRangeTag = { 0x6a1c5a0e, 0x51f2, 0x4a57, { 0x9d, 0x0c, 0x3e, 0x77, 0x21, 0x4b, 0x8e, 0x11 } };
 
-// attached to each upload buffer; the runtime releases it when the buffer dies, which removes the entry
 struct RangeTag final : IUnknown
 {
 	std::atomic<ULONG> refs{ 1 }; D3D12_GPU_VIRTUAL_ADDRESS va = 0;
@@ -26,7 +23,6 @@ struct RangeTag final : IUnknown
 	}
 };
 
-// every buffer the game writes to is mapped at some point, whatever call created it
 using PFN_Map = HRESULT(STDMETHODCALLTYPE *)(ID3D12Resource *, UINT, const D3D12_RANGE *, void **);
 using PFN_Unmap = void(STDMETHODCALLTYPE *)(ID3D12Resource *, UINT, const D3D12_RANGE *);
 using PFN_CreateCbv = void(STDMETHODCALLTYPE *)(ID3D12Device *, const D3D12_CONSTANT_BUFFER_VIEW_DESC *, D3D12_CPU_DESCRIPTOR_HANDLE);
@@ -52,7 +48,6 @@ static void STDMETHODCALLTYPE h_Unmap(ID3D12Resource *res, UINT sub, const D3D12
 	o_Unmap(res, sub, r);
 }
 
-// the last constant buffers created on this thread; the pass's own is one of them, made before or after its pipeline is set
 constexpr unsigned kRing = 16;
 static thread_local unsigned tl_cbvNum = 0;
 static thread_local D3D12_GPU_VIRTUAL_ADDRESS tl_cbv[kRing];
@@ -62,8 +57,6 @@ static void STDMETHODCALLTYPE h_CreateCbv(ID3D12Device *dev, const D3D12_CONSTAN
 	o_CreateCbv(dev, d, h);
 }
 
-// c[0..13] = c0 (texel uv), c1 (near slope, near limit, far slope, far limit), c2 (max, texel scale), c3 (used part of the buffer)
-// The limits lie 20 % before and behind the focus. When the game's autofocus has lost V (not in the picture) they are equal.
 static bool parse_dof(const float *c, DofInfo &o)
 {
 	if (!(c[0] > 0 && c[0] < 0.02f && c[1] > 0 && c[1] < 0.02f)) return false;
@@ -75,24 +68,19 @@ static bool parse_dof(const float *c, DofInfo &o)
 	return true;
 }
 
-// The live view and photos use one lens formula (NearFar in the shader), so a photo looks like the live view. Its values are
-// written over the game's before the graphics card reads them; the game rewrites the buffer for every frame.
-// parse_dof no longer accepts the result, so it is changed once. c[11] = -1 tells the shader; without it the shader uses
-// the game's own values. Photo frame n: -2 - n.
 static void set_lens(float *c, float F, float coc, float zone, float shiftX, float shiftY, int frame = -1)
 {
 	c[4] = shiftX; c[5] = F; c[6] = coc; c[7] = shiftY; c[8] = coc; c[10] = zone; c[11] = -2.0f - frame;
 }
 
-// The constants of a pass have 256 bytes to themselves, of which the game uses the first 56. The look settings go behind them.
-constexpr int kLookAt = 16;                  // in floats: g_look in the shader
-static bool photo_twin() { return photo_running() && g_photoSet.load(std::memory_order_acquire); }      // which set of our shaders runs now
+constexpr int kLookAt = 16;
+static bool photo_twin() { return photo_running() && g_photoSet.load(std::memory_order_acquire); }
 
-std::atomic<int> g_focusSet{ 0 };            // passes that got the photo's focus distance
+std::atomic<int> g_focusSet{ 0 };
 static void read_dof_constants()
 {
 	if (!g_mvReady) return;
-	const bool live = active() && g_complete.load(std::memory_order_acquire);   // our shaders are in place
+	const bool live = active() && g_complete.load(std::memory_order_acquire);
 	float want, coc, zone, sh[2] = {}; int frame = -1; MvSettings s; auto cam = g_liveCam;
 	{
 		std::lock_guard<std::mutex> lk(g_mvMx); want = g_run ? g_photoFocus : 0; coc = g_photoCoc; zone = g_photoZone; s = g_mv; cam = g_liveCam;
@@ -100,7 +88,7 @@ static void read_dof_constants()
 	}
 	DofInfo d, found; bool ok = false, odd = false; float strange[14]; int known = 0;
 	const unsigned have = tl_cbvNum < kRing ? tl_cbvNum : kRing;
-	for (unsigned i = 0; i < have; ++i)                                         // newest first
+	for (unsigned i = 0; i < have; ++i)
 	{
 		const D3D12_GPU_VIRTUAL_ADDRESS va = tl_cbv[(tl_cbvNum - 1 - i) % kRing];
 		float c[14];
@@ -125,7 +113,7 @@ static void read_dof_constants()
 			memcpy(to + 16, c + 4, 32); memcpy(to + kLookAt * 4, s.look[photo_twin()], sizeof s.look[0]); g_focusSet.fetch_add(want > 0, std::memory_order_relaxed);
 		}
 	}
-	if (want > 0) return;                                                       // the live values stay as they were before the photo
+	if (want > 0) return;
 	static std::atomic<int> logged{ 0 };
 	if (!ok)
 	{
@@ -135,7 +123,7 @@ static void read_dof_constants()
 			told = GetTickCount64(); const float *c = strange;
 			logf("DoF constants not understood: %g %g %g %g | %g %g %g %g | %g %g %g %g | %g %g", c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9], c[10], c[11], c[12], c[13]);
 		}
-		if (known && live) return;                                              // already changed by an earlier call
+		if (known && live) return;
 		static std::atomic<int> misses{ 0 };
 		if (misses.fetch_add(1) < 3)
 		{

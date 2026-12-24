@@ -1,13 +1,9 @@
-// A blurred dark object in front of bright lights: all passes of the real shader (prep, gather, fill, composite) on the CPU for the
-// 25 photo frames, averaged like the plugin does: the edge must be a clean line. foreground.exe shader.hlsl out.f32 [NAME=VALUE ...] [@live] [@front=metres] [@back=metres] [@ref]
-// @look hands the look settings over like the plugin does instead of compiling them in.
-// @ref adds the same picture through 800 lens points to the file: averaged frame by frame, then as light.
 #include "../src/PhotoBokeh.cpp"
 #include <d3d11.h>
-static const int W = 960, H = 640; static const float RL = 57, ZONEW = 0.166f, F = 1.898f; static float ZN = 1.45f, ZF = 40;   // full-res pixels, metres; the 12/22 gun photo
+static const int W = 960, H = 640; static const float RL = 57, ZONEW = 0.166f, F = 1.898f; static float ZN = 1.45f, ZF = 40;
 static float cz(float z) { return 1 - F / z; }
 static bool inside(float x, float y) { const float u = (x - 480) * 0.985f + (y - 380) * -0.174f, v = (x - 480) * 0.174f + (y - 380) * 0.985f; return (fabsf(u) < 260 && fabsf(v) < 90) || hypotf(x - 330, y - 480) < 70; }
-static float g_lamp = 0, g_near = 0;                        // lamps behind and in front of the focus
+static float g_lamp = 0, g_near = 0;
 static void back(float x, float y, float *c)
 {
 	auto set = [&](float r, float g, float b) { c[0] = r; c[1] = g; c[2] = b; }; set(0.03f, 0.03f, 0.035f);
@@ -15,7 +11,6 @@ static void back(float x, float y, float *c)
 	if (hypotf(x - 640, y - 200) < 5) set(30, 30, 30);
 	if (g_lamp > 0 && hypotf(x - 130, y - 200) < 8) set(g_lamp, g_lamp * 0.8f, g_lamp * 0.5f);
 }
-// hair in focus in front of the lights: strands 1.5 to 4 pixels wide, drawn as dots at their edges (other dots in every frame), and a thin neon strip
 static bool g_hair = false; static int g_frame = 0;
 static uint32_t dot(int x, int y, int n) { uint32_t h = x * 374761393u + y * 668265263u + n * 2246822519u; h = (h ^ (h >> 13)) * 1274126177u; return (h ^ (h >> 16)) & 1023; }
 static float strand(float x, float y) { float c = 0; for (int i = 0; i < 40; ++i) { const float d = fabsf(x - (200 + i * 14.3f + 6 * sinf(i * 7.1f) + 9 * sinf(y * 0.013f + i))), r = 0.75f + 0.6f * (i % 3); c = fmaxf(c, r + 0.8f - d); } return c < 0 ? 0 : c > 1 ? 1 : c; }
@@ -44,7 +39,7 @@ int main(int argc, char **a)
 		for (int i = 3; i < argc; ++i) { if (a[i][0] == '@') continue; std::string q = a[i]; const size_t e = q.find('='); if (q.compare(0, e, "HL_GAIN")) v.push_back({ q.substr(0, e), q.substr(e + 1) }); }
 		if (by_value)
 		{
-			static const char *names[] = { "RADIUS_SCALE", "MAX_RADIUS", "HL_GAIN", "HL_THRESHOLD", "BLADES", "BLADE_ROT", "ANAMORPHIC", "CAT_EYE", "DISC_EDGE", "FRINGE", "LOOK_EDGE", "GAP", "FOCUS_VIEW" };      // the order of g_look
+			static const char *names[] = { "RADIUS_SCALE", "MAX_RADIUS", "HL_GAIN", "HL_THRESHOLD", "BLADES", "BLADE_ROT", "ANAMORPHIC", "CAT_EYE", "DISC_EDGE", "FRINGE", "LOOK_EDGE", "GAP", "FOCUS_VIEW" };
 			for (int i = 0; i < 13; ++i) for (size_t q = 0; q < v.size();) if (v[q].first == names[i]) { look_v[i] = (float)atof(v[q].second.c_str() + (v[q].second[0] == '(')); v.erase(v.begin() + q); } else ++q;
 			look_v[15] = 1;
 		}
@@ -54,7 +49,7 @@ int main(int argc, char **a)
 	D3D11_SAMPLER_DESC sd = {}; sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP; sd.MaxLOD = 99; ID3D11SamplerState *pt, *li; sd.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT; d->CreateSamplerState(&sd, &pt); sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR; d->CreateSamplerState(&sd, &li);
 	x->CSSetSamplers(0, 1, &pt); x->CSSetSamplers(1, 1, &li); x->CSSetSamplers(11, 1, &li);
 	auto cb = [&](UINT slot, const void *p, UINT size) { D3D11_BUFFER_DESC bd = { size, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER }; D3D11_SUBRESOURCE_DATA sr = { p, 0, 0 }; ID3D11Buffer *q; d->CreateBuffer(&bd, &sr, &q); x->CSSetConstantBuffers(slot, 1, &q); q->Release(); };
-	std::vector<float> g(157 * 4); g[100] = 1; g[104] = 1; cb(12, g.data(), 157 * 16);          // depth texture = 1 / metres
+	std::vector<float> g(157 * 4); g[100] = 1; g[104] = 1; cb(12, g.data(), 157 * 16);
 	struct T { ID3D11Texture2D *t; ID3D11ShaderResourceView *s; ID3D11UnorderedAccessView *u; };
 	auto tex = [&](int w, int h, DXGI_FORMAT fm) { D3D11_TEXTURE2D_DESC t = {}; t.Width = w; t.Height = h; t.MipLevels = t.ArraySize = 1; t.Format = fm; t.SampleDesc.Count = 1; t.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS; T r; d->CreateTexture2D(&t, nullptr, &r.t); d->CreateShaderResourceView(r.t, nullptr, &r.s); d->CreateUnorderedAccessView(r.t, nullptr, &r.u); return r; };
 	const DXGI_FORMAT F4 = DXGI_FORMAT_R16G16B16A16_FLOAT, F2 = DXGI_FORMAT_R16G16_FLOAT; const int hw = W / 2, hh = H / 2;
@@ -74,7 +69,7 @@ int main(int argc, char **a)
 			const float X = xx + jx, Y = y + jy, nx = X - sx * cz(ZN), ny = Y - sy * cz(ZN); bool in = !g_hair && inside(nx, ny); float *q = &cv[(y * W + xx) * 4]; if (g_hair) in = hair(X, Y, xx, y, q); else if (in) front(nx, ny, q); if (in) {} else back(X - sx * cz(ZF), Y - sy * cz(ZF), q); q[3] = 1; if (!live) dv[y * W + xx] = 1 / (in ? g_hair ? F : ZN : ZF); if (g_hair && xx == 60 + i * 2 && y == 50) q[0] = q[1] = q[2] = 100, dv[y * W + xx] = 1 / F;
 		}
 		if (fly && (live || i == 7)) for (int y = 0; y < 2; ++y) for (int q = 0; q < 2; ++q) for (int c = 0; c < 3; ++c) cv[((y + 90) * W + 200 + q) * 4 + c] = 100;
-		if (live) for (int y = 0; y < H / ds; ++y) for (int xx = 0; xx < W / ds; ++xx) dv[y * (W / ds) + xx] = 1 / (inside(xx * ds + 1 + 0.9f, y * ds + 1 - 0.8f) ? ZN : ZF);   // coarse, jittered depth
+		if (live) for (int y = 0; y < H / ds; ++y) for (int xx = 0; xx < W / ds; ++xx) dv[y * (W / ds) + xx] = 1 / (inside(xx * ds + 1 + 0.9f, y * ds + 1 - 0.8f) ? ZN : ZF);
 		x->UpdateSubresource(col.t, 0, nullptr, cv.data(), W * 16, 0); x->UpdateSubresource(dep.t, 0, nullptr, dv.data(), W / ds * 4, 0);
 		float k[32] = { 1.f / hw, 1.f / hh, 0, 0, sx / W, F, coc, sy / H, coc, 8.64f, ZONEW, live ? -1.f : -2.f - i, 1, 1, 1, 1 }; memcpy(k + kLookAt, look_v, 64); cb(6, k, 128);
 		pass(cp, { dep, col }, { pn, pf, pc }, hw, hh); pass(ct, { pc, pc }, { T{}, T{}, tc }, hw, hh);
@@ -93,31 +88,29 @@ int main(int argc, char **a)
 	{
 		const double l = sqrt((j + 0.5) / N), an = j * 2.399963229728653; const float sx = (float)(cos(an) * l * RL), sy = (float)(sin(an) * l * RL), cn = cz(ZN) + ZONEW, cb0 = cz(ZF), cf = cb0 > ZONEW ? (cb0 - ZONEW) / (1 - ZONEW) : 0; float q[3]; if (!j) hs = 0;
 		if (!g_hair && inside(xx - sx * cn, y - sy * cn)) front(xx - sx * cn, y - sy * cn, q); else back(xx - sx * cf, y - sy * cf, q);
-		const double hw = 1 + gain * fmax(fmin(0.2126 * q[0] + 0.7152 * q[1] + 0.0722 * q[2], 4) - 0.2, 0); hs += hw;      // the live view's highlight boost
+		const double hw = 1 + gain * fmax(fmin(0.2126 * q[0] + 0.7152 * q[1] + 0.0722 * q[2], 4) - 0.2, 0); hs += hw;
 		for (int c = 0; c < 3; ++c) ref[(y * W + xx) * 3 + c] += lc.fwd(q[c] > 1 ? 1 : lin_to_srgb(q[c])) / N, lin[(y * W + xx) * 3 + c] += q[c] * hw;
 		if (j == N - 1) for (int c = 0; c < 3; ++c) lin[(y * W + xx) * 3 + c] /= hs;
 	} }); for (auto &t : th) t.join();
-	// the new average against the reference (sharp things over it by how much they cover, as seen on screen)
 	if (N)
 	{
 		const std::vector<double> pure = lin; struct { const char *n; double o, l, k, ow, lw; } reg[] = { { "all" }, { "open light" }, { "behind hair" }, { "neon strip" } };
 		std::vector<float> img(W * H * 9);
 		for (int y = 100; y < H - 100; ++y) for (int xx = 60; xx < W - 60; ++xx)
 		{
-			const int q = y * W + xx; float cov = 0, nn = 0, o[3], t[3]; if (g_hair) { const float X = xx - 0.1f, Y = y - 0.1f; nn = fmaxf(0, fminf(X + 1, 102.8f) - fmaxf(X, 100.2f)) * fmaxf(0, fminf(Y + 1, 300) - fmaxf(Y, 100)); for (int i = 0; i < 25; ++i) cov += strand(X + (i % 5 + 0.5f) / 5, Y + (i / 5 + 0.5f) / 5) / 25; } // the true share of the pixel, not one frame grid
+			const int q = y * W + xx; float cov = 0, nn = 0, o[3], t[3]; if (g_hair) { const float X = xx - 0.1f, Y = y - 0.1f; nn = fmaxf(0, fminf(X + 1, 102.8f) - fmaxf(X, 100.2f)) * fmaxf(0, fminf(Y + 1, 300) - fmaxf(Y, 100)); for (int i = 0; i < 25; ++i) cov += strand(X + (i % 5 + 0.5f) / 5, Y + (i / 5 + 0.5f) / 5) / 25; }
 			float r[3]; for (int c = 0; c < 3; ++c) r[c] = (float)pure[q * 3 + c]; const float tm = 1 / (1 + LightSum::top(r)); for (int c = 0; c < 3; ++c) t[c] = (1 - cov - nn) * r[c] * tm + cov * 0.01f / 1.01f + nn * 20 / 21.f; const float ti = 1 / (1 - LightSum::top(t));
 			look(q, o); double eo = 0, el = 0; for (int c = 0; c < 3; ++c) { const double want = 255 * disp(t[c] * ti), old = 255 * lc.inv(sum[q * 3 + c]), now = 255 * disp(o[c]); eo = fmax(eo, fabs(old - want)); el = fmax(el, fabs(now - want)); img[q * 3 + c] = (float)want / 255; img[(W * H + q) * 3 + c] = (float)old / 255; img[(2 * W * H + q) * 3 + c] = (float)now / 255; }
 			const int k = nn > 0 ? 3 : cov > 0.02f ? 2 : 1; for (int j : { 0, k }) { reg[j].o += eo * eo; reg[j].l += el * el; reg[j].k++; reg[j].ow = fmax(reg[j].ow, eo); reg[j].lw = fmax(reg[j].lw, el); }
 		}
 		for (auto &r : reg) if (r.k) printf("      %-12s off by (of 255): stretched display values %5.1f, worst %3.0f | real light %5.1f, worst %3.0f\n", r.n, sqrt(r.o / r.k), r.ow, sqrt(r.l / r.k), r.lw);
-		if (g_hair) { double so = 0, sl = 0; float o[3]; for (int i = 0; i < 25; ++i) { const int q = 50 * W + 60 + i * 2; look(q, o); so = fmax(so, 255 * lc.inv(sum[q * 3])); sl = fmax(sl, 255 * disp(o[0])); } printf("      spark of one frame on %.0f: stretched %3.0f | real light %3.0f\n", 255 * lin_to_srgb(0.03), so, sl); const bool fine = sl < 80 && sqrt(reg[2].l / reg[2].k) < 22 && reg[3].lw < 15; /* corner pixel of the strip: 7 % covered, one or two of 22 frames; the 5 x 5 grid of the game is off by 89 there */ puts(fine ? "ok    light behind hair, neon in focus, sparks" : "FAIL  light behind hair, neon in focus, sparks"); if (!fine) return 1; }
+		if (g_hair) { double so = 0, sl = 0; float o[3]; for (int i = 0; i < 25; ++i) { const int q = 50 * W + 60 + i * 2; look(q, o); so = fmax(so, 255 * lc.inv(sum[q * 3])); sl = fmax(sl, 255 * disp(o[0])); } printf("      spark of one frame on %.0f: stretched %3.0f | real light %3.0f\n", 255 * lin_to_srgb(0.03), so, sl); const bool fine = sl < 80 && sqrt(reg[2].l / reg[2].k) < 22 && reg[3].lw < 15;  puts(fine ? "ok    light behind hair, neon in focus, sparks" : "FAIL  light behind hair, neon in focus, sparks"); if (!fine) return 1; }
 		f = fopen((std::string(a[2]) + ".cmp").c_str(), "wb"); fwrite(img.data(), 4, img.size(), f); fclose(f);
 		if (g_hair) return 0;
 	}
 	{ std::vector<float> o(W * H * 3); for (int q = 0; q < W * H; ++q) if (live) for (int c = 0; c < 3; ++c) o[q * 3 + c] = (float)lc.inv(sum[q * 3 + c]); else { look(q, &o[q * 3]); for (int c = 0; c < 3; ++c) o[q * 3 + c] = (float)disp(o[q * 3 + c]); } f = fopen((std::string(a[2]) + ".light").c_str(), "wb"); fwrite(o.data(), 4, o.size(), f); fclose(f); }
 	f = fopen(a[2], "wb"); for (auto &v : lin) v = lc.fwd(lin_to_srgb(v > 1 ? 1 : v));
 	for (auto *v : { &sum, &ref, &lin }) { std::vector<float> o(v->size()); for (size_t i = 0; i < o.size(); ++i) o[i] = (float)lc.inv((*v)[i]); fwrite(o.data(), 4, o.size(), f); } fclose(f);
-	// where does the upper edge of the object sit in every column? distance from a straight line
 	auto val = [&](int q) { if (!light) return lc.inv(sum[q * 3 + 1]); float o[3]; look(q, o); return disp(o[1]); };
 	std::vector<double> ys; for (int xx = 520; xx < 700; ++xx) for (int y = 180; y < 440; ++y) { const double p0 = val((y - 1) * W + xx), p1 = val(y * W + xx); if (p1 < 0.55) { ys.push_back(y - 1 + (p0 - 0.55) / (p0 - p1 + 1e-9)); break; } }
 	double mx = 0, my = 0, xy = 0, xx2 = 0, e2 = 0; const double cnt = (double)ys.size(); for (size_t i = 0; i < ys.size(); ++i) mx += i / cnt, my += ys[i] / cnt; for (size_t i = 0; i < ys.size(); ++i) xy += (i - mx) * (ys[i] - my), xx2 += (i - mx) * (i - mx); for (size_t i = 0; i < ys.size(); ++i) e2 += pow(ys[i] - my - xy / xx2 * (i - mx), 2) / cnt;

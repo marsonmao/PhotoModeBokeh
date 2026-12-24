@@ -1,0 +1,87 @@
+# Internals
+
+Facts about the game and the code that are not visible in the code itself. Start with [HOW_IT_WORKS](HOW_IT_WORKS.md).
+
+## Units
+
+- `max_radius`, `EDGE_SOFT`, `SMALL_BLUR`: texels of the half-resolution blur layer. `strength`: blur relative to the game's own.
+- `sharp_depth`: percent of the focus distance on each side, at aperture 16. Each doubling of the aperture value adds the same amount.
+- CoC (circle of confusion) = blur size of a pixel. A pixel's own CoC is in the layer's alpha. The tile CoC is the largest one nearby.
+
+## The game's blur constants
+
+Each pass gets 256 bytes, of which the game uses 14 floats:
+
+| Float | Game | After `set_lens` |
+|---|---|---|
+| 0, 1 | texel size in uv | same |
+| 4 to 7 | near slope, near limit, far slope, far limit | shift x, focus, blur at infinity, shift y |
+| 8, 9 | largest CoC, CoC to texels | blur at infinity, same |
+| 10 | not needed by us | sharp zone, part of the focus distance |
+| 11 | 0 | -1 = live view, -2 - n = photo frame n |
+| 12, 13 | used part of the buffer | same |
+| 16 to 31 | unused | look settings, `g_look`, last one 1 = valid |
+
+- The limits are 20 % before and behind the focus. Their ratio is then 1.5. When the autofocus has lost its target they are equal.
+- `parse_dof` rejects changed constants, so they are changed once. The game writes fresh ones for every frame.
+- The buffers are found by their mapped address. An object attached to each buffer removes the entry when the game frees it.
+- Look settings reach only the first and last pass. The passes in between read them from 5 texels of the layers, divided by 1024 and with
+  alpha -1, so that they never count as a colour.
+
+## Passes
+
+- **Prep:** the game labels a 4x4 block of colour with one depth sample, which smears the colour of sharp edges into the background.
+  Here every sample gets its own CoC, and each layer takes only its own samples.
+- **Gather:** a fixed lattice of rings, 61, 91 or 127 taps. The number is compiled in, a loop of unknown length takes a third longer. One texel
+  per tap, because a filtered tap mixes sharp and blurred across an edge. Behind the focus every pixel blurs with its own size.
+- **Fill:** a small disc of one lattice cell closes the gaps between the taps, weighted by how much light each neighbour collected.
+- **Composite:** in the live view depth is coarser than colour and jittered. Its mask is scaled up along the edges of the colour
+  picture (joint bilateral filter), or hair gets crawling dots. Photo frames have full-resolution depth.
+- `RUN` writes a pass out twice. The compiler removes all disc shaping from the copy for plain round discs.
+- Clean edges off = `EDGE_FIX 0` and `PREP_SPLIT 0`: the game's own rules.
+
+## Photos
+
+- 8 warm-up frames, then 25 that count. Lens points must not start in the warm-up, the game's lights still settle there. Up to 8 s can
+  pass between the two.
+- `lens_order` in `MultiView.h` and `LENS_ORDER` in the shader must match, and so must `cell_samples` and `CellProfile`.
+- Every frame fills its own share of the disc. Without that, 22 soft spots add up to a disc with a soft rim.
+- A frame's sharp zone is moved back into place (`ZoneUv`), otherwise the moving camera blurs it.
+- A spark that only one lens point saw counts at most twice the next brightest frame. Sharp things are averaged as seen on screen, so one odd
+  frame changes a pixel by 1/22 of white at most.
+- Settings and shaders stay as they are while a photo is taken.
+- The cover is a separate click-through window with its own thread, because the game's UI and CET stand still during a photo. Its darkness and fade are
+  measured from the game's "photo saved" screen.
+- The three places in the game's code (camera update, frame adder, finish) are found by byte patterns. All three or none.
+
+## Plugin
+
+- A game shader is recognised by bytes 4 to 19 of its container. All passes must be found and rebuilt, or none is replaced.
+- Replaced pipelines are released with a delay, the graphics card may still use them.
+- File times move in steps of up to 16 ms. A settings file younger than that is read again, or the second of two fast clicks is lost.
+- The averaging and the exposure pass run between the game's own compute passes. They put its root arguments back afterwards.
+- If the averaging in real light fails once, photos use the game's averaging until the next start.
+
+## Panel
+
+- CET has no eye positions. The eyes are at a fixed place on the head slot. There is no slot at the knee, so legs are halfway between hips and foot.
+- The game hides the focus distance row while its autofocus is on. That is how the panel knows.
+- Live state (`photo_mode`, `focus_view`, `bodies`, `autofocus`) is written to `settings.json` but never restored from it.
+
+## Hidden settings
+
+For tests, added by hand to `settings.json`:
+
+| Key | Meaning |
+|---|---|
+| `debug_view` | 1 = own CoC, 2 = tile CoC, 3 = no blur |
+| `edge_fix`, `prep_split` | -1 = follow Clean edges, else 0 or 1 |
+| `gap_fill`, `gap_edge`, `gap_gain`, `gap_cells` | size, disc edge, highlight boost and disc sharing of a photo frame's own blur |
+| `mv_light` | 0 = the game's own averaging |
+| `mv_light_gpu` | 0 = average the finished pictures |
+| `mv_calm` | 0 = keep sparks |
+| `mv_lag` | frames that drawing runs behind the camera update |
+| `meter` | 0 = the game's exposure |
+| `log_frame_time` | 1 = log the mean frame time |
+
+`METER_SHADER` in `local.env` can point to the game's own exposure shader, then `tests/meter.sh` checks against that one too.

@@ -1,4 +1,3 @@
-// Offline checks for the moving camera (no game needed): build + run with tests/run.sh
 #include "../src/PhotoBokeh.cpp"
 #include <array>
 static int fails = 0;
@@ -9,7 +8,6 @@ static double ms(clk::time_point t) { return std::chrono::duration<double, std::
 static bool fake_finish(Acc *a, void *, void *, void *) { for (uint32_t i = 0; i < a->num; ++i) { auto &e = a->entries[i]; float *p = e.img->data; for (size_t n = (size_t)e.img->rows * e.img->pitch / 4; n--; ++p) *p *= 1.0f / e.count; } return true; }
 static bool fake_add(Acc *a, void *s) { auto &e = a->entries[a->num - 1]; const uint8_t *b = *(const uint8_t **)((uint8_t *)s + 8); for (size_t n = (size_t)e.img->rows * e.img->pitch / 4, i = 0; i < n; ++i) e.img->data[i] += b[i] / 255.0f; ++e.count; return true; }
 
-// calls the stub like the game would: rdi = view, checks that registers survive. pb_view_tramp = back_here
 extern "C" int stub_check(void *view);
 extern "C" void back_here();
 asm(R"(
@@ -65,22 +63,20 @@ back_here:
 
 int main(int argc, char **argv)
 {
-	g_mv.hdr = false;          // first the old averaging, which is the fallback; the real-light one is switched on where it is tested
+	g_mv.hdr = false;
 	g_log = stdout;
-	// 1. the three places in the real exe
 	{
 		FILE *f = fopen(argv[1], "rb"); fseek(f, 0, SEEK_END); std::vector<uint8_t> b(ftell(f)); rewind(f); fread(b.data(), 1, b.size(), f); fclose(f);
 		MvSites s = {}; const auto t = clk::now(); const bool ok = find_sites(b.data(), b.size(), s);
 		CHECK(ok, "game code recognised in %.0f ms: view +%llx add +%llx finish +%llx (file offsets + 0xa00)", ms(t), (unsigned long long)(s.view - b.data() + 0xa00), (unsigned long long)(s.add - b.data() + 0xa00), (unsigned long long)(s.fin - b.data() + 0xa00));
 		b[s.add - b.data()] ^= 1; MvSites z = {}; CHECK(!find_sites(b.data(), b.size(), z), "changed game code is refused");
 	}
-	// 2. camera move: focus plane pinned, position restored, normal frames untouched
 	{
 		std::vector<uint8_t> v(0x4000); auto F = [&](int o) { return (float *)&v[o]; }; int *pos = (int *)&v[kOffPos];
 		const int home[3] = { -181434000, 166776000, 16353000 }; memcpy(pos, home, 12);
 		const float q[4] = { 0.02f, -0.03f, 0.9f, sqrtf(1 - 0.0004f - 0.0009f - 0.81f) }; memcpy(&v[kOffQuat], q, 16);
 		*F(kOffFov) = 15; *F(kOffAspect) = 16 / 9.f; F(kOffJitter)[0] = F(kOffJitter)[1] = 1;
-		g_enabled = g_gate = g_complete = g_photoSet = true; g_mv.on = true; g_mv.strength = 4.09f; g_mv.maxRadius = 80; g_mv.scale = 1;
+		g_enabled = g_gate = g_complete = g_photoSet = true; g_mv.on = true; g_mv.strength = 4.09f; g_mv.maxRadius = 80;
 		g_dofInfo = { 2.714f, 0.6857f, 8.64f, 2.0f / 1080, 0.25f }; g_dofAt = GetTickCount64();
 		pb_view_tramp = (void *)back_here;
 		CHECK(stub_check(v.data()) == 1 && !memcmp(pos, home, 12), "normal frame: untouched, registers kept");
@@ -91,9 +87,8 @@ int main(int argc, char **argv)
 		{
 			const int n = i < 8 ? 0 : i - 8; F(kOffJitter)[0] = -0.2f * (n % 5); F(kOffJitter)[1] = 0.2f * (n / 5);
 			regs &= stub_check(v.data()) == 1;
-			if (i == 20) { memcpy(pos, home, 12); F(kOffShift)[0] = F(kOffShift)[1] = 0; }     // the game writes fresh values
+			if (i == 20) { memcpy(pos, home, 12); F(kOffShift)[0] = F(kOffShift)[1] = 0; }
 			if (i == 20) regs &= stub_check(v.data()) == 1;
-			// project points on the optical axis at the focus distance and far away through the moved camera
 			const float x = q[0], y = q[1], z = q[2], w = q[3]; const double r[3] = { 1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w) }, u[3] = { 2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y) };
 			double a = 0, b = 0; for (int k = 0; k < 3; ++k) { const double d = (pos[k] - home[k]) / 131072.0; a += d * r[k]; b += d * u[k]; }
 			const double t = tan(7.5 * 0.01745329252), D = 2.714;
@@ -109,7 +104,6 @@ int main(int argc, char **argv)
 		F(kOffJitter)[0] = -0.8f; F(kOffJitter)[1] = 0.8f; stub_check(v.data()); g_mv.on = true; F(kOffJitter)[0] = F(kOffJitter)[1] = 0; g_dofAt = GetTickCount64(); stub_check(v.data()); CHECK(photo_running() && memcmp(pos, home, 12), "on again right after a photo without it");
 		F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); CHECK(!memcmp(pos, home, 12), "camera restored again");
 	}
-	// 2c. averaging as real light: 22 lens points, then 3 frames that show the finished average
 	{
 		std::vector<uint8_t> v(0x4000); auto F = [&](int o) { return (float *)&v[o]; }; int *pos = (int *)&v[kOffPos]; const int home[3] = { 1000, 2000, 3000 }; const float q[4] = { 0, 0, 0, 1 };
 		struct { const char *what; int warm; bool writes, runs; } cases[] = { { "8 warm-up frames", 8, true, true }, { "game leaves its values alone in the warm-up", 8, false, true }, { "3 warm-up frames", 3, true, true }, { "it cannot run", 8, true, false } };
@@ -131,10 +125,9 @@ int main(int argc, char **argv)
 		}
 		g_mv = keep; g_lightReady = false; g_lightFrames = 0; g_lit = false;
 	}
-	// 2b. autofocus: eyes, back of the head, body. The camera is at 0 and looks along +y, the game's focus is the straight line to the head bone
 	{
 		const float q[4] = { 0, 0, 0, 1 }; const int pos[3] = {}; MvSettings s; DofInfo d = { 2.714f, 0.6857f, 8.64f, 2.0f / 1080, 0.25f }; FocusOn on; float fov = 60;
-		auto stand = [&](int i, double x, double y, double z, double turn) {                                    // turn: degrees, 0 = looks at the camera
+		auto stand = [&](int i, double x, double y, double z, double turn) {
 			Body &b = s.bodies[i]; const double a = turn * 0.01745329252, fx = -sin(a), fy = -cos(a); if (i >= s.bodyNum) s.bodyNum = i + 1;
 			auto put = [&](double *p, double ahead, double side, double up) { p[0] = x + fx * ahead + fy * side; p[1] = y + fy * ahead - fx * side; p[2] = z + up; };
 			put(b.eye[0], 0.1, -0.033, 0.049); put(b.eye[1], 0.1, 0.033, 0.049); put(b.head, 0, 0, 0); put(b.ahead, 1, 0, 0);
@@ -157,7 +150,6 @@ int main(int argc, char **argv)
 		stand(0, 0, -2.7, 0, 0); d.focus = 6; CHECK(go() == 6 && on == kGameFocus, "target lost, nobody in the picture: the game's focus"); d.lost = false; s.bodyNum = 0; stand(0, 0, 2.7, 0, 0);
 		d.focus = 2.7f; s.eyeFocus = false; CHECK(go() == 2.7f, "switched off"); s.eyeFocus = true; s.autoFocus = false; CHECK(go() == 2.7f, "manual focus: kept");
 	}
-	// 3. averaging light
 	{
 		const int W = 3840, H = 2160; std::vector<uint8_t> src((size_t)W * H * 4); std::vector<float> acc((size_t)W * H * 4);
 		AccImage im = {}; im.data = acc.data(); im.rows = H; im.pitch = W * 16 > 65535 ? 0 : W * 16; AccEntry e = { &im, 0, 0, 0 }; Acc A = {}; A.entries = &e; A.num = 1; A.cap = 1;
@@ -169,7 +161,7 @@ int main(int argc, char **argv)
 			double tAdd = 0;
 			for (int n = 0; n < 25; ++n)
 			{
-				for (size_t i = 0; i < 4096; ++i) for (int c = 0; c < 4; ++c) src[i * 4 + c] = i < 256 ? (uint8_t)i : (n == 3 ? 255 : 40);   // 0..255 sharp ramp, then a light seen by 1 of 25 views
+				for (size_t i = 0; i < 4096; ++i) for (int c = 0; c < 4; ++c) src[i * 4 + c] = i < 256 ? (uint8_t)i : (n == 3 ? 255 : 40);
 				const auto t = clk::now(); h_AccAdd(&A, holder); tAdd += ms(t);
 			}
 			const auto t = clk::now(); h_AccFinish(&A, nullptr, nullptr, nullptr); const double tFin = ms(t);
@@ -179,7 +171,6 @@ int main(int argc, char **argv)
 		}
 		std::fill(acc.begin(), acc.end(), 0.f); e.count = 0; g_run = false; for (int n = 0; n < 25; ++n) h_AccAdd(&A, holder); h_AccFinish(&A, nullptr, nullptr, nullptr);
 		CHECK(fabs(acc[1200] * 255 - 40) < 0.01, "feature not running: the game's own averaging is used");
-		// a light that gets brighter during the photo (0.6 to 1.4, as measured in the game) must not give a ring
 		for (int real = 0; real < 2; ++real)
 		{
 			MvSettings t; t.gap = 0.5f; t.hdr = real; const int N = lens_points(t); double mid[2] = {}, rim[2] = {};
@@ -191,7 +182,6 @@ int main(int argc, char **argv)
 			}
 			const double q = mid[0] / mid[1] / (rim[0] / rim[1]); CHECK(q > 0.9 && q < 1.1, "a light that gets brighter during the photo, %d points: centre of its disc at %.2f of the rim (centre-out order: 0.61)", N, q);
 		}
-		// cat-eye: a far lamp near a corner and one in the middle; 25 frames, the lamp moves with the camera as in the game
 		{
 			std::fill(acc.begin(), acc.end(), 0.f); e.count = 0; g_run = true; g_mv.gain = 8; g_mv.fringe = 1; g_mv.discEdge = 0; g_mv.catEye = 1; g_photoAspect = 16 / 9.f;
 			const int R = 60, at[2][2] = { { 1920, 1080 }, { 3600, 200 } }; bool dir = true; double tAdd = 0;
@@ -214,7 +204,6 @@ int main(int argc, char **argv)
 			printf("      4K cost: add %.1f ms per frame, finish %.0f ms\n", tAdd / 25, tFin); g_mv.catEye = 0; g_mv.fringe = 0; g_run = false;
 		}
 	}
-	// 3c. averaged as real light already: the photo is made of the frames that show it, without what flickers in one of them
 	{
 		const int W = 3840, H = 2160; std::vector<uint8_t> src((size_t)W * H * 4); std::vector<float> acc((size_t)W * H * 4);
 		AccImage im = {}; im.data = acc.data(); im.rows = W * H / 4; im.pitch = 64; AccEntry e = { &im, 0, 0, 0 }; Acc A = {}; A.entries = &e; A.num = A.cap = 1;
@@ -231,7 +220,6 @@ int main(int argc, char **argv)
 		}
 		g_mv = {}; g_mv.hdr = false; g_run = g_lit = false; g_lightFrames = 0;
 	}
-	// 3b. sparks: white in one or two frames only. Light discs, which several frames see in every pixel, must stay as they are
 	{
 		const int W = 3840, H = 2160; std::vector<uint8_t> src((size_t)W * H * 4); std::vector<float> acc((size_t)W * H * 4), was;
 		AccImage im = {}; im.data = acc.data(); im.rows = W * H / 4; im.pitch = 64; AccEntry e = { &im, 0, 0, 0 }; Acc A = {}; A.entries = &e; A.num = A.cap = 1;
@@ -273,7 +261,6 @@ int main(int argc, char **argv)
 		}
 		g_mv = {}; g_run = false; CHECK(!g_top.px, "memory given back");
 	}
-	// 4. reading the DoF constants through real D3D12 calls
 	{
 		MH_Initialize(); g_mvReady = true; g_run = false; const bool ok = install_d3d12_hooks(); CHECK(ok, "D3D12 hooks");
 		ID3D12Device *dev = nullptr; auto create = (PFN_D3D12_CREATE_DEVICE)GetProcAddress(LoadLibraryW(L"d3d12.dll"), "D3D12CreateDevice"); create(nullptr, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), (void **)&dev);
@@ -302,7 +289,6 @@ int main(int argc, char **argv)
 		up->Unmap(0, nullptr); CHECK(g_uploads.size() == 1, "unmapped buffer forgotten"); up2->Release(); hh->Release(); up->Release(); CHECK(g_uploads.empty(), "freed buffers forgotten");
 		MH_DisableHook(MH_ALL_HOOKS);
 	}
-	// 5. both shader sets compile
 	{
 		FILE *f = fopen(argv[2], "rb"); std::string src; char b[8192]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0) src.append(b, n); fclose(f);
 		g_compile = (PFN_Compile)GetProcAddress(LoadLibraryW(L"d3dcompiler_47.dll"), "D3DCompile"); Settings st; st.strength = 4.09f; st.quality = 128; st.maxRadius = 80;

@@ -1,9 +1,6 @@
-"""Offline test of the 'keep a depth range sharp' warp for moving-camera photos: layered scene, 25 lens points.
-Prints errors against the ideal picture (range perfectly sharp, background blurred) and saves warp_sim.png"""
 import numpy as np, cv2, time, sys
 CHECK = int(sys.argv[1]) if len(sys.argv) > 1 else 1; cv2.setNumThreads(4)
-H, W = 300, 560; SS = 3; rng = np.random.default_rng(1); F = 2.62; S = .10; BINF = 75.0        # px at infinity (4K scale)
-# layers: (depth map function, colour, alpha) at 3x supersampling
+H, W = 300, 560; SS = 3; rng = np.random.default_rng(1); F = 2.62; S = .10; BINF = 75.0
 def blank(): return np.zeros((H*SS, W*SS, 3), np.float32), np.zeros((H*SS, W*SS), np.float32)
 def strands(n, x0, x1, th, col, seed):
     r = np.random.default_rng(seed); a = np.zeros((H*SS, W*SS), np.uint8)
@@ -15,13 +12,13 @@ bg = cv2.GaussianBlur(rng.random((H*SS, W*SS, 3)).astype(np.float32), (0, 0), 6*
 for _ in range(14): cv2.circle(bg, (int(rng.uniform(0, W*SS)), int(rng.uniform(0, H*SS))), 4*SS, tuple(map(float, rng.uniform(.5, 4, 3))), -1)
 L.append((8., bg, np.ones((H*SS, W*SS), np.float32)))
 face, fa = blank(); cv2.ellipse(fa, (200*SS, 150*SS), (110*SS, 130*SS), 0, 0, 360, 1, -1); yy, xx = np.mgrid[:H*SS, :W*SS]; tex = .35 + .12*np.sign(np.sin(xx/SS*.9)*np.sin(yy/SS*.9)); face[:] = np.stack([tex*.8, tex*.9, tex], 2)
-L.append(('slant', face, fa))                                                 # depth 2.55 .. 2.80 from left to right
+L.append(('slant', face, fa))
 L.append((2.70, *strands(30, 300, 420, 1.6, (.05, .06, .1), 2))); L.append((2.62, *strands(16, 260, 460, 1.2, (.2, .25, .5), 3)))
 dn = lambda a: cv2.resize(a, (W, H), interpolation=cv2.INTER_AREA)
 c_of = lambda z: 1 - F/z
 def depth_of(l, x): return np.full_like(x, l) if l != 'slant' else 2.55 + .25*np.clip((x/SS - 90)/220, 0, 1)
 def h(c, s): return np.where(c > s, (c - s)/(1 - s), np.where(c < -s, c + s, 0))
-def shot(sh, disp):          # sh = lens shift in px at infinity; disp(c) = displacement factor
+def shot(sh, disp):
     col = np.zeros((H*SS, W*SS, 3), np.float32); zb = np.full((H*SS, W*SS), 100., np.float32); X, Y = np.float32(xx), np.float32(yy)
     for z, t, a in L:
         zz = depth_of(z, X); d = np.float32(disp(c_of(zz)))*SS; mx, my = X - d*sh[0], Y - d*sh[1]
@@ -42,7 +39,7 @@ pts = [(np.sqrt((j+.5)/25)*np.cos(j*2.39996)*BINF, np.sqrt((j+.5)/25)*np.sin(j*2
 t0 = time.time(); lens, kept, ideal, holes = 0, 0, 0, []
 for p in pts:
     c, z = shot(p, lambda c: c); lens = lens + c/25; w, ho = warp(c, z, p, S); kept = kept + w/25; holes.append(ho); ideal = ideal + shot(p, lambda c: h(c, S))[0]/25
-if 'shader' in sys.argv:                      # the same frames through the real shader
+if 'shader' in sys.argv:
     import subprocess
     with open('build/zone_in.bin', 'wb') as f:
         f.write(np.int32([W, H, 25]).tobytes() + np.float32([F, S]).tobytes())

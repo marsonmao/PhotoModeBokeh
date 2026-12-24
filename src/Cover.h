@@ -1,23 +1,19 @@
-// Dark screen with a text while a Space photo moves the camera (the game shows every camera position, which looks like a shaking
-// camera). The game's own UI and CET stand still during a photo, so this is a plain Windows window of its own thread: on top of the
-// game, click-through, never active. It is not part of the game's picture, so it cannot end up in a photo.
-// Colour, darkness and fade-in match the game's "photo saved" screen (system_notification_screenshot_saved), measured in game.
 #pragma once
 
-static std::atomic<int> g_photoStep{ 0 };                                      // 0 = no photo, 1 = started, n + 1 = n frames averaged
+static std::atomic<int> g_photoStep{ 0 };
 static HANDLE g_coverWake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 static std::atomic<bool> g_coverStop{ false };
 static void photo_step(int n) { if (g_photoStep.exchange(n) != n && n <= 1) SetEvent(g_coverWake); }
 
 namespace cover
 {
-constexpr float kOpacity = 0.5f, kFade = 0.49f;                                // its fader is 0.7, but the game blends in linear light; on the screen that is 0.46 to 0.51. Fade in seconds
-constexpr BYTE kBack[3] = { 7, 8, 10 }, kText[3] = { 94, 246, 255 };          // r, g, b
+constexpr float kOpacity = 0.5f, kFade = 0.49f;
+constexpr BYTE kBack[3] = { 7, 8, 10 }, kText[3] = { 94, 246, 255 };
 static const wchar_t *kWords = L"Shaking...hold up";
 
 static HWND game_window()
 {
-	const HWND h = GetForegroundWindow(); DWORD pid = 0;                        // nothing to cover when the game is not in front
+	const HWND h = GetForegroundWindow(); DWORD pid = 0;
 	return h && GetWindowThreadProcessId(h, &pid) && pid == GetCurrentProcessId() ? h : nullptr;
 }
 static HWND open_window(const RECT &r)
@@ -32,12 +28,11 @@ static HWND open_window(const RECT &r)
 	const HBITMAP bmp = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, (void **)&px, nullptr, 0); bool ok = false;
 	if (dc && bmp && px)
 	{
-		// the text as white on black gives its coverage per pixel
 		const HGDIOBJ old = SelectObject(dc, bmp);
 		const HFONT font = CreateFontW(-(h * 40 / 1080), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Bahnschrift");
 		const HGDIOBJ oldFont = SelectObject(dc, font); SetTextColor(dc, RGB(255, 255, 255)); SetBkMode(dc, TRANSPARENT);
 		RECT t = { 0, 0, w, h }; DrawTextW(dc, kWords, -1, &t, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX); GdiFlush();
-		uint32_t table[256];                                                    // coverage -> premultiplied colour
+		uint32_t table[256];
 		for (int c = 0; c < 256; ++c)
 		{
 			const float k = c / 255.0f, al = kOpacity * (1 - k) + k; BYTE o[3];
@@ -56,7 +51,6 @@ static HWND open_window(const RECT &r)
 	ShowWindow(win, SW_SHOWNOACTIVATE);
 	return win;
 }
-// one photo: fades in, waits, fades out
 static void show(ULONGLONG maxStill = 15000)
 {
 	const HWND game = game_window(); RECT r;
@@ -69,7 +63,7 @@ static void show(ULONGLONG maxStill = 15000)
 		MSG m; while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
 		const ULONGLONG now = GetTickCount64(); const float dt = (now - last) / 1000.0f; last = now;
 		if (g_photoStep != step) { step = g_photoStep; at = now; }
-		const bool on = step > 0 && now - at < maxStill && GetForegroundWindow() == game;     // without a new frame for long: never stay stuck
+		const bool on = step > 0 && now - at < maxStill && GetForegroundWindow() == game;
 		shown += (on ? dt : -dt) / kFade; if (shown > 1) shown = 1;
 		if (shown <= 0 && !on) break;
 		const BYTE a = (BYTE)lroundf(255 * (shown < 0 ? 0 : shown));

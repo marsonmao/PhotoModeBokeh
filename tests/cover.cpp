@@ -1,4 +1,3 @@
-// The dark screen of a photo, on a stand-in game window: comes, covers, goes, does not take the focus, never stays stuck
 #include "../src/PhotoBokeh.cpp"
 static int bad = 0;
 static void check(bool ok, const char *w) { printf("%s  %s\n", ok ? "ok  " : "FAIL", w); bad += !ok; }
@@ -6,7 +5,6 @@ static HWND find() { return FindWindowW(L"PhotoModeBokehCover", nullptr); }
 static void pump(int ms) { const ULONGLONG t = GetTickCount64(); while (GetTickCount64() - t < (ULONGLONG)ms) { MSG m; while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m); Sleep(5); } }
 int main()
 {
-	// front = false: another program is in front (a test run in the background): then the cover must not come at all
 	WNDCLASSEXW wc = { sizeof wc }; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"pb_test_game"; wc.hbrBackground = (HBRUSH)GetStockObject(WHITE_BRUSH); RegisterClassExW(&wc);
 	const HWND game = CreateWindowExW(0, wc.lpszClassName, L"cover test", WS_POPUP | WS_VISIBLE, 40, 40, 960, 540, nullptr, nullptr, wc.hInstance, nullptr); SetForegroundWindow(game); pump(200);
 	const bool front = GetForegroundWindow() == game; cover::start(); photo_step(1); pump(300);

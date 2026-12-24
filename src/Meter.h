@@ -1,16 +1,6 @@
-// Keeps the picture's brightness independent of the blur.
-//
-// The game sets its exposure from the average (of the logarithm) of the picture after depth of field. A strong blur spreads the
-// lights over the dark parts, which raises that average: everything, V too, became up to half as bright. So the game measures the
-// sharp picture instead, and no blur setting changes the exposure:
-//  1. Before the blur is put into the picture, the sharp scene is drawn into a small picture of our own (kMeterW x kMeterH).
-//  2. The game's first exposure pass (a 256 x 256 map of brightness) runs with the same code, but reads that small picture.
-//     It keeps all of the game's own inputs, so its descriptors and resources are not touched: our pipeline has the game's root
-//     signature plus one buffer.
-// When anything is missing or unexpected, the game's own pass runs as always.
 #pragma once
 
-constexpr UINT kMeterW = 960, kMeterH = 540, kMeterPitch = kMeterW * 8;        // pitch: a multiple of 256
+constexpr UINT kMeterW = 960, kMeterH = 540, kMeterPitch = kMeterW * 8;
 static const char *kMeterHash = "5e8aceca7cd4";
 static const char *kMeterShader = R"(
 #define W 960
@@ -18,10 +8,10 @@ static const char *kMeterShader = R"(
 #ifdef DRAW
 Texture2D<float4> scene : register(t2);
 float4 vs(uint id : SV_VertexID) : SV_Position { const float2 p[3] = { float2(-1, 3), float2(3, -1), float2(-1, -1) }; return float4(p[id % 3], 0.5, 1); }
-float4 ps(float4 pos : SV_Position) : SV_Target                 // the viewport stays the game's: only its corner lies on our small picture
+float4 ps(float4 pos : SV_Position) : SV_Target
 {
 	uint2 s; scene.GetDimensions(s.x, s.y); const int2 m = int2(s) - 1, p = int2(pos.xy / float2(W, H) * s);
-	float3 c = 0; for (int k = -1; k <= 1; ++k) c += scene.Load(int3(clamp(p + int2(2, 1) * k, 0, m), 0)).rgb;      // the 3 places the game reads
+	float3 c = 0; for (int k = -1; k <= 1; ++k) c += scene.Load(int3(clamp(p + int2(2, 1) * k, 0, m), 0)).rgb;
 	return float4(min(c / 3, 65000), 1);
 }
 #else
@@ -48,14 +38,13 @@ struct Meter
 	std::atomic<ID3D12PipelineState *> orig{ nullptr }, twin{ nullptr }; ID3D12RootSignature *rootSig = nullptr, *ours = nullptr; UINT nodeMask = 0, extra = 0;
 	std::atomic<ID3D12PipelineState *> draw[kNumTargets]{}; ID3D12PipelineState *drawFor[kNumTargets] = {};
 	ID3D12Resource *pic = nullptr; std::atomic<ID3D12Resource *> buf{ nullptr }; ID3D12DescriptorHeap *heap = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE rtv = {};
-	std::atomic<unsigned> age{ 1000 };                                              // exposure passes since the last sharp picture
+	std::atomic<unsigned> age{ 1000 };
 	std::atomic<bool> on{ true }, broken{ false }, said{ false };
 	uint32_t gen = 1, built = 0;
 };
 static Meter g_meter;
 static bool meter_wanted() { return g_meter.twin.load(std::memory_order_relaxed) && g_meter.on.load(std::memory_order_relaxed) && active(); }
 
-// ---- the game's root signatures, as they were made
 static std::mutex g_sigMx; static std::map<ID3D12RootSignature *, std::vector<uint8_t>> g_sigs;
 static HRESULT (STDMETHODCALLTYPE *o_CreateSig)(ID3D12Device *, UINT, const void *, SIZE_T, REFIID, void **) = nullptr;
 static HRESULT STDMETHODCALLTYPE h_CreateSig(ID3D12Device *d, UINT node, const void *blob, SIZE_T n, REFIID riid, void **pp)
@@ -65,18 +54,16 @@ static HRESULT STDMETHODCALLTYPE h_CreateSig(ID3D12Device *d, UINT node, const v
 	return hr;
 }
 
-// a compute pipeline of the game was made: is it the exposure pass?
 static void meter_see(const D3D12_SHADER_BYTECODE &cs, ID3D12PipelineState *pso, ID3D12RootSignature *rs, UINT nodeMask)
 {
 	const uint8_t *p = (const uint8_t *)cs.pShaderBytecode; if (!p || cs.BytecodeLength < 20 || !pso || !rs) return;
 	char h[13]; for (int i = 0; i < 6; ++i) snprintf(h + 2 * i, 3, "%02x", p[4 + i]);
 	if (memcmp(p, "DXBC", 4) || memcmp(h, kMeterHash, 12)) return;
 	std::lock_guard<std::mutex> lk(g_slotMx);
-	pso->AddRef(); rs->AddRef(); g_meter.orig = pso; g_meter.rootSig = rs; g_meter.nodeMask = nodeMask; g_meter.twin = nullptr; g_meter.gen++;     // the few old ones are kept: a list may still use them
+	pso->AddRef(); rs->AddRef(); g_meter.orig = pso; g_meter.rootSig = rs; g_meter.nodeMask = nodeMask; g_meter.twin = nullptr; g_meter.gen++;
 	logf("found the exposure pass: pipeline %p", (void *)pso);
 }
 
-// the game's root signature plus one buffer (t0, space77)
 static ID3D12RootSignature *meter_signature(ID3D12Device *dev, ID3D12RootSignature *game, UINT node, UINT &extra)
 {
 	std::vector<uint8_t> blob; { std::lock_guard<std::mutex> lk(g_sigMx); auto it = g_sigs.find(game); if (it != g_sigs.end()) blob = it->second; }
@@ -99,7 +86,6 @@ static ID3D12RootSignature *meter_signature(ID3D12Device *dev, ID3D12RootSignatu
 	if (out) out->Release(); if (de) de->Release(); return rs;
 }
 
-// makes what is missing (worker thread); cheap when there is nothing to do
 template <class C> static void meter_build(ID3D12Device *dev, C compile)
 {
 	Meter &m = g_meter; if (!m.on || m.broken || !m.orig.load()) return;
@@ -146,13 +132,12 @@ template <class C> static void meter_build(ID3D12Device *dev, C compile)
 	}
 }
 
-// draws the sharp scene into our picture; the composite's inputs are bound, its pipeline is `whole`
 static void meter_draw(ID3D12GraphicsCommandList *cl, int t, ID3D12PipelineState *whole, UINT vc, UINT ic, UINT sv, UINT si)
 {
 	Meter &m = g_meter; ID3D12PipelineState *q = m.draw[t].load(std::memory_order_acquire); if (!q || m.drawFor[t] != g_slots[t].orig.load() || tl_rt.cl != cl || !tl_rt.rtv || tl_rt.pass) return;
 	{
 		std::lock_guard<std::mutex> lk(g_rtvMx); auto it = g_rtvs.find(tl_rt.rtv); if (it == g_rtvs.end()) return;
-		const D3D12_RESOURCE_DESC d = it->second->GetDesc(); if (d.Width < kMeterW || d.Height < kMeterH) return;       // the viewport would not cover our picture
+		const D3D12_RESOURCE_DESC d = it->second->GetDesc(); if (d.Width < kMeterW || d.Height < kMeterH) return;
 	}
 	auto turn = [&](D3D12_RESOURCE_STATES pa, D3D12_RESOURCE_STATES pb, D3D12_RESOURCE_STATES ba, D3D12_RESOURCE_STATES bb) {
 		D3D12_RESOURCE_BARRIER b[2] = {}; b[0].Transition = { m.pic, 0, pa, pb }; b[1].Transition = { m.buf.load(), 0, ba, bb }; cl->ResourceBarrier(2, b); };
@@ -164,7 +149,6 @@ static void meter_draw(ID3D12GraphicsCommandList *cl, int t, ID3D12PipelineState
 	m.age.store(0, std::memory_order_release);
 }
 
-// runs the exposure pass on the sharp picture; false = nothing was done
 static bool meter_dispatch(ID3D12GraphicsCommandList *cl, UINT x, UINT y, UINT z)
 {
 	Meter &m = g_meter; if (m.age.fetch_add(1) >= 4 || !meter_wanted()) return false;

@@ -1,19 +1,7 @@
-// Averages the frames of a photo as light, inside the blur's last pass, before the game limits the picture to white.
-//
-// Rules (tests/foreground.cpp checks them):
-//  - Blurred light, in front of and behind the focus, is averaged as real light: the same disc as in the live view, no guess.
-//  - Sharp things and the edges in front of blurred light are averaged as they look on screen (bright values count less), so a
-//    single odd frame can change a pixel by 1/22 of white at most, and edges are smooth.
-//  - Behind a sharp edge (hair) the blurred light is known in every frame, not only in those that see it through a gap.
-//  - Light that only one lens point saw, here and close by, is a spark of the game's ray tracing: it counts up to twice the next
-//    brightest frame. (Without this, one frame's spark makes a disc of its own, as its light is averaged at full brightness.)
-//  - What is the same in all frames stays exactly as it is.
 #pragma once
 
-// One pixel, as the shader below does it (used by the tests).
 struct LightSum
 {
-	// a blurred layer: all frames but the brightest, the brightest, and how bright the next one is
 	struct Layer
 	{
 		float rest[3] = {}, restW = 0, most[3] = {}, mostW = 0, next = 0;
@@ -30,9 +18,8 @@ struct LightSum
 		}
 	} back, front;
 	float sharp[3] = {}, openW = 0, open = 0, share = 0, all = 0, frontA = 0;
-	static inline float gain = 0, from = 1; static constexpr float cap = 4;      // the live view's highlight boost, for the foreground; the background brings its own (LIGHT in the shader)
+	static inline float gain = 0, from = 1; static constexpr float cap = 4;
 	static float top(const float *c) { return fmaxf(c[0], fmaxf(c[1], fmaxf(c[2], 0))); }
-	// layers of one frame: blurred background, sharp picture, foreground (already times its share), shares (background, foreground, how much the background light counts); w = what the frame counts
 	void add(const float *b, const float *s, const float *f, const float *m, float w)
 	{
 		const float o = 1 - m[1], q = o * (1 - m[0]) / (1 + top(s)), i = 1 / fmaxf(m[1], 1e-3f);
@@ -40,7 +27,6 @@ struct LightSum
 		back.add(b, w * o * m[2]); front.add(c1, w * h * m[1]); for (int c = 0; c < 3; ++c) sharp[c] += s[c] * q;
 		frontA += m[1] * w; openW += w * o; open += o; share += o * m[0]; all += w;
 	}
-	// aroundB/F: the brightest `next` of the pixels around, see light_near
 	void get(float *o, float aroundB = 1e30f, float aroundF = 1e30f) const
 	{
 		float x[3] = {}, b[3]; const float n = 1 / fmaxf(open, 1e-4f);
@@ -50,7 +36,7 @@ struct LightSum
 		for (int c = 0; c < 3; ++c) o[c] = x[c] * k + b[c] * frontA / all;
 	}
 };
-constexpr float kReach = 0.2f;     // how far a pixel looks around, as a part of the blur radius at infinity: the rim of a disc that only one lens point reaches is narrower
+constexpr float kReach = 0.2f;
 static void light_near(const LightSum *l, int W, int H, int x, int y, float reach, float *o)
 {
 	o[0] = l[y * W + x].back.next; o[1] = l[y * W + x].front.next;
@@ -61,10 +47,6 @@ static void light_near(const LightSum *l, int W, int H, int x, int y, float reac
 	}
 }
 
-// ---------------------------------------------------------------- the same on the graphics card
-// The composite pass is drawn once per layer. Each time its render target is copied to a buffer and a compute shader adds it to the sums;
-// the average so far goes back into the render target, so the game finishes the averaged light like any other frame. Only root
-// buffers are used: the game's descriptor heaps stay in place, and its compute root arguments are put back afterwards.
 static const char *kLightShader = R"(
 cbuffer C : register(b0) { uint W, H, Pitch, Fmt, Mode, First, GridAt; float Gain, From, Reach; };
 RWByteAddressBuffer pic : register(u0);
@@ -84,7 +66,6 @@ float Weight(uint2 p)
 	const float2 g = (float2(p) + 0.5) / float2(W, H) * float2(64, 36); const uint2 i = (uint2)g; const float2 f = g - i; const uint a = GridAt + (i.y * 65 + i.x) * 4;
 	const float2 u = asfloat(grid.Load2(a)), v = asfloat(grid.Load2(a + 65 * 4)); return lerp(lerp(u.x, u.y, f.x), lerp(v.x, v.y, f.x), f.y);
 }
-// a frame's light goes to the sum at `at`, except for the brightest one, which stays apart at `at2`; returns the next brightest
 float Add(uint at, uint at2, float3 c, float k, float next, bool front)
 {
 	const float4 v = float4(c * k, k) / 25, old = Un(sum.Load2(at2)); const float t = Top(v.rgb), o = Top(old.rgb); const bool most = t > o;
@@ -98,7 +79,7 @@ float Part(float4 most, float next) { return Reach > 0 ? clamp(2 * next / max(To
 {
 	const uint2 p = id.xy; if (p.x >= W || p.y >= H) return;
 	const uint a = (p.y * W + p.x) * 56; const float n = 1.0 / 25;
-	if (Mode == 0)                                          // shares of this frame: background, foreground, how much its background light counts
+	if (Mode == 0)
 	{
 		const float3 v = Get(p); const uint3 q = (uint3)(saturate(float3(v.xy, sqrt(v.z / 64))) * float3(2047, 2047, 1023) + 0.5); sum.Store(a + 28, q.x | q.y << 11 | q.z << 22);
 		if (First) { sum.Store4(a, 0); sum.Store3(a + 16, 0); sum.Store4(a + 32, 0); sum.Store2(a + 48, 0); } return;
@@ -145,7 +126,6 @@ static std::mutex g_lightMx;
 using PFN_Draw = void(STDMETHODCALLTYPE *)(ID3D12GraphicsCommandList *, UINT, UINT, UINT, UINT);
 static PFN_Draw o_Draw = nullptr;
 
-// ---- which picture a command list draws into
 static std::mutex g_rtvMx; static std::map<SIZE_T, ID3D12Resource *> g_rtvs;
 static void (STDMETHODCALLTYPE *o_CreateRtv)(ID3D12Device *, ID3D12Resource *, const D3D12_RENDER_TARGET_VIEW_DESC *, D3D12_CPU_DESCRIPTOR_HANDLE) = nullptr;
 static void STDMETHODCALLTYPE h_CreateRtv(ID3D12Device *d, ID3D12Resource *r, const D3D12_RENDER_TARGET_VIEW_DESC *v, D3D12_CPU_DESCRIPTOR_HANDLE h)
@@ -192,11 +172,10 @@ static void STDMETHODCALLTYPE h_BeginPass(ID3D12GraphicsCommandList4 *cl, UINT n
 	tl_rt = { cl, n && r ? r[0].cpuDescriptor.ptr : 0, true }; o_BeginPass(cl, n, r, ds, f);
 }
 
-// ---- the game's compute root arguments, noted while a photo is taken or the exposure pass is ours (Meter.h)
 static std::atomic<bool> g_noteArgs{ false };
 static bool noting() { return g_noteArgs.load(std::memory_order_relaxed) || photo_running(); }
-struct RootArgs { std::atomic<ID3D12GraphicsCommandList *> cl; bool fresh; ID3D12RootSignature *rs; struct Arg { uint8_t kind, num; UINT64 v; uint32_t c[16]; } a[24]; };   // kind: 1 table, 2 constants, 3 CBV, 4 SRV, 5 UAV, 9 too long
-static RootArgs g_args[1024];               // by command list; a list is only ever recorded by one thread at a time
+struct RootArgs { std::atomic<ID3D12GraphicsCommandList *> cl; bool fresh; ID3D12RootSignature *rs; struct Arg { uint8_t kind, num; UINT64 v; uint32_t c[16]; } a[24]; };
+static RootArgs g_args[1024];
 static RootArgs *args_of(ID3D12GraphicsCommandList *cl, bool make)
 {
 	for (size_t i = ((size_t)cl >> 4) * 2654435761u >> 7, k = 0; k < 64; ++i, ++k)
@@ -231,7 +210,6 @@ static HRESULT STDMETHODCALLTYPE h_Reset(ID3D12GraphicsCommandList *cl, ID3D12Co
 	return o_Reset(cl, a, p);
 }
 
-// binds them again
 static void put_args(ID3D12GraphicsCommandList *cl, const RootArgs &r)
 {
 	for (UINT i = 0; i < 24; ++i)
@@ -241,7 +219,6 @@ static void put_args(ID3D12GraphicsCommandList *cl, const RootArgs &r)
 	}
 }
 
-// ---- building it (worker thread)
 static bool light_build2(ID3D12Device *dev, HRESULT(WINAPI *compile)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob **, ID3DBlob **))
 {
 	if (g_light.cs.load()) return true;
@@ -266,7 +243,6 @@ static ID3D12Resource *light_buffer(ID3D12Device *dev, UINT64 size, bool upload)
 	D3D12_RESOURCE_DESC d = {}; d.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; d.Width = size; d.Height = d.DepthOrArraySize = d.MipLevels = 1; d.SampleDesc.Count = 1; d.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR; if (!upload) d.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
 	ID3D12Resource *r = nullptr; dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, upload ? D3D12_RESOURCE_STATE_GENERIC_READ : D3D12_RESOURCE_STATE_COMMON, nullptr, __uuidof(ID3D12Resource), (void **)&r); return r;
 }
-// frees the memory (about 510 MB for a 4K photo) some seconds after a photo; worker thread
 static void light_idle()
 {
 	std::lock_guard<std::mutex> lk(g_lightMx); const ULONGLONG u = g_light.used.load(); if (!u || photo_running() || GetTickCount64() - u < 10000) return;
@@ -275,7 +251,7 @@ static void light_idle()
 }
 
 constexpr int kGridBytes = 65 * 37 * 4;
-static void light_grids(const MvSettings &s, uint8_t *to)      // what each frame counts, over the picture (cat-eye)
+static void light_grids(const MvSettings &s, uint8_t *to)
 {
 	static CatGrid g; static const uint8_t *at = nullptr; static float is[8];
 	const float now[8] = { s.gap, (float)s.blades, s.bladeRot, s.anamorphic, s.discEdge, s.fringe, s.catEye, 1 }; if (at == to && !memcmp(is, now, sizeof is)) return;
@@ -287,7 +263,6 @@ static void light_grids(const MvSettings &s, uint8_t *to)      // what each fram
 	}
 }
 
-// Draws the composite layer by layer and adds them up. part = the pipelines for the layers, whole = the normal one (bound now). false = nothing was done
 static bool light_draw(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *const part[4], ID3D12PipelineState *whole, DXGI_FORMAT fmt, void (STDMETHODCALLTYPE *setPso)(ID3D12GraphicsCommandList *, ID3D12PipelineState *), UINT vc, UINT ic, UINT sv, UINT si)
 {
 	std::lock_guard<std::mutex> lk(g_lightMx);
@@ -308,7 +283,7 @@ static bool light_draw(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *const
 	if (g_light.picSize != ps || g_light.sumSize != ss || !g_light.grid)
 	{
 		if (n > 0) return fail("picture size changed");
-		for (ID3D12Resource **r : { &g_light.pic, &g_light.sum, &g_light.grid }) { if (*r) (*r)->Release(); *r = nullptr; }     // last used by a photo that is long done
+		for (ID3D12Resource **r : { &g_light.pic, &g_light.sum, &g_light.grid }) { if (*r) (*r)->Release(); *r = nullptr; }
 		g_light.pic = light_buffer(dev, ps, false); g_light.sum = light_buffer(dev, ss, false); g_light.grid = light_buffer(dev, kGridBytes * kFrames, true); g_light.picSize = ps; g_light.sumSize = ss;
 		if (!g_light.pic || !g_light.sum || !g_light.grid || FAILED(g_light.grid->Map(0, nullptr, (void **)&g_light.gridCpu))) { g_light.picSize = 0; return fail("no memory"); }
 	}
@@ -319,14 +294,14 @@ static bool light_draw(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *const
 		D3D12_RESOURCE_BARRIER b[3] = {}; UINT k = 0; for (auto &[r, x, y] : l) { if (x == y) { b[k].Type = D3D12_RESOURCE_BARRIER_TYPE_UAV; b[k].UAV.pResource = r; } else b[k].Transition = { r, 0, x, y }; ++k; } cl->ResourceBarrier(k, b); };
 	const auto RT = D3D12_RESOURCE_STATE_RENDER_TARGET, SRC = D3D12_RESOURCE_STATE_COPY_SOURCE, DST = D3D12_RESOURCE_STATE_COPY_DEST, UA = D3D12_RESOURCE_STATE_UNORDERED_ACCESS, COM = D3D12_RESOURCE_STATE_COMMON;
 	D3D12_TEXTURE_COPY_LOCATION tex = {}, buf = {}; tex.pResource = rt; tex.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; buf.pResource = g_light.pic; buf.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT; buf.PlacedFootprint.Footprint = { fmt, W, H, 1, pitch };
-	const bool again = n > 0 && (n == g_light.last || n == kShow);   // only show the average (also when the same frame comes twice)
+	const bool again = n > 0 && (n == g_light.last || n == kShow);
 	turn({ { g_light.pic, COM, DST }, { g_light.sum, COM, UA } });
 	const float reach = s.calm && n == kShow ? kReach * 0.5f * H * lens_texels(s, dof) * dof.ndcPerTexel : 0;
-	uint32_t c[10] = { W, H, pitch, (uint32_t)fmt, 0, n == 0, (uint32_t)((n < kFrames ? n : 0) * kGridBytes) }; memcpy(c + 7, &s.boost, 8); memcpy(c + 9, &reach, 4);
+	uint32_t c[10] = { W, H, pitch, (uint32_t)fmt, 0, n == 0, (uint32_t)((n < kFrames ? n : 0) * kGridBytes) }; const float light[3] = { s.boost, s.boostFrom, reach }; memcpy(c + 7, light, sizeof light);
 	auto bind = [&](uint32_t mode) {
 		setPso(cl, g_light.cs.load()); o_RootSig(cl, g_light.rs); o_Consts(cl, 0, 10, c, 0); o_Const(cl, 0, mode, 4);
 		o_RootBuf[2](cl, 1, g_light.pic->GetGPUVirtualAddress()); o_RootBuf[2](cl, 2, g_light.sum->GetGPUVirtualAddress()); o_RootBuf[1](cl, 3, g_light.grid->GetGPUVirtualAddress()); };
-	static const int order[4] = { 3, 0, 1, 2 };                      // shares first
+	static const int order[4] = { 3, 0, 1, 2 };
 	if (!again)
 		for (int k = 0; k < 4; ++k)
 		{

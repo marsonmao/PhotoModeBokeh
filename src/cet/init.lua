@@ -1,27 +1,23 @@
--- Photo Mode Bokeh: CET panel. Writes settings.json, which the RED4ext plugin (PhotoBokeh.dll) watches and
--- applies live. Open the CET overlay in Photo Mode to tweak.
-
 local DEFAULTS = {
     enabled = true,
-    strength = 4.0,             -- blur size relative to vanilla
-    max_radius = 80,            -- cap, half-res pixels
-    blades = 0,                 -- 0 = round, 5..9 = polygon
-    blade_rotation = 0,         -- degrees
-    highlight_gain = 8.0,       -- extra weight for bright pixels (punchier light discs)
-    highlight_threshold = 0.2,  -- brightness where the boost starts
-    quality = 128,              -- samples per pixel
-    smooth = true,              -- solid discs (fills the gaps between samples)
-    clean_edges = true,         -- sharp pixels never leak into the background blur (no ghost halo)
-    cat_eye = 0.0,              -- 0..1, discs squash towards the frame corners
-    anamorphic = 0.0,           -- 0..1, tall oval discs
-    disc_edge = 0.0,            -- -1 soft rim .. 0 even .. 1 bright rim
-    fringe = 0.0,               -- 0..1, colour fringe on the discs
-    sharp_depth = 20,           -- percent of the focus distance that stays fully sharp on each side at aperture 16; aperture scales it
-    moving_camera = true,       -- Space photos: real lens blur from 22 places on the lens
-    eye_focus = true,           -- autofocus goes to the nearest eye
+    strength = 4.0,
+    max_radius = 80,
+    blades = 0,
+    blade_rotation = 0,
+    highlight_gain = 8.0,
+    highlight_threshold = 0.2,
+    quality = 128,
+    smooth = true,
+    clean_edges = true,
+    cat_eye = 0.0,
+    anamorphic = 0.0,
+    disc_edge = 0.0,
+    fringe = 0.0,
+    sharp_depth = 20,
+    moving_camera = true,
+    eye_focus = true,
 }
 
--- what the plugin reports in status.json: text, colour. Short, so the panel keeps its width
 local GOOD, BUSY, NOTE = { 0.55, 0.85, 0.55 }, { 1.0, 0.85, 0.35 }, { 1.0, 0.65, 0.35 }
 local STATES = {
     ready       = { "Ready", GOOD },
@@ -35,7 +31,6 @@ local STATES = {
     stopped     = { "Plugin not running: is RED4ext installed?", NOTE },
 }
 
--- looks only: focus and quality stay as they are
 local LOOK_KEYS = { "strength", "max_radius", "blades", "blade_rotation", "highlight_gain", "highlight_threshold",
                     "cat_eye", "anamorphic", "disc_edge", "fringe" }
 local PRESETS = {
@@ -53,20 +48,18 @@ local PRESETS = {
 local S = {}
 local overlayOpen = false
 local dirty, lastSave = false, 0
-local before = nil                      -- your own settings from before the last preset or reset, for Undo
+local before = nil
 local status, lastStatusRead = {}, -10
-local focusView = false                 -- tints what is in focus, only while the overlay is open (never in a photo)
-local photoMode = false                 -- the plugin replaces the blur only while Photo Mode is open
+local focusView = false
+local photoMode = false
 local lastModeCheck = -10
-local panelY = 0                        -- top edge of the panel
-local autofocus = true                  -- Photo Mode's own autofocus switch
+local panelY = 0
+local autofocus = true
 
--- Where the photo characters are, for the focus. The game has no eye position, but it has a slot on the
--- head bone; the eyes sit at a fixed place on it.
-local characters = {}                   -- Photo Mode components seen since Photo Mode opened
-local bodies, lastBodies = {}, -10      -- world positions, x y z x y z ..., 14 points per character (struct Body in the plugin)
+local characters = {}
+local bodies, lastBodies = {}, -10
 local PARTS = { "Chest", "Hips", "RightHand", "LeftHand", "RightForeArm", "LeftForeArm", "RightLeg", "LeftLeg", "RightFoot", "LeftFoot" }
-local EYE = { x = 0.049, y = -0.100, z = 0.033 }   -- metres on the slot's axes: x = up, y = back of the head, z = sideways
+local EYE = { x = 0.049, y = -0.100, z = 0.033 }
 
 local SHAPES = { "Round", "5 blades", "6 blades", "7 blades", "8 blades", "9 blades" }
 local SHAPE_VALUE = { 0, 5, 6, 7, 8, 9 }
@@ -87,9 +80,9 @@ local function load()
         f:close()
         if ok and type(data) == "table" then
             for k, v in pairs(data) do
-                if DEFAULTS[k] == nil or type(v) == type(DEFAULTS[k]) then S[k] = v end   -- unknown keys kept (test switches)
+                if DEFAULTS[k] == nil or type(v) == type(DEFAULTS[k]) then S[k] = v end
             end
-            S.photo_mode, S.focus_view, S.eyes, S.bodies, S.autofocus = nil, nil, nil, nil, nil   -- live state, never restored
+            S.photo_mode, S.focus_view, S.eyes, S.bodies, S.autofocus = nil, nil, nil, nil, nil
         end
     end
 end
@@ -122,7 +115,6 @@ local function isActive(p)
     for _, k in ipairs(LOOK_KEYS) do if math.abs(S[k] - presetValue(p, k)) > 0.001 then return false end end
     return true
 end
--- an unchanged preset is not worth keeping: clicking through the presets must not push your own look out
 local function remember(always)
     for _, p in ipairs(PRESETS) do if isActive(p) and not always then return end end
     before = {}
@@ -134,12 +126,10 @@ local function indexOf(list, value)
     return 1
 end
 
--- Photo Mode's own focus distance slider: the game stops it at 1 m, but its focus works closer than that
 local FOCUS_ATTRIBUTE = 3
 local FOCUS_MIN = 0.1
-local focusItem = nil                   -- the slider's menu row while Photo Mode is open
+local focusItem = nil
 
--- the game hides the focus distance row while its autofocus is on
 local function readAutofocus()
     local on = true
     if focusItem then
@@ -172,7 +162,7 @@ local function readBodies()
             local hips = slot("Hips") or p
             for _, name in ipairs(PARTS) do
                 local foot = name:match("^(%a+)Leg$")
-                if foot then      -- no slot at the knee: halfway between hips and foot
+                if foot then
                     local e = slot(foot .. "Foot") or hips
                     add({ x = (hips.x + e.x) / 2, y = (hips.y + e.y) / 2, z = (hips.z + e.z) / 2 })
                 else add(slot(name) or hips) end
@@ -188,7 +178,7 @@ end
 
 registerForEvent("onInit", function()
     load()
-    save()   -- writes defaults on first run; the plugin picks the file up
+    save()
 
     ObserveAfter("PhotoModePlayerEntityComponent", "SetupInventory", function(component)
         for _, c in ipairs(characters) do if c == component then return end end
@@ -205,7 +195,6 @@ registerForEvent("onInit", function()
         end)
 end)
 
--- the game moves that slider 1 cm per frame, so 8 m to 0.5 m takes 25 s: after a second of holding, speed up
 local function speedUpFocus(dt)
     local dir = focusItem.inputDirection
     if dir == 0 or focusItem.inputHoldTime < 1.0 then return end
@@ -237,7 +226,6 @@ registerForEvent("onUpdate", function(dt)
     if dirty and os.clock() - lastSave > 0.03 then save() end
 end)
 
--- only in Photo Mode: elsewhere nothing would show that a key changed something
 local function hotkey(id, text, change)
     registerHotkey(id, text, function() if photoMode then change(); save() end end)
 end
@@ -249,14 +237,12 @@ local function changed(c) if c then dirty = true end end
 
 local function hovered() return ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled) end
 
--- grey "(?)" after the previous control; hovering it shows a short hint
 local function help(text)
     ImGui.SameLine()
     ImGui.TextDisabled("(?)")
     if hovered() then ImGui.SetTooltip(text) end
 end
 
--- [<] slider [>] Label (?)  : the arrows nudge the value by `step`, again and again while held; the slider still drags
 local function stepper(label, value, lo, hi, step, fmt, isInt, hint)
     local id = "##" .. label
     local nudged, c, v = false, false, value
@@ -276,7 +262,7 @@ local function stepper(label, value, lo, hi, step, fmt, isInt, hint)
     ImGui.SameLine()
     ImGui.Text(label)
     help(hint)
-    if nudged then v = math.floor(v / step + 0.5) * step end   -- land on clean steps
+    if nudged then v = math.floor(v / step + 0.5) * step end
     if nudged or c then
         v = math.min(hi, math.max(lo, v))
         dirty = true
@@ -285,7 +271,7 @@ local function stepper(label, value, lo, hi, step, fmt, isInt, hint)
 end
 
 local function combo(label, value, names, values, hint)
-    ImGui.PushItemWidth(ImGui.GetFontSize() * 10.85 + 2 * ImGui.GetFrameHeight())   -- as wide as a slider with its arrows
+    ImGui.PushItemWidth(ImGui.GetFontSize() * 10.85 + 2 * ImGui.GetFrameHeight())
     local index, c = ImGui.Combo(label, indexOf(values, value) - 1, names, #names)
     ImGui.PopItemWidth()
     changed(c); help(hint)
@@ -317,7 +303,6 @@ registerForEvent("onDraw", function()
     if not overlayOpen then return end
     if os.clock() - lastStatusRead > 0.1 then readStatus(); lastStatusRead = os.clock() end
 
-    -- as tall as its contents, but it ends above CET's bar at the bottom of the screen and scrolls from there
     local _, screen = GetDisplayResolution()
     ImGui.SetNextWindowSizeConstraints(0, 0, 10000, math.max(screen * 0.3, screen * 0.93 - panelY))
     if ImGui.Begin("Photo Mode Bokeh", ImGuiWindowFlags.AlwaysAutoResize) then
@@ -330,7 +315,6 @@ registerForEvent("onDraw", function()
         ImGui.Separator()
 
         ImGui.BeginDisabled(not S.enabled)
-        -- most used first: presets, blur amount
         for i, p in ipairs(PRESETS) do
             if i > 1 then ImGui.SameLine() end
             local active = isActive(p)
@@ -353,7 +337,6 @@ registerForEvent("onDraw", function()
         S.eye_focus, c = ImGui.Checkbox("Autofocus on the eyes", S.eye_focus); changed(c); help(HINTS.eye_focus)
         S.moving_camera, c = ImGui.Checkbox("Real lens blur in Space photos", S.moving_camera); changed(c); help(HINTS.moving_camera)
 
-        -- look of the light discs
         ImGui.Spacing()
         ImGui.Text("Light discs")
         ImGui.Separator()
@@ -370,7 +353,6 @@ registerForEvent("onDraw", function()
         S.disc_edge  = stepper("Disc edge", S.disc_edge, -1.0, 1.0, 0.1, "%.1f", false, HINTS.disc_edge)
         S.fringe     = stepper("Colour fringe", S.fringe, 0.0, 1.0, 0.1, "%.1f", false, HINTS.fringe)
 
-        -- set-and-forget options, collapsed by default
         ImGui.Spacing()
         if ImGui.CollapsingHeader("Advanced") then
             S.clean_edges, c = ImGui.Checkbox("Clean edges (no ghost halo)", S.clean_edges); changed(c); help(HINTS.clean_edges)
@@ -389,7 +371,6 @@ registerForEvent("onDraw", function()
         if ImGui.Button("Reset to defaults") then remember(true); S = copyDefaults(); focusView = false; dirty = true end
 
         ImGui.Separator()
-        -- the status again: with Advanced open, the line at the top is scrolled out of view
         if status.state == "building" then ImGui.TextColored(state[2][1], state[2][2], state[2][3], 1.0, state[1])
         else ImGui.TextDisabled("Photo Mode's aperture still sets the blur: 1.0 = most.") end
         ImGui.TextDisabled("For a photo, close this overlay and press Space.")

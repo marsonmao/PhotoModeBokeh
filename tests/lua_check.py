@@ -1,11 +1,10 @@
-"""The panel with a stand-in for CET: every control pressed, then thousands of random clicks. Needs lupa; no game."""
 import json, os, random, subprocess, sys, lupa
 L = lupa.LuaRuntime(unpack_returned_tuples=True); src = open(sys.argv[1], encoding="utf-8").read(); bad = False
 def check(ok, what):
     global bad; print("ok   " if ok else "FAIL ", what); bad |= not ok
 def table(o): return L.table_from({k: table(v) for k, v in o.items()}) if isinstance(o, dict) else o
 state, files = {"state": "ready", "version": "x"}, {}
-act, seen, disabled, hot, highlighted, texts = {}, {}, [], {}, [], []      # act: control -> what the user does with it in this frame
+act, seen, disabled, hot, highlighted, texts = {}, {}, [], {}, [], []
 def plain(t): return {k: (list(v.values()) if lupa.lua_type(v) == "table" else v) for k, v in t.items()}
 def write(name, t): files[name] = t
 G = L.globals(); G.py_status = lambda: json.dumps(state); G.py_write = write
@@ -57,7 +56,7 @@ frame(); frame(); check(not seen, "nothing on the screen while the overlay is cl
 L.execute("events.onOverlayOpen()"); frame(); names = dict(seen); print("      %d controls: %s" % (len(names), ", ".join(n.lstrip("#") for n in names)))
 base = saved(); LIM = {"strength": (.25, 6), "max_radius": (16, 96), "blade_rotation": (0, 360), "highlight_gain": (0, 8), "highlight_threshold": (.2, 4), "sharp_depth": (0, 40), "cat_eye": (0, 1), "anamorphic": (0, 1), "disc_edge": (-1, 1), "fringe": (0, 1)}
 def fine(s): return all(type(s[k]) is type(v) or {type(s[k]), type(v)} <= {int, float} for k, v in base.items()) and all(lo <= s[k] <= hi for k, (lo, hi) in LIM.items()) and s["blades"] in (0, 5, 6, 7, 8, 9) and s["quality"] in (48, 96, 128)
-do("Aperture shape", 2)                                       # blades, so that nothing but Undo is greyed out
+do("Aperture shape", 2)
 dead = []
 for n, kind in names.items():
     if n == "Undo" or n in PRESETS: continue

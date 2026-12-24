@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Makes the release zip in dist/ (Vortex-ready, game folder layout). Run build.sh first.
 set -euo pipefail; cd "$(dirname "$0")"; . ./env.sh
 ver=$(sed -nE 's/#define PB_VERSION_(MAJOR|MINOR|PATCH) ([0-9]+)/\2/p' src/PhotoBokeh.cpp | paste -sd.)
 stage=build/stage; rm -rf "${stage:?}"

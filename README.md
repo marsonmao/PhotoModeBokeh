@@ -58,7 +58,7 @@ exe but never changes it).
 | `src/cet/init.lua` | the panel and the focus slider |
 | `tests/` | offline tests |
 
-How it works: [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md). Why it is built this way: [docs/decisions](docs/decisions). Versions: [CHANGELOG.md](CHANGELOG.md).
+How it works: [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md). Details: [docs/INTERNALS.md](docs/INTERNALS.md). Why it is built this way: [docs/decisions](docs/decisions). Versions: [CHANGELOG.md](CHANGELOG.md).
 
 ## Credits
 
