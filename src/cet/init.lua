@@ -1,5 +1,5 @@
 -- Photo Mode Bokeh: CET panel. Writes settings.json, which the RED4ext plugin (PhotoBokeh.dll) watches and
--- applies live (it recompiles the bokeh shader in about 0.1 s). Open the CET overlay in Photo Mode to tweak.
+-- applies live. Open the CET overlay in Photo Mode to tweak.
 
 local DEFAULTS = {
     enabled = true,
@@ -17,7 +17,7 @@ local DEFAULTS = {
     disc_edge = 0.0,            -- -1 soft rim .. 0 even .. 1 bright rim
     fringe = 0.0,               -- 0..1, colour fringe on the discs
     sharp_depth = 20,           -- percent of the focus distance that stays fully sharp on each side at aperture 16; aperture scales it
-    moving_camera = true,       -- Space photos: real lens blur from 25 camera positions
+    moving_camera = true,       -- Space photos: real lens blur from 22 places on the lens
     eye_focus = true,           -- autofocus goes to the nearest eye
 }
 
@@ -254,7 +254,7 @@ local HINTS = {
     sharp_depth = "Makes the sharp range around the focus wider or thinner, in the live view and in photos.\nPhoto Mode's aperture sets the range itself: 1 = razor thin with the biggest blur, higher = more in focus,\n100 = everything sharp. Raise this if the nose or hair goes soft; 0 = a pure lens at every aperture.",
     focus_view  = "Shows in green what is in focus.\nOnly visible while this overlay is open, so it never ends up in a photo.",
     quality     = "Samples per pixel. Higher = smoother discs, slightly slower.\nFast is fine for framing; Normal or High for the final shot.",
-    moving_camera = "Space photos only: the camera moves a few centimetres between the 25 frames of a photo, like light\nthrough a real lens. Cleaner hair and edges, no extra photo time. The live view stays the same.",
+    moving_camera = "Space photos only: the camera moves a few centimetres between the frames of a photo, like light\nthrough a real lens. Cleaner hair and edges, no extra photo time. The live view stays the same.",
     eye_focus   = "Photo Mode's autofocus aims a little behind the face. This moves it to the nearest eye in the picture,\nin the live view and in photos. With autofocus off, your own focus distance is used.",
     smooth      = "Fills discs so they look solid instead of grainy.\nLeave on; off gives slightly crisper but speckled discs.",
     clean_edges = "Stops sharp subjects leaking a pale ghost outline into the blurred background.\nVanilla has this flaw too.",

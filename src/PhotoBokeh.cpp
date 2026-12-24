@@ -8,8 +8,8 @@
 //   compiled at runtime with the system d3dcompiler_47.dll, cs_5_1, defines from the settings).
 // - Hooks ID3D12GraphicsCommandList::SetPipelineState and swaps the vanilla pipeline for its twin.
 // - Settings come from the CET mod's settings.json (polled); every change recompiles and swaps twins live.
-// - Space photos: moves the camera over the lens between the 25 frames of a photo (MultiView.h), with a second set
-//   of twins that only fills the gaps between the 25 lens points.
+// - Space photos: moves the camera over the lens between the frames of a photo (MultiView.h), with a second set
+//   of twins that only fills the gaps between the lens points.
 // The game's own capture (Space) renders through the same passes, so shots include the bokeh.
 #include <windows.h>
 #include <d3d12.h>
@@ -593,7 +593,7 @@ struct Settings
 	float sharpDepth = 20.0f;        // percent of the focus distance that stays fully sharp on each side (20 = vanilla)
 	bool focusView = false;          // tint what is in focus (only while the CET overlay is open)
 	int photoMode = -1;              // written by the CET part: 1 open, 0 closed, -1 unknown (= always on)
-	bool movingCamera = true;        // Space photos: real lens blur from 25 camera positions
+	bool movingCamera = true;        // Space photos: real lens blur from 22 places on the lens
 	float gapFill = 0.5f;            // hidden: our own blur in those photos, as a part of the lens blur size
 	bool gapCells = true;            // hidden: 0 = the frames blur without sharing the disc
 	float gapGain = -1.0f;           // hidden: its highlight boost, -1 = same as live

@@ -1,4 +1,4 @@
-// Dark screen with a text while a Space photo moves the camera (the game shows all 25 camera positions, which looks like a shaking
+// Dark screen with a text while a Space photo moves the camera (the game shows every camera position, which looks like a shaking
 // camera). The game's own UI and CET stand still during a photo, so this is a plain Windows window of its own thread: on top of the
 // game, click-through, never active. It is not part of the game's picture, so it cannot end up in a photo.
 // Colour, darkness and fade-in match the game's "photo saved" screen (system_notification_screenshot_saved), measured in game.

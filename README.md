@@ -11,7 +11,7 @@ you frame the shot and in the photo you save. One mod, no ReShade, and photos ar
   soft or bright rim, colour fringe, five presets.
 - Photo Mode's own **aperture** sets the blur and the sharp range: 1 = razor thin, 100 = everything sharp.
 - Autofocus goes to the nearest eye. The vanilla **focus distance** slider starts at 0.10 m.
-- Photos blend 25 camera positions across the lens, for cleaner hair and edges at no extra photo time.
+- Photos blend 22 camera positions across the lens, for cleaner hair and edges at no extra photo time.
 - No pale ghost outline around sharp subjects.
 
 ## Requirements
@@ -47,7 +47,7 @@ bash package.sh     # release zip in dist/
 bash deploy.sh      # copy the build into the game
 ```
 
-Offline tests: `pip install numpy opencv-python lupa`, then `bash tests/all.sh` (about 30 s, reads the installed game's
+Offline tests: `pip install numpy opencv-python lupa`, then `bash tests/all.sh` (about 2 minutes, reads the installed game's
 exe but never changes it).
 
 | Folder | Content |
