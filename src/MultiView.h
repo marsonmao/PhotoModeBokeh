@@ -9,13 +9,18 @@
 //  3. finish: converts the average back
 #pragma once
 
-struct DofInfo { float focus, coc, scale, ndcPerTexel, farSlope; };   // from the game's own DoF constants
+struct DofInfo { float focus, coc, scale, ndcPerTexel, farSlope; bool lost = false; };   // from the game's own DoF constants; lost: its autofocus has no target
 constexpr int kFrames = 25;
 // Averaging as real light (Light.h) replaces the averaging below. Then the first 22 of the 25 frames look through a lens point each, and
 // the last 3 show the finished average; only those go into the photo. That also averages what the game draws after the blur (sparks,
 // film grain). Lens points must not start in the 8 warm-up frames before the 25: the game's lights are still settling there.
 constexpr int kLens = 22, kShow = kFrames;           // kShow = frame number that stands for "show the finished average"
 static std::atomic<bool> g_lightBroken{ false };     // it failed once: later photos are averaged here
+// A character in Photo Mode, world positions in metres, written by the CET part. `ahead` is 1 m in front of the head.
+constexpr int kBodies = 8, kBodyParts = 10;
+constexpr double kHeadRadius = 0.11, kPartRadius[kBodyParts] = { 0.13, 0.12, 0.03, 0.03, 0.04, 0.04, 0.07, 0.07, 0.05, 0.05 };    // from the bone to the skin
+struct Body { double eye[2][3], head[3], ahead[3], part[kBodyParts][3]; };      // parts: chest, hips, hands, lower arms, legs, feet
+
 struct MvSettings
 {
 	bool on = false;
@@ -32,9 +37,10 @@ struct MvSettings
 	bool calm = true;          // hidden: 0 = keep sparks that only one or two frames saw
 	bool dump = false;         // hidden: write the photo's frames to disk (825 MB in 4K), for offline tests
 	int lag = 0;               // hidden: how many frames the drawing runs behind the camera update
-	bool eyeFocus = true;      // autofocus goes to the eyes
+	bool eyeFocus = true;      // our own autofocus: eyes, head, body
 	bool autoFocus = true;     // Photo Mode's own autofocus switch, written by the CET part
-	int eyeNum = 0; double eyes[16][3] = {};   // world positions, written by the CET part
+	int bodyNum = 0; Body bodies[kBodies] = {};
+	float look[2][16] = {};    // what the shader gets, live view and photo (g_look there); see set_look
 };
 static std::mutex g_mvMx;                          // guards g_mv, g_dofInfo and the view table
 static MvSettings g_mv;
@@ -63,11 +69,13 @@ static std::atomic<bool> g_photoWait{ false }, g_canPhoto{ false }, g_workerOn{ 
 static std::atomic<uint64_t> g_readStamp{ 0 };     // file time of the settings the worker works with
 static std::wstring g_settingsPath;
 static uint64_t file_stamp(const std::wstring &p) { WIN32_FILE_ATTRIBUTE_DATA a; return GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &a) ? (uint64_t)a.ftLastWriteTime.dwHighDateTime << 32 | a.ftLastWriteTime.dwLowDateTime : 0; }
+// File times move in steps of up to 16 ms: two changes within one step look like one. So a file this young may still change unnoticed.
+static bool file_young(uint64_t stamp) { FILETIME f; GetSystemTimeAsFileTime(&f); const uint64_t now = (uint64_t)f.dwHighDateTime << 32 | f.dwLowDateTime; return stamp <= now && now - stamp < 400000; }
 static ULONGLONG photo_wait()
 {
 	if (!g_workerOn) return 0;
 	const ULONGLONG t0 = GetTickCount64(); const uint64_t now = file_stamp(g_settingsPath); ULONGLONG t = 0;
-	auto ready = [&] { return g_readStamp == now && (!g_canPhoto || g_photoSet); }; if (ready()) return 0;
+	auto ready = [&] { return g_readStamp == now && !file_young(now) && (!g_canPhoto || g_photoSet); }; if (ready()) return 0;
 	g_photoWait = true;
 	while ((t = GetTickCount64() - t0) < 6000)
 	{
@@ -217,25 +225,51 @@ static float sharp_zone(const MvSettings &s, const DofInfo &d)
 	return z > 0.6f ? 0.6f : z;
 }
 
-// The game's autofocus aims at the head bone or behind it, which is too far back for a thin sharp zone. If eyes are in the
-// frame and near that distance, the nearest one is the focus. Manual focus stays where the user put it.
-static float photo_focus(const MvSettings &s, const DofInfo &d, const int pos[3], const float q[4], float fovDeg, float aspect, int &eye)
+// The game's autofocus takes the straight-line distance to the head bone, but blur goes by depth: the further the head is
+// from the middle of the picture, the further behind it the game focuses. So the distance only tells whose head it is, and the
+// focus is the depth of what the picture shows of that character: the nearest eye, the back of a head that looks away, or,
+// with the head outside the picture, the body around the middle. When the game has lost its target, the character nearest to
+// the middle of the picture is taken. Manual focus stays where the user put it.
+enum FocusOn { kGameFocus, kEye, kHeadBack, kBodyPart };
+static float photo_focus(const MvSettings &s, const DofInfo &d, const int pos[3], const float q[4], float fovDeg, float aspect, FocusOn &on)
 {
-	eye = -1; float best = d.focus;
-	if (!s.eyeFocus || !s.autoFocus) return best;
+	on = kGameFocus;
+	if (!s.eyeFocus || !s.autoFocus) return d.focus;
 	const double x = q[0], y = q[1], z = q[2], w = q[3];
-	const double r[3] = { 1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w) }, u[3] = { 2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y) };
-	const double f[3] = { 2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w) };
+	const double axis[3][3] = { { 1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w) }, { 2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y) },
+	                            { 2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w) } };                                            // right, up, forward
 	const double t = tan(fovDeg * 0.5 * 0.01745329252);
-	const double reach = d.focus * 0.25 > 0.15 ? d.focus * 0.25 : 0.15;         // the bone is up to 12 cm behind the eyes: much, in a close-up
-	for (int i = 0; i < s.eyeNum; ++i)
+	struct P { double a, b, c; };                                               // right, up, depth from the camera
+	auto see = [&](const double *p) { double o[3] = {}; for (int i = 0; i < 3; ++i) for (int k = 0; k < 3; ++k) o[i] += (p[k] - pos[k] / 131072.0) * axis[i][k]; return P{ o[0], o[1], o[2] }; };
+	auto seen = [&](const P &p) { return p.c > 0.05 && fabs(p.b) < p.c * t && fabs(p.a) < p.c * t * aspect; };
+	auto middle = [&](const P &p) { const double u = p.a / (p.c * t), v = p.b / (p.c * t); return u * u + v * v; };      // 0 = middle of the picture, 1 = its top
+	auto length = [](const P &p) { return sqrt(p.a * p.a + p.b * p.b + p.c * p.c); };
+
+	const Body *who = nullptr; double off = 0.25 + 0.05 * d.focus, mid = 1e9;
+	for (int i = 0; i < s.bodyNum; ++i)
 	{
-		double a = 0, b = 0, c = 0;
-		for (int k = 0; k < 3; ++k) { const double v = s.eyes[i][k] - pos[k] / 131072.0; a += v * r[k]; b += v * u[k]; c += v * f[k]; }
-		if (c < 0.05 || fabs(b) > c * t || fabs(a) > c * t * aspect || fabs(c - d.focus) > reach) continue;
-		if (eye < 0 || c < best) { best = (float)c; eye = i; }
+		const Body &b = s.bodies[i]; const P h = see(b.head);
+		if (!d.lost) { const double e = fabs(length(h) - d.focus); if (e < off) off = e, who = &b; continue; }
+		for (int k = -1; k < kBodyParts; ++k) { const P p = k < 0 ? h : see(b.part[k]); if (seen(p) && middle(p) < mid) mid = middle(p), who = &b; }
 	}
-	return best;
+	if (!who) return d.focus;
+
+	const P head = see(who->head), ahead = see(who->ahead), e0 = see(who->eye[0]), e1 = see(who->eye[1]); const bool s0 = seen(e0), s1 = seen(e1);
+	if (s0 || s1 || seen(head))
+	{
+		const double away = ((ahead.a - head.a) * head.a + (ahead.b - head.b) * head.b + (ahead.c - head.c) * head.c) / (length(head) + 1e-9);          // -1 looks at us, 0 profile, 1 looks away
+		const double k = away < 0 ? 0 : away > 0.5 ? 1 : away * 2, skin = head.c - kHeadRadius;                                                        // no eye to be seen from about 30 degrees past the profile
+		const double eye = s0 && s1 ? (e0.c < e1.c ? e0.c : e1.c) : s0 ? e0.c : s1 ? e1.c : skin, f = eye + (skin - eye) * k;
+		on = k > 0.5 || !(s0 || s1) ? kHeadBack : kEye; return (float)(f > 0.05 ? f : 0.05);
+	}
+	double sum = 0, all = 0;                                                     // blended, so the focus glides while the picture moves
+	for (int i = 0; i < kBodyParts; ++i)
+	{
+		const P p = see(who->part[i]); const double c = p.c - kPartRadius[i]; if (!seen(p) || c < 0.05) continue;
+		const double r = 1 / (middle(p) + 0.01); sum += r * r * c; all += r * r;
+	}
+	if (all <= 0) return d.focus;
+	on = kBodyPart; return (float)(sum / all);
 }
 
 // ---------------------------------------------------------------- 1. view update
@@ -338,9 +372,9 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 	if (!g_photoFocus)
 	{
 		g_photoAspect = aspect;
-		int eye; g_photoFocus = photo_focus(g_mv, g_dofInfo, s->org, q, fov, aspect, eye);
+		FocusOn on; g_photoFocus = photo_focus(g_mv, g_dofInfo, s->org, q, fov, aspect, on);
 		g_photoCoc = lens_coc(g_mv, g_dofInfo); g_photoZone = sharp_zone(g_mv, g_dofInfo);
-		logf("moving camera: focus %.3f m%s (game %.3f m, %d eyes known), sharp zone %.1f %%, aperture %.1f", g_photoFocus, eye < 0 ? "" : " on an eye", g_dofInfo.focus, g_mv.eyeNum, g_photoZone * 100, 1 / g_dofInfo.farSlope);
+		logf("moving camera: focus %.3f m%s (game %.3f m, %d characters known), sharp zone %.1f %%, aperture %.1f", g_photoFocus, on == kEye ? " on an eye" : on == kHeadBack ? " on the head" : on == kBodyPart ? " on the body" : "", g_dofInfo.focus, g_mv.bodyNum, g_photoZone * 100, 1 / g_dofInfo.farSlope);
 	}
 	// same disc size as with the game's focus distance
 	const float F = g_photoFocus, R = lens_radius(g_mv, g_dofInfo, fov) * F / g_dofInfo.focus, a = p.x * R, b = p.y * R;

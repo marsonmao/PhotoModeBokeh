@@ -63,14 +63,15 @@ static void STDMETHODCALLTYPE h_CreateCbv(ID3D12Device *dev, const D3D12_CONSTAN
 }
 
 // c[0..13] = c0 (texel uv), c1 (near slope, near limit, far slope, far limit), c2 (max, texel scale), c3 (used part of the buffer)
+// The limits lie 20 % before and behind the focus. When the game's autofocus has lost V (not in the picture) they are equal.
 static bool parse_dof(const float *c, DofInfo &o)
 {
 	if (!(c[0] > 0 && c[0] < 0.02f && c[1] > 0 && c[1] < 0.02f)) return false;
 	if (!(c[4] > 0 && c[5] > 0 && c[6] > 0 && c[7] > 0)) return false;
 	const float ratio = c[7] / c[5], slope = fmaxf(1.0f / c[5], c[6]);
-	if (!(ratio > 1.1f && ratio < 2.2f) || fabsf(c[4] / slope - 1.0f) > 0.02f) return false;
+	if (!(ratio > 0.999f && ratio < 2.2f) || fabsf(c[4] / slope - 1.0f) > 0.02f) return false;
 	if (!(c[8] > 0 && c[8] < 50 && c[9] > 0 && c[9] < 5000 && c[13] > 0.2f && c[13] < 1.001f)) return false;
-	o = { 0.5f * (c[5] + c[7]), c[8], c[9], 2.0f * c[1] / c[13], c[6] };
+	o = { 0.5f * (c[5] + c[7]), c[8], c[9], 2.0f * c[1] / c[13], c[6], ratio < 1.1f };
 	return true;
 }
 
@@ -83,6 +84,10 @@ static void set_lens(float *c, float F, float coc, float zone, float shiftX, flo
 	c[4] = shiftX; c[5] = F; c[6] = coc; c[7] = shiftY; c[8] = coc; c[10] = zone; c[11] = -2.0f - frame;
 }
 
+// The constants of a pass have 256 bytes to themselves, of which the game uses the first 56. The look settings go behind them.
+constexpr int kLookAt = 16;                  // in floats: g_look in the shader
+static bool photo_twin() { return photo_running() && g_photoSet.load(std::memory_order_acquire); }      // which set of our shaders runs now
+
 std::atomic<int> g_focusSet{ 0 };            // passes that got the photo's focus distance
 static void read_dof_constants()
 {
@@ -93,7 +98,7 @@ static void read_dof_constants()
 		std::lock_guard<std::mutex> lk(g_mvMx); want = g_run ? g_photoFocus : 0; coc = g_photoCoc; zone = g_photoZone; s = g_mv; cam = g_liveCam;
 		if (want > 0 && g_frames.num) { const int i = g_frames.num - 1 - s.lag; memcpy(sh, g_frames.uv[(i < 0 ? 0 : i) & 63], 8); frame = g_frames.idx[(i < 0 ? 0 : i) & 63]; if (frame >= kFrames) frame = kFrames - 1; ++g_frames.passes; }
 	}
-	DofInfo d, found; bool ok = false; int known = 0;
+	DofInfo d, found; bool ok = false, odd = false; float strange[14]; int known = 0;
 	const unsigned have = tl_cbvNum < kRing ? tl_cbvNum : kRing;
 	for (unsigned i = 0; i < have; ++i)                                         // newest first
 	{
@@ -104,25 +109,32 @@ static void read_dof_constants()
 			auto it = g_uploads.upper_bound(va);
 			if (it == g_uploads.begin()) continue;
 			--it; const UINT64 off = va - it->first;
-			if (off + sizeof c > it->second.size) continue;
+			if (off + 256 > it->second.size) continue;
 			memcpy(c, it->second.cpu + off, sizeof c);
 			++known;
-			if (!parse_dof(c, d)) continue;
+			if (!parse_dof(c, d)) { if (!odd && c[0] > 0 && c[0] < 0.02f && c[1] > 0 && c[1] < 0.02f && c[2] == 0 && c[3] == 0 && c[8] > 0 && c[8] < 50 && c[9] > 0 && c[9] < 5000 && c[11] > -1) odd = true, memcpy(strange, c, sizeof c); continue; }
 			if (!ok) { ok = true; found = d; }
 			if (want <= 0 && !live) break;
 			if (want > 0) set_lens(c, want, coc, zone, sh[0], sh[1], frame);
 			else
 			{
-				int eye; const bool seen = GetTickCount64() - cam.at < 500 && cam.fov > 0.5f && cam.fov < 170 && cam.aspect > 0.2f && cam.aspect < 8;
-				set_lens(c, seen ? photo_focus(s, d, cam.pos, cam.q, cam.fov, cam.aspect, eye) : d.focus, lens_coc(s, d), sharp_zone(s, d), 0, 0);
+				FocusOn on; const bool seen = GetTickCount64() - cam.at < 500 && cam.fov > 0.5f && cam.fov < 170 && cam.aspect > 0.2f && cam.aspect < 8;
+				set_lens(c, seen ? photo_focus(s, d, cam.pos, cam.q, cam.fov, cam.aspect, on) : d.focus, lens_coc(s, d), sharp_zone(s, d), 0, 0);
 			}
-			memcpy(const_cast<uint8_t *>(it->second.cpu) + off + 16, c + 4, 32); g_focusSet.fetch_add(want > 0, std::memory_order_relaxed);
+			uint8_t *to = const_cast<uint8_t *>(it->second.cpu) + off;
+			memcpy(to + 16, c + 4, 32); memcpy(to + kLookAt * 4, s.look[photo_twin()], sizeof s.look[0]); g_focusSet.fetch_add(want > 0, std::memory_order_relaxed);
 		}
 	}
 	if (want > 0) return;                                                       // the live values stay as they were before the photo
 	static std::atomic<int> logged{ 0 };
 	if (!ok)
 	{
+		static std::atomic<ULONGLONG> told{ 0 }; static std::atomic<int> times{ 0 };
+		if (odd && GetTickCount64() - told > 1000 && times.fetch_add(1) < 5)
+		{
+			told = GetTickCount64(); const float *c = strange;
+			logf("DoF constants not understood: %g %g %g %g | %g %g %g %g | %g %g %g %g | %g %g", c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9], c[10], c[11], c[12], c[13]);
+		}
 		if (known && live) return;                                              // already changed by an earlier call
 		static std::atomic<int> misses{ 0 };
 		if (misses.fetch_add(1) < 3)

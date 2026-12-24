@@ -4,12 +4,20 @@
 their shader hash. For each one it builds a twin with the same inputs and our own shader, and uses the twin while Photo
 Mode's blur runs. Nothing on disk is changed. If a hash is not found (another game version), the vanilla blur stays.
 
-**Settings.** The CET panel writes `settings.json`. The plugin watches that file, recompiles the shader with the
-system's `d3dcompiler_47.dll` and swaps it in. Shaders are compiled in parallel and kept, so a preset used before is ready at once.
-A photo waits for its shaders (6 s at most, `photo_wait` in `src/MultiView.h`), and settings stay as they are until it is done.
+**Settings.** The CET panel writes `settings.json`, the plugin reads it within a few hundredths of a second. The look (blur size, disc
+shape ...) is not compiled into the shader: the plugin writes it behind the game's own constants of the first and last pass (`set_look`),
+and the first pass hands it to the passes in between in five hidden pixels. So a change shows in the next frame, and a photo right
+after it does not wait. Quality, Clean edges and Solid discs do need other shaders: they are compiled with the system's
+`d3dcompiler_47.dll` and kept. A photo waits for them (6 s at most, `photo_wait` in `src/MultiView.h`). Settings stay as they are
+while a photo is taken. The plugin reports its state in `status.json` for the panel.
 
 **Lens.** Focus distance and aperture are read from the constants the game passes to its blur, and replaced by one lens
 formula, the same in the live view and in photos (`set_lens` in `src/DofConstants.h`).
+
+**Autofocus.** The game's autofocus uses the straight-line distance to the head bone, but blur goes by depth, so it lands behind V,
+more so away from the middle of the picture. The panel writes where the characters' eyes, head and body are, and the plugin takes
+the depth of what the picture shows: the nearest eye, else the head, else the body (`photo_focus` in `src/MultiView.h`). Without
+anybody in the picture the game's distance is kept.
 
 **Photos.** The game renders a photo as 25 frames and averages them. For each of the first 22 frames the plugin moves the camera to
 another point of the lens and shifts the view so that the focus plane stays still. Each frame's blur fills only its own

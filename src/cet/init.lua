@@ -21,6 +21,20 @@ local DEFAULTS = {
     eye_focus = true,           -- autofocus goes to the nearest eye
 }
 
+-- what the plugin reports in status.json: text, colour. Short, so the panel keeps its width
+local GOOD, BUSY, NOTE = { 0.55, 0.85, 0.55 }, { 1.0, 0.85, 0.35 }, { 1.0, 0.65, 0.35 }
+local STATES = {
+    ready       = { "Ready", GOOD },
+    building    = { "Getting ready, a few seconds...", BUSY },
+    off         = { "Off: this is the game's own blur", NOTE },
+    closed      = { "Open Photo Mode to see changes", NOTE },
+    waiting     = { "Open Photo Mode to see changes", NOTE },
+    no_dof      = { "Turn on depth of field in Photo Mode", NOTE },
+    unsupported = { "Not made for this version of the game", NOTE },
+    error       = { "Error, using the game's own blur", NOTE },
+    stopped     = { "Plugin not running: is RED4ext installed?", NOTE },
+}
+
 -- looks only: focus and quality stay as they are
 local LOOK_KEYS = { "strength", "max_radius", "blades", "blade_rotation", "highlight_gain", "highlight_threshold",
                     "cat_eye", "anamorphic", "disc_edge", "fringe" }
@@ -39,16 +53,19 @@ local PRESETS = {
 local S = {}
 local overlayOpen = false
 local dirty, lastSave = false, 0
+local before = nil                      -- your own settings from before the last preset or reset, for Undo
 local status, lastStatusRead = {}, -10
 local focusView = false                 -- tints what is in focus, only while the overlay is open (never in a photo)
 local photoMode = false                 -- the plugin replaces the blur only while Photo Mode is open
 local lastModeCheck = -10
+local panelY = 0                        -- top edge of the panel
 local autofocus = true                  -- Photo Mode's own autofocus switch
 
--- Eyes of the photo characters, for the focus of Space photos. The game has no eye position, but it has a slot on the
+-- Where the photo characters are, for the focus. The game has no eye position, but it has a slot on the
 -- head bone; the eyes sit at a fixed place on it.
 local characters = {}                   -- Photo Mode components seen since Photo Mode opened
-local eyes, lastEyes = {}, -10          -- world positions, x y z x y z ...
+local bodies, lastBodies = {}, -10      -- world positions, x y z x y z ..., 14 points per character (struct Body in the plugin)
+local PARTS = { "Chest", "Hips", "RightHand", "LeftHand", "RightForeArm", "LeftForeArm", "RightLeg", "LeftLeg", "RightFoot", "LeftFoot" }
 local EYE = { x = 0.049, y = -0.100, z = 0.033 }   -- metres on the slot's axes: x = up, y = back of the head, z = sideways
 
 local SHAPES = { "Round", "5 blades", "6 blades", "7 blades", "8 blades", "9 blades" }
@@ -72,7 +89,7 @@ local function load()
             for k, v in pairs(data) do
                 if DEFAULTS[k] == nil or type(v) == type(DEFAULTS[k]) then S[k] = v end   -- unknown keys kept (test switches)
             end
-            S.photo_mode, S.focus_view, S.eyes, S.autofocus = nil, nil, nil, nil   -- live state, never restored
+            S.photo_mode, S.focus_view, S.eyes, S.bodies, S.autofocus = nil, nil, nil, nil, nil   -- live state, never restored
         end
     end
 end
@@ -85,7 +102,7 @@ local function save()
         out.photo_mode = photoMode
         out.focus_view = focusView and overlayOpen
         out.autofocus = autofocus
-        if #eyes > 0 then out.eyes = eyes end
+        if #bodies > 0 then out.bodies = bodies end
         f:write(json.encode(out))
         f:close()
     end
@@ -94,10 +111,22 @@ end
 
 local function readStatus()
     local f = io.open("status.json", "r")
-    if not f then status = { state = "plugin not running (is RED4ext installed?)" } return end
+    if not f then status = { state = "stopped" } return end
     local ok, data = pcall(function() return json.decode(f:read("*a")) end)
     f:close()
     if ok and type(data) == "table" then status = data end
+end
+
+local function presetValue(p, k) if p.v[k] ~= nil then return p.v[k] end return DEFAULTS[k] end
+local function isActive(p)
+    for _, k in ipairs(LOOK_KEYS) do if math.abs(S[k] - presetValue(p, k)) > 0.001 then return false end end
+    return true
+end
+-- an unchanged preset is not worth keeping: clicking through the presets must not push your own look out
+local function remember(always)
+    for _, p in ipairs(PRESETS) do if isActive(p) and not always then return end end
+    before = {}
+    for k, v in pairs(S) do before[k] = v end
 end
 
 local function indexOf(list, value)
@@ -120,26 +149,41 @@ local function readAutofocus()
     if on ~= autofocus then autofocus = on; dirty = true end
 end
 
-local function readEyes()
+local function readBodies()
     local out = {}
     for _, component in ipairs(characters) do
-        pcall(function()
+        local one = {}
+        local function add(p) for _, k in ipairs({ "x", "y", "z" }) do one[#one + 1] = math.floor(p[k] * 10000 + 0.5) / 10000 end end
+        local ok = pcall(function()
             local slots = component.fakePuppet:FindComponentByName("Item_Attachment_Slot")
-            local found, head = slots:GetSlotTransform("Head")
-            if not found then return end
-            local p, q = WorldPosition.ToVector4(WorldTransform.GetWorldPosition(head)), WorldTransform.GetOrientation(head)
+            local function slot(name)
+                local found, t = slots:GetSlotTransform(name)
+                if found then return WorldPosition.ToVector4(WorldTransform.GetWorldPosition(t)), t end
+            end
+            local p, head = slot("Head")
+            local q = WorldTransform.GetOrientation(head)
             local r, f, u = Quaternion.GetRight(q), Quaternion.GetForward(q), Quaternion.GetUp(q)
-            for side = -1, 1, 2 do
-                for _, k in ipairs({ "x", "y", "z" }) do
-                    out[#out + 1] = math.floor((p[k] + r[k] * EYE.x + f[k] * EYE.y + u[k] * EYE.z * side) * 10000 + 0.5) / 10000
-                end
+            local function at(x, y, z)
+                local v = {}
+                for _, k in ipairs({ "x", "y", "z" }) do v[k] = p[k] + r[k] * x + f[k] * y + u[k] * z end
+                return v
+            end
+            add(at(EYE.x, EYE.y, -EYE.z)); add(at(EYE.x, EYE.y, EYE.z)); add(p); add(at(0, -1, 0))
+            local hips = slot("Hips") or p
+            for _, name in ipairs(PARTS) do
+                local foot = name:match("^(%a+)Leg$")
+                if foot then      -- no slot at the knee: halfway between hips and foot
+                    local e = slot(foot .. "Foot") or hips
+                    add({ x = (hips.x + e.x) / 2, y = (hips.y + e.y) / 2, z = (hips.z + e.z) / 2 })
+                else add(slot(name) or hips) end
             end
         end)
-        if #out >= 48 then break end
+        if ok then for _, v in ipairs(one) do out[#out + 1] = v end end
+        if #out >= 8 * 42 then break end
     end
-    local moved = #out ~= #eyes
-    for i = 1, #out do moved = moved or math.abs(out[i] - eyes[i]) > 0.001 end
-    if moved then eyes = out; dirty = true end
+    local moved = #out ~= #bodies
+    for i = 1, #out do moved = moved or math.abs(out[i] - bodies[i]) > 0.001 end
+    if moved then bodies = out; dirty = true end
 end
 
 registerForEvent("onInit", function()
@@ -183,43 +227,43 @@ registerForEvent("onUpdate", function(dt)
         local on = inPhotoMode()
         if on ~= photoMode then
             photoMode = on
-            if not on then focusItem = nil; characters, eyes = {}, {} end
+            if not on then focusItem = nil; characters, bodies = {}, {} end
             save()
         end
         if on then readAutofocus() end
     end
-    if photoMode and S.eye_focus and os.clock() - lastEyes > 0.2 then lastEyes = os.clock(); readEyes() end
+    if photoMode and S.eye_focus and os.clock() - lastBodies > 0.2 then lastBodies = os.clock(); readBodies() end
     if focusItem and photoMode and not pcall(speedUpFocus, dt) then focusItem = nil end
-    -- throttle saves while a slider is dragged (the plugin rebuilds on every save)
-    if dirty and os.clock() - lastSave > 0.15 then save() end
+    if dirty and os.clock() - lastSave > 0.03 then save() end
 end)
 
-registerHotkey("pb_toggle", "Toggle bokeh (compare with vanilla)", function()
-    S.enabled = not S.enabled; save()
-end)
-registerHotkey("pb_stronger", "Bokeh: stronger", function()
-    S.strength = math.min(6.0, S.strength + 0.25); save()
-end)
-registerHotkey("pb_weaker", "Bokeh: weaker", function()
-    S.strength = math.max(0.25, S.strength - 0.25); save()
-end)
+-- only in Photo Mode: elsewhere nothing would show that a key changed something
+local function hotkey(id, text, change)
+    registerHotkey(id, text, function() if photoMode then change(); save() end end)
+end
+hotkey("pb_toggle", "Toggle bokeh (compare with vanilla)", function() S.enabled = not S.enabled end)
+hotkey("pb_stronger", "Bokeh: stronger", function() S.strength = math.min(6.0, S.strength + 0.25) end)
+hotkey("pb_weaker", "Bokeh: weaker", function() S.strength = math.max(0.25, S.strength - 0.25) end)
 
 local function changed(c) if c then dirty = true end end
+
+local function hovered() return ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled) end
 
 -- grey "(?)" after the previous control; hovering it shows a short hint
 local function help(text)
     ImGui.SameLine()
     ImGui.TextDisabled("(?)")
-    if ImGui.IsItemHovered() then ImGui.SetTooltip(text) end
+    if hovered() then ImGui.SetTooltip(text) end
 end
 
--- [<] slider [>] Label (?)  : the arrows nudge the value by `step`; the slider still drags
+-- [<] slider [>] Label (?)  : the arrows nudge the value by `step`, again and again while held; the slider still drags
 local function stepper(label, value, lo, hi, step, fmt, isInt, hint)
     local id = "##" .. label
     local nudged, c, v = false, false, value
+    ImGui.PushButtonRepeat(true)
     if ImGui.ArrowButton(id .. "_dec", ImGuiDir.Left) then v = value - step; nudged = true end
     ImGui.SameLine()
-    ImGui.PushItemWidth(ImGui.GetFontSize() * 11)
+    ImGui.PushItemWidth(ImGui.GetFontSize() * 10)
     if isInt then
         local nv, ch = ImGui.SliderInt(id, value, lo, hi); if ch then v = nv; c = true end
     else
@@ -228,6 +272,7 @@ local function stepper(label, value, lo, hi, step, fmt, isInt, hint)
     ImGui.PopItemWidth()
     ImGui.SameLine()
     if ImGui.ArrowButton(id .. "_inc", ImGuiDir.Right) then v = value + step; nudged = true end
+    ImGui.PopButtonRepeat()
     ImGui.SameLine()
     ImGui.Text(label)
     help(hint)
@@ -239,12 +284,20 @@ local function stepper(label, value, lo, hi, step, fmt, isInt, hint)
     return v
 end
 
+local function combo(label, value, names, values, hint)
+    ImGui.PushItemWidth(ImGui.GetFontSize() * 10.85 + 2 * ImGui.GetFrameHeight())   -- as wide as a slider with its arrows
+    local index, c = ImGui.Combo(label, indexOf(values, value) - 1, names, #names)
+    ImGui.PopItemWidth()
+    changed(c); help(hint)
+    return c and values[index + 1] or value
+end
+
 local HINTS = {
     enabled     = "Off = the game's own depth of field.\nHandy for quick before/after comparisons.",
     strength    = "Blur size compared with vanilla: x1 = vanilla amount, x4 = default.\nPhoto Mode's aperture still sets the base (1.0 = most blur).",
     limit       = "Caps the biggest discs; only matters when blur would exceed it.\nLower it if far lights look too big or grainy.",
     shape       = "Shape of the light discs.\nRound = modern lens; blades give polygon discs like a stopped-down lens.",
-    rotation    = "Turns the polygon discs.",
+    rotation    = "Turns the polygon discs. Only for shapes with blades.",
     hl_gain     = "Makes bright lights stay crisp, punchy discs instead of fading into the blur.\n0 = plain average.",
     hl_thresh   = "How bright a light must be to get the boost.\nLower = more lights turn into bright discs.",
     cat_eye     = "Squashes the discs towards the corners of the picture, like a fast lens wide open.",
@@ -253,30 +306,42 @@ local HINTS = {
     fringe      = "Warm rim and bluish centre on the light discs, like an old lens.\nSubtle; pairs well with a bright disc edge. 0 = off.",
     sharp_depth = "Makes the sharp range around the focus wider or thinner, in the live view and in photos.\nPhoto Mode's aperture sets the range itself: 1 = razor thin with the biggest blur, higher = more in focus,\n100 = everything sharp. Raise this if the nose or hair goes soft; 0 = a pure lens at every aperture.",
     focus_view  = "Shows in green what is in focus.\nOnly visible while this overlay is open, so it never ends up in a photo.",
-    quality     = "Samples per pixel. Higher = smoother discs, slightly slower.\nFast is fine for framing; Normal or High for the final shot.",
+    quality     = "Samples per pixel. Higher = smoother discs, slightly slower.\nA new choice takes a few seconds the first time.",
     moving_camera = "Space photos only: the camera moves a few centimetres between the frames of a photo, like light\nthrough a real lens. Cleaner hair and edges, no extra photo time. The live view stays the same.",
-    eye_focus   = "Photo Mode's autofocus aims a little behind the face. This moves it to the nearest eye in the picture,\nin the live view and in photos. With autofocus off, your own focus distance is used.",
+    eye_focus   = "Photo Mode's autofocus lands behind V, more so near the edge of the picture. This puts it on the nearest eye,\non the back of the head if V looks away, or on the body if the head is not in the picture.\nWith Photo Mode's autofocus off, your own focus distance is used.",
     smooth      = "Fills discs so they look solid instead of grainy.\nLeave on; off gives slightly crisper but speckled discs.",
     clean_edges = "Stops sharp subjects leaking a pale ghost outline into the blurred background.\nVanilla has this flaw too.",
 }
 
 registerForEvent("onDraw", function()
     if not overlayOpen then return end
-    if os.clock() - lastStatusRead > 0.5 then readStatus(); lastStatusRead = os.clock() end
+    if os.clock() - lastStatusRead > 0.1 then readStatus(); lastStatusRead = os.clock() end
 
+    -- as tall as its contents, but it ends above CET's bar at the bottom of the screen and scrolls from there
+    local _, screen = GetDisplayResolution()
+    ImGui.SetNextWindowSizeConstraints(0, 0, 10000, math.max(screen * 0.3, screen * 0.93 - panelY))
     if ImGui.Begin("Photo Mode Bokeh", ImGuiWindowFlags.AlwaysAutoResize) then
+        _, panelY = ImGui.GetWindowPos()
         local c
         S.enabled, c = ImGui.Checkbox("Bokeh on  (off = vanilla DoF)", S.enabled); changed(c); help(HINTS.enabled)
+        local state = STATES[status.state] or STATES.stopped
+        ImGui.TextColored(state[2][1], state[2][2], state[2][3], 1.0, state[1])
+        if status.error and status.error ~= "" then help(status.error .. "\n\nMore in red4ext/plugins/PhotoBokeh/PhotoBokeh.log") end
         ImGui.Separator()
 
-        -- most used first: on/off, blur amount
+        ImGui.BeginDisabled(not S.enabled)
+        -- most used first: presets, blur amount
         for i, p in ipairs(PRESETS) do
             if i > 1 then ImGui.SameLine() end
-            if ImGui.Button(p.name) then
-                for _, k in ipairs(LOOK_KEYS) do S[k] = (p.v[k] ~= nil) and p.v[k] or DEFAULTS[k] end
+            local active = isActive(p)
+            if active then for _, part in ipairs({ ImGuiCol.Button, ImGuiCol.ButtonHovered, ImGuiCol.ButtonActive }) do ImGui.PushStyleColor(part, 0.20, 0.55, 0.35, 1.0) end end
+            if ImGui.Button(p.name) and not active then
+                remember()
+                for _, k in ipairs(LOOK_KEYS) do S[k] = presetValue(p, k) end
                 dirty = true
             end
-            if ImGui.IsItemHovered() then ImGui.SetTooltip(p.hint) end
+            if active then ImGui.PopStyleColor(3) end
+            if hovered() then ImGui.SetTooltip(p.hint) end
         end
         S.strength = stepper("Strength", S.strength, 0.25, 6.0, 0.25, "x%.2f", false, HINTS.strength)
 
@@ -285,7 +350,6 @@ registerForEvent("onDraw", function()
         ImGui.Separator()
         S.sharp_depth = stepper("Sharp depth", S.sharp_depth, 0, 40, 5, "%.0f %%", false, HINTS.sharp_depth)
         focusView, c = ImGui.Checkbox("Show what is in focus", focusView); changed(c); help(HINTS.focus_view)
-
         S.eye_focus, c = ImGui.Checkbox("Autofocus on the eyes", S.eye_focus); changed(c); help(HINTS.eye_focus)
         S.moving_camera, c = ImGui.Checkbox("Real lens blur in Space photos", S.moving_camera); changed(c); help(HINTS.moving_camera)
 
@@ -294,15 +358,13 @@ registerForEvent("onDraw", function()
         ImGui.Text("Light discs")
         ImGui.Separator()
         S.highlight_gain = stepper("Highlight boost", S.highlight_gain, 0.0, 8.0, 0.5, "%.1f", false, HINTS.hl_gain)
+        ImGui.BeginDisabled(S.highlight_gain == 0)
         S.highlight_threshold = stepper("Highlight threshold", S.highlight_threshold, 0.2, 4.0, 0.1, "%.2f", false, HINTS.hl_thresh)
-        local si = indexOf(SHAPE_VALUE, S.blades)
-        local ni, sc = ImGui.Combo("Aperture shape", si - 1, SHAPES, #SHAPES)
-        if sc then S.blades = SHAPE_VALUE[ni + 1]; dirty = true end
-        help(HINTS.shape)
-        if S.blades > 0 then
-            S.blade_rotation = stepper("Blade rotation", S.blade_rotation, 0, 360, 5, "%.0f deg", false, HINTS.rotation)
-        end
-
+        ImGui.EndDisabled()
+        S.blades = combo("Aperture shape", S.blades, SHAPES, SHAPE_VALUE, HINTS.shape)
+        ImGui.BeginDisabled(S.blades == 0)
+        S.blade_rotation = stepper("Blade rotation", S.blade_rotation, 0, 360, 5, "%.0f deg", false, HINTS.rotation)
+        ImGui.EndDisabled()
         S.cat_eye    = stepper("Cat-eye", S.cat_eye, 0.0, 1.0, 0.1, "%.1f", false, HINTS.cat_eye)
         S.anamorphic = stepper("Anamorphic", S.anamorphic, 0.0, 1.0, 0.1, "%.1f", false, HINTS.anamorphic)
         S.disc_edge  = stepper("Disc edge", S.disc_edge, -1.0, 1.0, 0.1, "%.1f", false, HINTS.disc_edge)
@@ -312,22 +374,25 @@ registerForEvent("onDraw", function()
         ImGui.Spacing()
         if ImGui.CollapsingHeader("Advanced") then
             S.clean_edges, c = ImGui.Checkbox("Clean edges (no ghost halo)", S.clean_edges); changed(c); help(HINTS.clean_edges)
-            local qi = indexOf(QUALITY_VALUE, S.quality)
-            local nq, qc = ImGui.Combo("Quality", qi - 1, QUALITIES, #QUALITIES)
-            if qc then S.quality = QUALITY_VALUE[nq + 1]; dirty = true end
-            help(HINTS.quality)
+            S.quality = combo("Quality", S.quality, QUALITIES, QUALITY_VALUE, HINTS.quality)
             S.smooth, c = ImGui.Checkbox("Solid discs", S.smooth); changed(c); help(HINTS.smooth)
             S.max_radius = stepper("Blur size limit", S.max_radius, 16, 96, 4, nil, true, HINTS.limit)
         end
+        ImGui.EndDisabled()
 
         ImGui.Spacing()
-        if ImGui.Button("Reset to defaults") then S = copyDefaults(); dirty = true end
+        ImGui.BeginDisabled(before == nil)
+        if ImGui.Button("Undo") then before, S = S, before; dirty = true end
+        ImGui.EndDisabled()
+        if hovered() then ImGui.SetTooltip("Back to your own settings from before the last preset or reset.\nPress again to compare.") end
+        ImGui.SameLine()
+        if ImGui.Button("Reset to defaults") then remember(true); S = copyDefaults(); focusView = false; dirty = true end
 
         ImGui.Separator()
-        ImGui.TextDisabled("Blur also follows Photo Mode's aperture (1.0 = most blur).\nDoF must be on. Press Space as usual.")
-        ImGui.Text(string.format("Status: %s   shaders %s/6   build %s ms",
-            tostring(status.state or "?"), tostring(status.passes_found or 0), tostring(status.compile_ms or "-")))
-        if status.error and status.error ~= "" then ImGui.TextWrapped("Shader error: " .. status.error) end
+        -- the status again: with Advanced open, the line at the top is scrolled out of view
+        if status.state == "building" then ImGui.TextColored(state[2][1], state[2][2], state[2][3], 1.0, state[1])
+        else ImGui.TextDisabled("Photo Mode's aperture still sets the blur: 1.0 = most.") end
+        ImGui.TextDisabled("For a photo, close this overlay and press Space.")
     end
     ImGui.End()
 end)

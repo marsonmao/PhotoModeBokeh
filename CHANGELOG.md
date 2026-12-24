@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.3.0
+- Presets and sliders act at once. The picture used to follow half a second to a second later, and a photo right after a change had
+  to wait. Only Quality, Clean edges and Solid discs still take a moment the first time.
+- Clicking fast is safe: the last click counts.
+- The panel answers: the active preset is lit, a coloured line says what is going on ("Ready", "Getting ready...", "Turn on depth of
+  field in Photo Mode"), and what has no effect right now is greyed out.
+- Undo: back to your own settings after trying presets or a reset. Press again to compare.
+- Hold an arrow to keep changing a value.
+- Autofocus fixed. The game's own autofocus lands behind V, up to a metre when V is near the edge of the picture, and the mod
+  corrected that only for eyes well inside it. Now it focuses on the nearest eye, on the back of the head when V looks away, and
+  on the body around the middle when the head is not in the picture.
+- The mod no longer drops out when V is not in the picture. Presets, aperture and the lens blur of photos had no effect there.
+- The panel stays on the screen: with Advanced open it scrolls instead of covering CET's buttons.
+- The mod's hotkeys only work in Photo Mode, so a slip elsewhere no longer changes the look unnoticed.
+
 ## 1.2.7
 - Strong blur no longer darkens the picture. The game measures its automatic exposure after the blur, so lights that were spread
   out pulled the brightness down, by up to half. It is now measured from the sharp picture: every preset is as bright as with the

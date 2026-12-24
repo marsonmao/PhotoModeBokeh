@@ -1,5 +1,6 @@
 // A blurred dark object in front of bright lights: all passes of the real shader (prep, gather, fill, composite) on the CPU for the
 // 25 photo frames, averaged like the plugin does: the edge must be a clean line. foreground.exe shader.hlsl out.f32 [NAME=VALUE ...] [@live] [@front=metres] [@back=metres] [@ref]
+// @look hands the look settings over like the plugin does instead of compiling them in.
 // @ref adds the same picture through 800 lens points to the file: averaged frame by frame, then as light.
 #include "../src/PhotoBokeh.cpp"
 #include <d3d11.h>
@@ -37,9 +38,16 @@ int main(int argc, char **a)
 	for (int i = 3; i < argc; ++i) sscanf(a[i], "@near=%f", &g_near); for (int i = 3; i < argc; ++i) ;
 	bool fly = false; for (int i = 3; i < argc; ++i) if (!strcmp(a[i], "@fly")) fly = true;
 	LightSum::gain = gain; LightSum::from = 0.2f;
+	bool by_value = false; float look_v[16] = {}; for (int i = 3; i < argc; ++i) if (!strcmp(a[i], "@look")) by_value = true;
 	int part = 0; auto shader = [&](const char *entry, int field) {
 		std::vector<std::pair<std::string, std::string>> v = { { "FIELD", field ? "1" : "0" }, { "SAMPLE_COUNT", "128" }, { "RADIUS_SCALE", std::to_string(strength * gap) }, { "MAX_RADIUS", std::to_string(maxR) }, { "HL_GAIN", std::to_string(gain) }, { "HL_THRESHOLD", "0.2" }, { "DISC_EDGE", live ? "0" : "(-1.0)" }, { "CELLS", live ? "0" : "1" }, { "GAP", "0.5" }, { "LENS_COC", live ? "0" : "1" }, { "FILL", "1" }, { "EDGE_FIX", "1" }, { "PREP_SPLIT", "1" }, { "PART", std::to_string(part) }, { "LIGHT", light ? "1" : "0" }, { "POINTS", light ? "22" : "25" } };
 		for (int i = 3; i < argc; ++i) { if (a[i][0] == '@') continue; std::string q = a[i]; const size_t e = q.find('='); if (q.compare(0, e, "HL_GAIN")) v.push_back({ q.substr(0, e), q.substr(e + 1) }); }
+		if (by_value)
+		{
+			static const char *names[] = { "RADIUS_SCALE", "MAX_RADIUS", "HL_GAIN", "HL_THRESHOLD", "BLADES", "BLADE_ROT", "ANAMORPHIC", "CAT_EYE", "DISC_EDGE", "FRINGE", "LOOK_EDGE", "GAP", "FOCUS_VIEW" };      // the order of g_look
+			for (int i = 0; i < 13; ++i) for (size_t q = 0; q < v.size();) if (v[q].first == names[i]) { look_v[i] = (float)atof(v[q].second.c_str() + (v[q].second[0] == '(')); v.erase(v.begin() + q); } else ++q;
+			look_v[15] = 1;
+		}
 		std::vector<D3D_SHADER_MACRO> mc; for (auto &p : v) mc.push_back({ p.first.c_str(), p.second.c_str() }); mc.push_back({ nullptr, nullptr });
 		ID3DBlob *code = nullptr, *e = nullptr; ID3D11ComputeShader *r = nullptr; if (FAILED(comp(comp_src.data(), comp_src.size(), "t", mc.data(), nullptr, entry, "cs_5_0", 1 << 15, 0, &code, &e))) { puts((char *)e->GetBufferPointer()); exit(1); }
 		d->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &r); code->Release(); return r; };
@@ -68,7 +76,7 @@ int main(int argc, char **a)
 		if (fly && (live || i == 7)) for (int y = 0; y < 2; ++y) for (int q = 0; q < 2; ++q) for (int c = 0; c < 3; ++c) cv[((y + 90) * W + 200 + q) * 4 + c] = 100;
 		if (live) for (int y = 0; y < H / ds; ++y) for (int xx = 0; xx < W / ds; ++xx) dv[y * (W / ds) + xx] = 1 / (inside(xx * ds + 1 + 0.9f, y * ds + 1 - 0.8f) ? ZN : ZF);   // coarse, jittered depth
 		x->UpdateSubresource(col.t, 0, nullptr, cv.data(), W * 16, 0); x->UpdateSubresource(dep.t, 0, nullptr, dv.data(), W / ds * 4, 0);
-		const float k[16] = { 1.f / hw, 1.f / hh, 0, 0, sx / W, F, coc, sy / H, coc, 8.64f, ZONEW, live ? -1.f : -2.f - i, 1, 1, 1, 1 }; cb(6, k, 64);
+		float k[32] = { 1.f / hw, 1.f / hh, 0, 0, sx / W, F, coc, sy / H, coc, 8.64f, ZONEW, live ? -1.f : -2.f - i, 1, 1, 1, 1 }; memcpy(k + kLookAt, look_v, 64); cb(6, k, 128);
 		pass(cp, { dep, col }, { pn, pf, pc }, hw, hh); pass(ct, { pc, pc }, { T{}, T{}, tc }, hw, hh);
 		pass(gf, { pf, tc }, { g0, g1 }, hw, hh); pass(ff, { g0, g1, tc }, { fl }, hw, hh);
 		pass(gn, { pn, tc }, { g0, g1 }, hw, hh); pass(fn, { g0, g1, tc }, { nl }, hw, hh);

@@ -1,6 +1,6 @@
 // Photo Mode Bokeh: replacement for CP77's photo-mode depth-of-field blur passes.
-// Compiled at runtime by the plugin (D3DCompile, cs_5_1) with the defines below; each settings change
-// recompiles. Registers mirror the game's own passes exactly (space 0), so the game's root signature,
+// Compiled at runtime by the plugin (D3DCompile, cs_5_1) with the defines below. The look (blur size, disc shape ...) is not
+// compiled in: it arrives with every frame, see "look settings". Registers mirror the game's own passes exactly (space 0), so the game's root signature,
 // descriptor tables and constants stay valid.
 //
 //   main_gather : replaces the horizontal pass of the vanilla separable DoF (far: FIELD=1, near: FIELD=0)
@@ -13,19 +13,19 @@
 #define FIELD 1                 // 1 = far field (tile .y), 0 = near field (tile .x)
 #endif
 #ifndef SAMPLE_COUNT
-#define SAMPLE_COUNT 96         // 16..128
+#define SAMPLE_COUNT 128        // 16..128
 #endif
 #ifndef RADIUS_SCALE
-#define RADIUS_SCALE 3.0        // blur size relative to vanilla
+#define RADIUS_SCALE 4.0        // blur size relative to vanilla
 #endif
 #ifndef MAX_RADIUS
-#define MAX_RADIUS 64.0         // half-res texels
+#define MAX_RADIUS 80.0         // half-res texels
 #endif
 #ifndef HL_THRESHOLD
-#define HL_THRESHOLD 1.0        // luma where highlight boost starts
+#define HL_THRESHOLD 0.2        // luma where highlight boost starts
 #endif
 #ifndef HL_GAIN
-#define HL_GAIN 1.0             // 0 = plain average
+#define HL_GAIN 8.0             // 0 = plain average
 #endif
 #ifndef BLADES
 #define BLADES 0                // 0 = round, 5..9 = polygonal aperture
@@ -44,17 +44,6 @@
 #endif
 #ifndef POINT_TAPS
 #define POINT_TAPS EDGE_FIX     // 1 = each gather tap reads exactly one texel (no bilinear mixing across edges); on with Clean edges
-#endif
-#ifndef DIAG_TAPS
-#define DIAG_TAPS 0             // diagnostics (far field): R = share of gather weight from bright taps (luma > DIAG_LUMA),
-                                // G = their mean own CoC / 8, B = their mean tile CoC / 40
-#endif
-#ifndef DIAG_LUMA
-#define DIAG_LUMA 1.0
-#endif
-#ifndef DIAG_DIMS
-#define DIAG_DIMS 0             // diagnostics: prep stores (depth w,h, colour w,h) in far-layer texel (0,0); the far gather draws
-                                // them as white bars (length = value in full-res px) with red ticks every 256 px, top-left
 #endif
 #ifndef EDGE_SOFT
 #define EDGE_SOFT 0.5           // own CoC (half-res texels) at which a pixel counts fully as out of focus
@@ -107,15 +96,6 @@
                                 // the background. 0 = the near layer fills it with the unblurred picture (ragged, coloured edge in front of lights)
 #endif
 #define SPREAD (NEAR_SPREAD && SOLID_DISC && EDGE_FIX && DEBUG_VIEW == 0)
-// ring lattice: 1 + 6 + 12 + ... + 6J taps, each stands for the same area; J chosen from the quality setting
-#if SAMPLE_COUNT >= 128
-#define RINGS 6                 // 127 taps
-#elif SAMPLE_COUNT >= 96
-#define RINGS 5                 // 91
-#else
-#define RINGS 4                 // 61
-#endif
-#define RING_TAPS (1 + 3 * RINGS * (RINGS + 1))
 
 // ---- lens look (all 0 = plain discs)
 #ifndef CAT_EYE
@@ -150,9 +130,17 @@
 #ifndef FOCUS_VIEW
 #define FOCUS_VIEW 0            // tint what is in focus green
 #endif
-#ifndef DIAG_CB
-#define DIAG_CB 0               // diagnostics: the composite draws the game's focus constants and the centre depth as bars
+
+// ring lattice: 1 + 6 + 12 + ... + 6J taps, each stands for the same area; J chosen from the quality setting. Compiled in: a loop
+// whose length is not known to the compiler takes a third longer
+#if SAMPLE_COUNT >= 128
+#define RINGS 6                 // 127 taps
+#elif SAMPLE_COUNT >= 96
+#define RINGS 5                 // 91
+#else
+#define RINGS 4                 // 61
 #endif
+#define RING_TAPS (1 + 3 * RINGS * (RINGS + 1))
 
 #define GOLDEN_ANGLE 2.39996323
 #define TWO_PI       6.28318531
@@ -164,7 +152,57 @@ cbuffer COM : register(b6, space0)
     float4 g_c1;
     float4 g_c2;
     float2 g_c3;
+    float4 g_look[4];                             // the plugin's: look settings (set_look in PhotoBokeh.cpp)
 };
+
+// ---------------------------------------------------------------- look settings
+// They change while the game runs, so they are values and take effect in the next frame. The plugin writes them behind the game's own
+// constants of the first and the last pass. The passes in between do not get those: main_prep hands the values on in the first texels
+// of its layers, main_gather in those of its second output. The defines above are only what counts when nothing was handed over.
+static float  Strength = RADIUS_SCALE, MaxRadius = MAX_RADIUS, HlGain = HL_GAIN, HlFrom = HL_THRESHOLD;
+static int    Blades = BLADES;
+static float  BladeRot = BLADE_ROT, Anamorphic = ANAMORPHIC, CatEye = CAT_EYE;
+static float  DiscEdge = DISC_EDGE, Fringe = FRINGE, LookEdge = LOOK_EDGE, Gap = GAP;
+static bool   FocusView = FOCUS_VIEW != 0;
+static float  Frame = 0.0;                        // photo frame + 1, 0 = live view
+static float2 Squash = 1.0;                       // squash applied to every tap offset
+void LookFromPlugin()
+{
+    if (g_look[3].w == 1.0)
+    {
+        Strength = g_look[0].x; MaxRadius = g_look[0].y; HlGain = g_look[0].z; HlFrom = g_look[0].w;
+        Blades = (int)g_look[1].x; BladeRot = g_look[1].y; Anamorphic = g_look[1].z; CatEye = g_look[1].w;
+        DiscEdge = g_look[2].x; Fringe = g_look[2].y; LookEdge = g_look[2].z; Gap = g_look[2].w;
+        FocusView = g_look[3].x > 0.5;
+    }
+    Frame = max(-g_c2.w - 1.0, 0.0);
+    Squash = float2(1.0 - 0.5 * Anamorphic, 1.0);
+}
+// Plain round discs are the usual case. RUN writes the pass out twice, and the compiler removes all the disc shaping from the second copy.
+bool Shaped() { return Blades >= 3 || Anamorphic != 0.0 || CatEye != 0.0 || DiscEdge != 0.0 || Fringe != 0.0 || LookEdge != 0.0; }
+#define RUN(pass) [branch] if (Shaped()) pass; else { Blades = 0; Anamorphic = CatEye = DiscEdge = Fringe = LookEdge = 0.0; Squash = 1.0; pass; }
+#define LOOK_TEXELS 5
+#define LOOK_UNIT   1024.0                        // stored this much smaller: nearly black, in case one is ever used as a colour
+float3 LookTexel(uint i)
+{
+    const float3 v = i == 0 ? float3(Frame, Strength, MaxRadius) : i == 1 ? float3(HlGain, HlFrom, Blades) : i == 2 ? float3(BladeRot, Anamorphic, CatEye)
+                   : i == 3 ? float3(DiscEdge, Fringe, LookEdge) : float3(Gap, 0.0, 1.0);
+    return v / LOOK_UNIT;
+}
+bool IsLookTexel(uint2 px) { return px.y == 0 && px.x < LOOK_TEXELS; }
+void LookFromTexels(Texture2D<float4> t)
+{
+    const float3 e = t.Load(int3(4, 0, 0)).rgb * LOOK_UNIT;
+    Frame = t.Load(int3(0, 0, 0)).r * LOOK_UNIT;
+    if (abs(e.z - 1.0) < 0.01)
+    {
+        const float3 a = t.Load(int3(0, 0, 0)).rgb * LOOK_UNIT, b = t.Load(int3(1, 0, 0)).rgb * LOOK_UNIT, c = t.Load(int3(2, 0, 0)).rgb * LOOK_UNIT, d = t.Load(int3(3, 0, 0)).rgb * LOOK_UNIT;
+        Strength = a.y; MaxRadius = a.z; HlGain = b.x; HlFrom = b.y; Blades = (int)(b.z + 0.5);
+        BladeRot = c.x; Anamorphic = c.y; CatEye = c.z; DiscEdge = d.x; Fringe = d.y; LookEdge = d.z;
+        Gap = e.x;
+    }
+    Squash = float2(1.0 - 0.5 * Anamorphic, 1.0);
+}
 
 SamplerState g_smp : register(s11, space0);
 
@@ -190,28 +228,33 @@ float OwnMask(float ownCoc)
 #if EDGE_FIX
     return saturate(ownCoc / EDGE_SOFT);
 #else
-    return 1.0;
+    return ownCoc < 0.0 ? 0.0 : 1.0;                // < 0: a texel with the look settings
 #endif
 }
 
 // polygon radius (1 at the corners' inscribed circle scale) for direction ang
 float ShapeScale(float ang)
 {
-#if BLADES >= 3
-    const float seg = TWO_PI / BLADES;
-    float a = ang - BLADE_ROT;
-    a = a - seg * floor(a / seg);                  // 0..seg
-    return cos(PI / BLADES) / cos(a - seg * 0.5);
-#else
-    return 1.0;
-#endif
+    float k = 1.0;
+    [branch] if (Blades >= 3)
+    {
+        const float seg = TWO_PI / (float)max(Blades, 3);
+        float a = ang - BladeRot;
+        a = a - seg * floor(a / seg);              // 0..seg
+        k = cos(seg * 0.5) / cos(a - seg * 0.5);
+    }
+    return k;
+}
+// the same for the place v in a disc (discs are upside down)
+float ShapeAt(float2 v)
+{
+    float k = 1.0;
+    [branch] if (Blades >= 3) k = ShapeScale(atan2(-v.y, -v.x - 1e-6));
+    return k;
 }
 
 // direction of tap i on ring j (1-based); odd rings are offset by half a step
 float RingAngle(uint j, uint i) { return TWO_PI * ((float)i + ((j & 1) ? 0.5 : 0.0)) / (6.0 * (float)max(j, 1)) + 0.35 * (float)j; }
-
-// squash applied to every tap offset
-static const float2 kSquash = float2(1.0 - 0.5 * ANAMORPHIC, 1.0);
 
 #if CELLS
 // A lamp shows up in frame n at the place of lens point n within its disc. If the frames only blurred that spot, the 25 spots
@@ -229,27 +272,25 @@ float2 LensPointAt(uint n)
 }
 float Phi(float2 v)
 {
-#if BLADES >= 3
-    v /= max(ShapeScale(atan2(-v.y, -v.x - 1e-6)), 1e-3);
-#endif
-    return saturate(1.0 - dot(v, v) / (GAP * GAP));
+    v /= max(ShapeAt(v), 1e-3);
+    return saturate(1.0 - dot(v, v) / (Gap * Gap));
 }
-void CellFrame(float code)      // code = what main_prep left in texel (0,0)
+void CellFrame()
 {
-    const uint n1 = (uint)(code * 1024.0 + 0.5);
+    const uint n1 = (uint)(Frame + 0.5);
     s_cells = n1 >= 1 && n1 <= POINTS;
     s_point = LensPointAt(max(n1, 1) - 1);
 }
 // q -> place in the whole disc, before the shape (length 1 = rim)
 float2 CellPlace(float2 q, out float2 x)
 {
-    x = s_point + q * GAP * ShapeScale(atan2(-q.y, -q.x - 1e-6));
-    return x / max(ShapeScale(atan2(-x.y, -x.x - 1e-6)), 1e-3);
+    x = s_point + q * Gap * ShapeAt(q);
+    return x / max(ShapeAt(x), 1e-3);
 }
 float CellProfile(float2 q, float2 uv, float tapR)
 {
     float2 x; const float2 p = CellPlace(q, x);
-    const float l = length(p), full = tapR / GAP;
+    const float l = length(p), full = tapR / Gap;
     float w = saturate(1.0 - dot(q, q)) * saturate((1.0 - l) * full + 0.5);
     [branch] if (w > 0.0)
     {
@@ -257,11 +298,11 @@ float CellProfile(float2 q, float2 uv, float tapR)
         [loop] for (uint m = 0; m < POINTS; ++m) sum += Phi(x - LensPointAt(m));
         w /= max(sum, 1e-3);
     }
-    if (LOOK_EDGE < 0.0) w *= 1.0 + LOOK_EDGE * saturate(l * l);
-    if (LOOK_EDGE > 0.0) w *= 1.0 + 3.0 * LOOK_EDGE * smoothstep(0.6, 0.9, l);
-    if (CAT_EYE > 0.0)
+    if (LookEdge < 0.0) w *= 1.0 + LookEdge * saturate(l * l);
+    if (LookEdge > 0.0) w *= 1.0 + 3.0 * LookEdge * smoothstep(0.6, 0.9, l);
+    if (CatEye > 0.0)
     {
-        const float2 shift = (uv - 0.5) * float2(1.743, 0.981) * (1.1 * CAT_EYE);
+        const float2 shift = (uv - 0.5) * float2(1.743, 0.981) * (1.1 * CatEye);
         w *= saturate((1.0 - length(p - shift)) * max(full * 0.5, 2.0) + 0.5);
     }
     return w;
@@ -276,11 +317,11 @@ float DiscProfile(float2 q, float2 uv, float tapR)
 #endif
     float w = 1.0;
     const float l = length(q);
-    if (DISC_EDGE < 0.0) w *= 1.0 + DISC_EDGE * saturate(l * l);
-    if (DISC_EDGE > 0.0) w *= 1.0 + 3.0 * DISC_EDGE * smoothstep(0.6, 0.9, l);
-    if (CAT_EYE > 0.0)
+    if (DiscEdge < 0.0) w *= 1.0 + DiscEdge * saturate(l * l);
+    if (DiscEdge > 0.0) w *= 1.0 + 3.0 * DiscEdge * smoothstep(0.6, 0.9, l);
+    if (CatEye > 0.0)
     {
-        const float2 shift = (uv - 0.5) * float2(1.743, 0.981) * (1.1 * CAT_EYE);      // length 1.1 x CAT_EYE in the corners
+        const float2 shift = (uv - 0.5) * float2(1.743, 0.981) * (1.1 * CatEye);      // length 1.1 x CatEye in the corners
         w *= saturate((1.0 - length(q - shift)) * max(tapR * 0.5, 2.0) + 0.5);
     }
     return w;
@@ -288,19 +329,19 @@ float DiscProfile(float2 q, float2 uv, float tapR)
 // mean of the profile over a disc (keeps the foreground's coverage right)
 float DiscMean(float2 uv)
 {
-    float m = DISC_EDGE < 0.0 ? 1.0 + 0.5 * DISC_EDGE : 1.0 + 1.3 * DISC_EDGE;
-    if (CAT_EYE > 0.0)
+    float m = DiscEdge < 0.0 ? 1.0 + 0.5 * DiscEdge : 1.0 + 1.3 * DiscEdge;
+    if (CatEye > 0.0)
     {
-        const float k = min(length((uv - 0.5) * float2(1.743, 0.981)) * 1.1 * CAT_EYE, 1.9);
+        const float k = min(length((uv - 0.5) * float2(1.743, 0.981)) * 1.1 * CatEye, 1.9);
         m *= (2.0 * acos(k * 0.5) - k * 0.5 * sqrt(4.0 - k * k)) / PI;
     }
     return m;
 }
-float3 FringeTint(float l) { return 1.0 + FRINGE * 1.4 * (saturate(l) - 0.667) * float3(1.0, 0.0, -1.0); }
+float3 FringeTint(float l) { return 1.0 + Fringe * 1.4 * (saturate(l) - 0.667) * float3(1.0, 0.0, -1.0); }
 float3 FringeTint2(float2 q)
 {
 #if CELLS
-    if (FRINGE > 0.0 && s_cells) { float2 x; return FringeTint(length(CellPlace(q, x))); }
+    if (Fringe > 0.0 && s_cells) { float2 x; return FringeTint(length(CellPlace(q, x))); }
 #endif
     return FringeTint(length(q));
 }
@@ -310,6 +351,11 @@ Texture2D<float4>   g_colorCoc : register(t0, space0);   // half-res colour (+Co
 Texture2D<float2>   g_tileCoc  : register(t1, space0);   // dilated CoC (near, far)
 RWTexture2D<float4> g_outReal  : register(u0, space0);
 RWTexture2D<float4> g_outImag  : register(u1, space0);
+void PutImag(uint2 px, float4 v)                  // the fill pass only uses .a, so the look settings travel in .rgb
+{
+    if (IsLookTexel(px)) v.rgb = LookTexel(px.x);
+    g_outImag[px] = v;
+}
 
 // Near field with spread. Out: u0 = foreground colour x coverage, coverage; u1 = colour behind the foreground, search radius
 void GatherNearSpread(uint2 px)
@@ -317,7 +363,7 @@ void GatherNearSpread(uint2 px)
     const float2 texel  = g_c0.xy;
     const float2 uv     = (float2(px) + 0.5) * texel;
     const float4 centre = g_colorCoc.Load(int3(px, 0));
-    const float  tileR  = min(g_tileCoc.SampleLevel(g_smp, uv, 0.0).x * RADIUS_SCALE, MAX_RADIUS);
+    const float  tileR  = min(g_tileCoc.SampleLevel(g_smp, uv, 0.0).x * Strength, MaxRadius);
 
     // which blurred foreground can reach this pixel? coarse search over the largest possible radius
     float R = tileR;
@@ -326,19 +372,19 @@ void GatherNearSpread(uint2 px)
         [loop]
         for (uint i = 1; i < 61; ++i)
         {
-            const float dist = (float)ring / 4.5 * MAX_RADIUS;
+            const float dist = (float)ring / 4.5 * MaxRadius;
             float s, c;
             sincos(RingAngle(ring, slot), s, c);
             if (++slot == 6 * ring) { slot = 0; ++ring; }
-            const float r = min(g_tileCoc.SampleLevel(g_smp, saturate(uv + float2(c, s) * dist * texel), 0.0).x * RADIUS_SCALE, MAX_RADIUS);
-            if (r + MAX_RADIUS / 4.5 >= dist) R = max(R, r);
+            const float r = min(g_tileCoc.SampleLevel(g_smp, saturate(uv + float2(c, s) * dist * texel), 0.0).x * Strength, MaxRadius);
+            if (r + MaxRadius / 4.5 >= dist) R = max(R, r);
         }
     }
     [branch]
     if (R < 0.5)
     {
         g_outReal[px] = float4(0.0, 0.0, 0.0, 0.0);
-        g_outImag[px] = float4(centre.rgb, 0.0);
+        PutImag(px, float4(centre.rgb, 0.0));
         return;
     }
 
@@ -356,16 +402,16 @@ void GatherNearSpread(uint2 px)
         float s, c;
         sincos(ang, s, c);
         const float  dist = r01 * R;
-        const float2 suv  = saturate(uv + float2(c, s) * kSquash * (dist * ShapeScale(ang)) * texel);
+        const float2 suv  = saturate(uv + float2(c, s) * Squash * (dist * ShapeScale(ang)) * texel);
         const float4 tap  = g_colorCoc.Load(int3(min(int2(suv * layerSize), int2(layerSize) - 1), 0));
-        const float  tapR = clamp(tap.a * RADIUS_SCALE, 1.0, MAX_RADIUS);
+        const float  tapR = clamp(tap.a * Strength, 1.0, MaxRadius);
         // a tap stands for R^2/N of area and spreads its light over tapR^2
 #if CELLS
         mean += DiscProfile(float2(c, s) * r01, uv, R);
 #endif
         const float  w    = saturate(tapR - dist + 1.0) * OwnMask(tap.a) * min(R * R / ((float)RING_TAPS * tapR * tapR), 1.0)
                           * DiscProfile(float2(c, s) * (dist / tapR), uv, tapR);   // foreground discs are upside down: the cut is on the other side
-        const float  hw   = w * (1.0 + HL_GAIN * max(Luma(tap.rgb) - HL_THRESHOLD, 0.0));
+        const float  hw   = w * (1.0 + HlGain * max(Luma(tap.rgb) - HlFrom, 0.0));
         fg += tap.rgb * FringeTint2(float2(c, s) * (dist / tapR)) * hw; fw += hw; cov += w;
         // clearly outside any foreground (dilated CoC = 0): what is behind it
         const float  b    = g_tileCoc.SampleLevel(g_smp, suv, 0.0).x > 0.0 ? 0.0 : 1.0 - 0.8 * r01;
@@ -381,54 +427,36 @@ void GatherNearSpread(uint2 px)
     // barely blurred pixels keep their own colour
     bg  = lerp(centre.rgb, bg, saturate((tileR - 2.0) / 4.0));
     g_outReal[px] = float4(fg * cov, cov);
-    g_outImag[px] = float4(bg, R);
+    PutImag(px, float4(bg, R));
 }
 
-[numthreads(16, 16, 1)]
-void main_gather(uint3 tid : SV_DispatchThreadID)
+void Gather(uint2 px)
 {
 #if CELLS
-    CellFrame(g_colorCoc.Load(int3(0, 0, 0)).r);
+    CellFrame();
 #endif
 #if SPREAD && !FIELD
-    GatherNearSpread(tid.xy);
+    GatherNearSpread(px);
 #else
     const float2 texel = g_c0.xy;
-    const float2 uv    = (float2(tid.xy) + 0.5) * texel;
+    const float2 uv    = (float2(px) + 0.5) * texel;
     float        tile   = FieldCoc(g_tileCoc.SampleLevel(g_smp, uv, 0.0));
     const float4 centre = g_colorCoc.SampleLevel(g_smp, uv, 0.0);
 #if DEBUG_VIEW
     {
-        if (DEBUG_VIEW == 3) { g_outReal[tid.xy] = float4(centre.rgb, tile); g_outImag[tid.xy] = float4(0.0, 0.0, 0.0, tile); return; }
+        if (DEBUG_VIEW == 3) { g_outReal[px] = float4(centre.rgb, tile); PutImag(px, float4(0.0, 0.0, 0.0, tile)); return; }
         const float v = DEBUG_VIEW == 1 ? centre.a : tile;
-        g_outReal[tid.xy] = float4(saturate(v * 0.05), 0.0, 1.0, tile);   // R = CoC/20, G = 0, B = 1: easy to mask
-        g_outImag[tid.xy] = float4(0.0, 0.0, 0.0, tile);
+        g_outReal[px] = float4(saturate(v * 0.05), 0.0, 1.0, tile);   // R = CoC/20, G = 0, B = 1: easy to mask
+        PutImag(px, float4(0.0, 0.0, 0.0, tile));
         return;
     }
 #endif
 
-#if DIAG_DIMS && FIELD
-    {
-        const uint band = tid.y / 30;                       // bands of 30 half-res rows; odd bands 1,3,5,7,9 hold bars
-        if (tid.x < 1900 && band >= 1 && band <= 9 && (band & 1))
-        {
-            float2 ls; g_colorCoc.GetDimensions(ls.x, ls.y);
-            const float4 d = g_colorCoc.Load(int3(0, 0, 0));
-            const float v = band == 1 ? d.x : band == 3 ? d.y : band == 5 ? d.z : band == 7 ? d.w : ls.x * 2.0;
-            const float x = tid.x * 2.0;
-            float3 c = x < v ? float3(4.0, 4.0, 4.0) : float3(0.0, 0.0, 0.0);
-            if (fmod(x, 256.0) < 4.0) c = float3(4.0, 0.0, 0.0);
-            g_outReal[tid.xy] = float4(c, tile);
-            g_outImag[tid.xy] = float4(0.0, 0.0, 0.0, tile);
-            return;
-        }
-    }
-#endif
 
 #if BEHIND && SPREAD && FIELD
     // on a blurred foreground object: look past its edge for the background it hides. b* = sharp part, f* = blurred part of it
     float3 bCol = 0.0, fCol = 0.0; float bW = 0.0, fW = 0.0, fCoc = 0.0;
-    const float nearR = min(g_tileCoc.SampleLevel(g_smp, uv, 0.0).x * RADIUS_SCALE, MAX_RADIUS);
+    const float nearR = min(g_tileCoc.SampleLevel(g_smp, uv, 0.0).x * Strength, MaxRadius);
     [branch]
     if (nearR > 0.5 && !(centre.a > 0.0))
     {
@@ -445,6 +473,7 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
             const float2 suv = saturate(uv + float2(c, s) * (r01 * (nearR + 3.0)) * texel);
             if (g_tileCoc.SampleLevel(g_smp, suv, 0.0).x > 0.0) continue;
             const float4 tap = g_colorCoc.Load(int3(min(int2(suv * ls), int2(ls) - 1), 0));
+            if (tap.a < 0.0) continue;                      // look settings
             if (first < 0.0) first = r01;
             const float  w   = exp2(-BEHIND_NEAR * (r01 - first));
             if (tap.a > 0.0) { fCol += tap.rgb * w; fCoc += tap.a * w; fW += w; } else { bCol += tap.rgb * (w / (1.0 + BEHIND_CALM * Luma(tap.rgb))); bW += w; }
@@ -459,20 +488,20 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
     if (!(tile > 0.0))
     {
 #if BEHIND && SPREAD && FIELD
-        if (bW > 0.0) { g_outReal[tid.xy] = float4(bCol / bW, 0.0); g_outImag[tid.xy] = 0.0; return; }
+        if (bW > 0.0) { g_outReal[px] = float4(bCol / bW, 0.0); PutImag(px, 0.0); return; }
 #endif
-        g_outReal[tid.xy] = float4(centre.rgb, 0.0);
-        g_outImag[tid.xy] = float4(centre.rgb, 0.0);
+        g_outReal[px] = float4(centre.rgb, 0.0);
+        PutImag(px, float4(centre.rgb, 0.0));
         return;
     }
 
 #if FAR_OWN && FIELD
     // a pixel in focus (own blur 0) still looks as far as the largest blur nearby, to find what is behind it
-    const float radius = min((centre.a > 0.0 ? centre.a : tile) * RADIUS_SCALE, MAX_RADIUS);
+    const float radius = min((centre.a > 0.0 ? centre.a : tile) * Strength, MaxRadius);
 #else
-    const float radius = min(tile * RADIUS_SCALE, MAX_RADIUS);
+    const float radius = min(tile * Strength, MaxRadius);
 #endif
-    const float rot = Ign(tid.xy) * TWO_PI;
+    const float rot = Ign(px) * TWO_PI;
 
     // The tile CoC is dilated (3x3 max), so a sharp pixel next to a blurred one gets a large tile radius and
     // its colour would leak into the blur as a ghost copy of the silhouette. The layer's own alpha holds each
@@ -480,7 +509,7 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
     // the mask is then 1 everywhere and this degrades to the plain gather.
     float2 layerSize;
     g_colorCoc.GetDimensions(layerSize.x, layerSize.y);
-    float  wc   = (1.0 + HL_GAIN * max(Luma(centre.rgb) - HL_THRESHOLD, 0.0)) * OwnMask(centre.a);
+    float  wc   = (1.0 + HlGain * max(Luma(centre.rgb) - HlFrom, 0.0)) * OwnMask(centre.a);
     float3 acc  = centre.rgb * wc;
     float  wsum = wc;
 #if SOFT_BOOST
@@ -494,14 +523,11 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
     }
 #endif
 #if LIGHT && FIELD
-    bSoft *= HL_GAIN * max(min(Luma(centre.rgb), LIGHT_CAP) - HL_THRESHOLD, 0.0) / max(HL_GAIN * max(Luma(centre.rgb) - HL_THRESHOLD, 0.0), 1e-4);
+    bSoft *= HlGain * max(min(Luma(centre.rgb), LIGHT_CAP) - HlFrom, 0.0) / max(HlGain * max(Luma(centre.rgb) - HlFrom, 0.0), 1e-4);
     float3 bAcc = centre.rgb * bSoft;
 #else
     float3 bAcc = centre.rgb * min(1.0, BOOST_CAP / max(Luma(centre.rgb), 1e-4)) * bSoft;
 #endif
-#endif
-#if DIAG_TAPS
-    float dW = 0.0, dCoc = 0.0, dTile = 0.0;
 #endif
 
 #if SOLID_DISC
@@ -522,7 +548,7 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
         float s, c;
         sincos(ang, s, c);
         const float  dist = r01 * radius;                       // in aperture-shape units
-        const float2 suv  = saturate(uv + float2(c, s) * kSquash * (dist * ShapeScale(ang)) * texel);
+        const float2 suv  = saturate(uv + float2(c, s) * Squash * (dist * ShapeScale(ang)) * texel);
 
 #if POINT_TAPS
         // one texel per tap: a bilinear tap straddling a sharp edge mixes the sharp colour with the
@@ -532,19 +558,19 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
         const float4 tap    = g_colorCoc.SampleLevel(g_smp, suv, 0.0);
 #endif
 #if FAR_OWN && FIELD
-        const float  tapR   = min(tap.a * RADIUS_SCALE, MAX_RADIUS);
+        const float  tapR   = min(tap.a * Strength, MaxRadius);
 #else
-        const float  tapR   = min(FieldCoc(g_tileCoc.SampleLevel(g_smp, suv, 0.0)) * RADIUS_SCALE, MAX_RADIUS);
+        const float  tapR   = min(FieldCoc(g_tileCoc.SampleLevel(g_smp, suv, 0.0)) * Strength, MaxRadius);
 #endif
         float        cover  = saturate(tapR - dist + 1.0);     // scatter-as-gather: does the tap's disc reach us?
 #if BEHIND_OUT && FIELD
         // what lies clearly behind a slightly blurred object is hidden by it; single sharp samples of it would sparkle there
-        if (centre.a > 0.0) cover *= 1.0 - saturate((tap.a - centre.a) * RADIUS_SCALE - 1.0) * smoothstep(1.3, 2.0, tap.a / centre.a);
+        if (centre.a > 0.0) cover *= 1.0 - saturate((tap.a - centre.a) * Strength - 1.0) * smoothstep(1.3, 2.0, tap.a / centre.a);
 #endif
 #if LIGHT && FIELD
-        const float  hw     = 1.0 + HL_GAIN * max(min(Luma(tap.rgb), LIGHT_CAP) - HL_THRESHOLD, 0.0);
+        const float  hw     = 1.0 + HlGain * max(min(Luma(tap.rgb), LIGHT_CAP) - HlFrom, 0.0);
 #else
-        const float  hw     = 1.0 + HL_GAIN * max(Luma(tap.rgb) - HL_THRESHOLD, 0.0);
+        const float  hw     = 1.0 + HlGain * max(Luma(tap.rgb) - HlFrom, 0.0);
 #endif
         const float  q      = dist / max(tapR, 1.0);
 #if SOFT_BOOST
@@ -560,18 +586,7 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
 #endif
         acc  += tap.rgb * FringeTint2(float2(c, s) * -q) * w;
         wsum += w;
-#if DIAG_TAPS
-        if (Luma(tap.rgb) > DIAG_LUMA) { dW += w; dCoc += w * tap.a; dTile += w * tapR / RADIUS_SCALE; }
-#endif
     }
-#if DIAG_TAPS && FIELD
-    {
-        const float b = max(dW, 1e-6);
-        g_outReal[tid.xy] = float4(dW / max(wsum, 1e-6), saturate(dCoc / b / 8.0), saturate(dTile / b / 40.0), tile);
-        g_outImag[tid.xy] = float4(0.0, 0.0, 0.0, tile);
-        return;
-    }
-#endif
 
     // nothing out of focus nearby (e.g. a sharp pixel ringed by sharp pixels): keep its own colour
 #if SOFT_BOOST
@@ -602,16 +617,23 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
     if (bW > 0.0) { outc = (outc * fW + bCol) / hidden; wsum *= fW / hidden; }
 #endif
 #if FAR_OWN && FIELD
-    g_outReal[tid.xy] = float4(outc, radius / max(RADIUS_SCALE, 1e-4));   // the fill pass uses the same size
+    g_outReal[px] = float4(outc, radius / max(Strength, 1e-4));   // the fill pass uses the same size
 #else
-    g_outReal[tid.xy] = float4(outc, tile);
+    g_outReal[px] = float4(outc, tile);
 #endif
 #if SOLID_DISC
-    g_outImag[tid.xy] = float4(0.0, 0.0, 0.0, wsum / (float)RING_TAPS);   // total weight: lets the fill pass average exactly
+    PutImag(px, float4(0.0, 0.0, 0.0, wsum / (float)RING_TAPS));   // total weight: lets the fill pass average exactly
 #else
-    g_outImag[tid.xy] = float4(0.0, 0.0, 0.0, tile);
+    PutImag(px, float4(0.0, 0.0, 0.0, tile));
 #endif
 #endif
+}
+
+[numthreads(16, 16, 1)]
+void main_gather(uint3 tid : SV_DispatchThreadID)
+{
+    LookFromTexels(g_colorCoc);
+    RUN(Gather(tid.xy))
 }
 
 // ---------------------------------------------------------------- fill (second pass)
@@ -620,16 +642,15 @@ Texture2D<float4>   f_imag : register(t1, space0);   // .a = the gather's total 
 Texture2D<float2>   f_tile : register(t2, space0);   // dilated CoC
 RWTexture2D<float4> f_out  : register(u0, space0);
 
-[numthreads(16, 16, 1)]
-void main_fill(uint3 tid : SV_DispatchThreadID)
+void Fill(uint2 px)
 {
     const float2 texel = g_c0.xy;
-    const float2 uv    = (float2(tid.xy) + 0.5) * texel;
+    const float2 uv    = (float2(px) + 0.5) * texel;
 #if SPREAD && !FIELD
     // out: premultiplied near layer; alpha = how much of the scene it hides
-    float4 fg = f_real.Load(int3(tid.xy, 0));
-    float4 bg = f_imag.Load(int3(tid.xy, 0));
-    const float tileR = min(f_tile.SampleLevel(g_smp, uv, 0.0).x * RADIUS_SCALE, MAX_RADIUS);
+    float4 fg = f_real.Load(int3(px, 0));
+    float4 bg = f_imag.Load(int3(px, 0));
+    const float tileR = min(f_tile.SampleLevel(g_smp, uv, 0.0).x * Strength, MaxRadius);
     [branch]
     if (bg.a > 0.0)
     {
@@ -644,7 +665,7 @@ void main_fill(uint3 tid : SV_DispatchThreadID)
             if (++slot == 6 * ring) { slot = 0; ++ring; }
             float s, c;
             sincos(ang, s, c);
-            const float2 suv = saturate(uv + float2(c, s) * (r01 * ShapeScale(ang)) * kSquash * cell);
+            const float2 suv = saturate(uv + float2(c, s) * (r01 * ShapeScale(ang)) * Squash * cell);
             const float  w   = 1.0 - r01 * r01;
             fa += f_real.SampleLevel(g_smp, suv, 0.0) * w;
             ba += f_imag.SampleLevel(g_smp, suv, 0.0).rgb * w;
@@ -654,26 +675,26 @@ void main_fill(uint3 tid : SV_DispatchThreadID)
         bg.rgb = lerp(bg.rgb, ba / ws, saturate((tileR - 2.0) / 4.0));
     }
 #if BEHIND
-    f_out[tid.xy] = fg;                                 // the composite puts the far layer behind it
+    f_out[px] = fg;                                 // the composite puts the far layer behind it
     return;
 #endif
     // on the object itself (and the texels next to it) the sharp scene must not show: put the filled-in colour behind
     const float z = saturate(tileR - 0.5) * (1.0 - fg.a);
-    f_out[tid.xy] = float4(fg.rgb + bg.rgb * z, fg.a + z);
+    f_out[px] = float4(fg.rgb + bg.rgb * z, fg.a + z);
     return;
 #endif
     float3 col = f_real.SampleLevel(g_smp, uv, 0.0).rgb;
     float known = 0.0;                                  // how much light went into this pixel, 0 = nothing out of focus here (PART 4)
 #if FILL
 #if FAR_OWN && FIELD
-    const float tile = f_real.Load(int3(tid.xy, 0)).a;
+    const float tile = f_real.Load(int3(px, 0)).a;
 #else
     const float tile = FieldCoc(f_tile.SampleLevel(g_smp, uv, 0.0));
 #endif
     [branch]
     if (tile > 0.0)
     {
-        const float  radius = min(tile * RADIUS_SCALE, MAX_RADIUS);
+        const float  radius = min(tile * Strength, MaxRadius);
 #if SOLID_DISC
         // small disc over one lattice cell, smooth falloff. Weighted by each neighbour's gather weight, so the two passes
         // together equal one highlight-weighted disc, and neighbours with nothing out of focus (weight 0) add nothing.
@@ -689,7 +710,7 @@ void main_fill(uint3 tid : SV_DispatchThreadID)
             if (++slot == 6 * ring) { slot = 0; ++ring; }
             float s, c;
             sincos(ang, s, c);
-            const float2 suv = saturate(uv + float2(c, s) * (r01 * ShapeScale(ang)) * kSquash * cell);
+            const float2 suv = saturate(uv + float2(c, s) * (r01 * ShapeScale(ang)) * Squash * cell);
             const float  w   = f_imag.SampleLevel(g_smp, suv, 0.0).a * (1.0 - r01 * r01);
             acc  += f_real.SampleLevel(g_smp, suv, 0.0).rgb * w;
             wsum += w; all += 1.0 - r01 * r01;
@@ -710,7 +731,14 @@ void main_fill(uint3 tid : SV_DispatchThreadID)
 #endif
     }
 #endif
-    f_out[tid.xy] = float4(col, known);
+    f_out[px] = float4(col, known);
+}
+
+[numthreads(16, 16, 1)]
+void main_fill(uint3 tid : SV_DispatchThreadID)
+{
+    LookFromTexels(f_imag);
+    RUN(Fill(tid.xy))
 }
 
 // ---------------------------------------------------------------- prep (replaces the game's downsample + CoC pass)
@@ -768,7 +796,7 @@ float2 NearFar(float z)
     // Nothing far away gets a larger disc than infinity, but something close in front of the focus does (nearer than half the
     // focus distance): only the largest allowed radius stops it. In photos the camera moves over the whole lens, so a smaller
     // blur per frame would leave gaps between the lens points.
-    return clamp(nf, 0.0, float2(OWN_LENS ? max(g_c2.x, MAX_RADIUS / max(RADIUS_SCALE * g_c2.y, 1e-3)) : g_c2.x, g_c2.x));
+    return clamp(nf, 0.0, float2(OWN_LENS ? max(g_c2.x, MaxRadius / max(Strength * g_c2.y, 1e-3)) : g_c2.x, g_c2.x));
 }
 float4 NearC4(float4 z) { return float4(NearFar(z.x).x, NearFar(z.y).x, NearFar(z.z).x, NearFar(z.w).x) * g_c2.y; }
 float4 FarC4(float4 z)  { return float4(NearFar(z.x).y, NearFar(z.y).y, NearFar(z.z).y, NearFar(z.w).y) * g_c2.y; }
@@ -875,6 +903,7 @@ void main_zone(uint3 tid : SV_DispatchThreadID)
 [numthreads(16, 16, 1)]
 void main_prep(uint3 tid : SV_DispatchThreadID)
 {
+    LookFromPlugin();
     const float2 st = g_c0.xy / g_c3.xy;                  // full-res uv footprint of one half-res texel
     float2 p = float2(tid.xy);
 #if KEEP_ZONE
@@ -907,7 +936,7 @@ void main_prep(uint3 tid : SV_DispatchThreadID)
         // a texel on the edge of a slightly blurred object takes that object only, never a mix with the background
         const float4 f4 = wf > 0.0 ? farC : 1e6;
         const float  lo = min(min(f4.x, f4.y), min(f4.z, f4.w));
-        wf *= 1.0 - smoothstep(1.0, 3.0, lo * RADIUS_SCALE) * saturate((farC - lo) * RADIUS_SCALE - 1.0) * (1.0 - smoothstep(0.35, 0.7, lo / max(farC, 1e-4)));
+        wf *= 1.0 - smoothstep(1.0, 3.0, lo * Strength) * saturate((farC - lo) * Strength - 1.0) * (1.0 - smoothstep(0.35, 0.7, lo / max(farC, 1e-4)));
     }
 #endif
     const float4 wn = saturate(nearC / EDGE_SOFT);
@@ -940,11 +969,11 @@ void main_prep(uint3 tid : SV_DispatchThreadID)
 #if FAR_OWN
             // the same next to a much less blurred object: this texel may carry the object's colour
             {
-                const float e = saturate((own - nearest) * RADIUS_SCALE - 1.0) * (1.0 - smoothstep(0.35, 0.7, nearest / max(own, 1e-4)));
+                const float e = saturate((own - nearest) * Strength - 1.0) * (1.0 - smoothstep(0.35, 0.7, nearest / max(own, 1e-4)));
                 float2 csz; p_colour.GetDimensions(csz.x, csz.y);
                 // photo frames have full-resolution depth: there the texel simply counts as part of the object, if that is
                 // visibly blurred itself
-                const float p = dsz.x > csz.x * 0.9 ? smoothstep(1.0, 3.0, nearest * RADIUS_SCALE) : 0.0;
+                const float p = dsz.x > csz.x * 0.9 ? smoothstep(1.0, 3.0, nearest * Strength) : 0.0;
                 farA = lerp(farA * (1.0 - e), lerp(own, nearest, e), p);
             }
 #endif
@@ -974,24 +1003,12 @@ void main_prep(uint3 tid : SV_DispatchThreadID)
     p_coc[tid.xy]  = float2(nearMax, max(max(farC.x, farC.y), max(farC.z, farC.w)));
     p_near[tid.xy] = float4(nearCol, nearA);
     p_far[tid.xy]  = float4(farCol, farA);
-#if CELLS
-    // tell the next passes which frame this is (they do not get the plugin's values); alpha 0 = never used as a colour
-    if (tid.x == 0 && tid.y == 0 && g_c2.w < -1.5) p_far[tid.xy] = p_near[tid.xy] = float4((-g_c2.w - 1.0) / 1024.0, 0.0, 0.0, 0.0);
-#endif
-#if DIAG_DIMS
-    if (tid.x == 0 && tid.y == 0)
-    {
-        float dw, dh, cw, ch;
-        p_depth.GetDimensions(dw, dh);
-        p_colour.GetDimensions(cw, ch);
-        p_far[tid.xy] = float4(dw, dh, cw, ch);
-    }
-#endif
 #else
     p_coc[tid.xy]  = float2(nearC.x, farC.x);
     p_near[tid.xy] = float4(tent, nearC.x);
     p_far[tid.xy]  = float4(tent, farC.x);
 #endif
+    if (IsLookTexel(tid.xy)) p_far[tid.xy] = p_near[tid.xy] = float4(LookTexel(tid.x), -1.0);     // for the next passes; alpha -1 = never used as a colour
 }
 
 // ---------------------------------------------------------------- composite (replaces the game's full-res DoF composite, VS 0a36 + PS 91c3)
@@ -1068,7 +1085,7 @@ float2 CompMask(float z, float wide = 0.0)
 #endif
 #if FAR_OWN
     // the blurred layer has half the resolution: below about one of its texels of blur the full picture is the better one
-    m.x = smoothstep(lerp(0.4, 2.0, wide), lerp(1.5, 6.0, wide), farC * g_c2.y * RADIUS_SCALE);
+    m.x = smoothstep(lerp(0.4, 2.0, wide), lerp(1.5, 6.0, wide), farC * g_c2.y * Strength);
 #endif
     return m;
 }
@@ -1077,6 +1094,7 @@ float3 Guide(float3 c) { return log2(1.0 + max(c, 0.0) * 4.0); }
 
 float4 main_composite(CompVSOut i) : SV_Target
 {
+    LookFromPlugin();
     const float2 uv = i.uv;
 #if KEEP_ZONE
     const float2 suv = ZoneUv(c_depth, uv);
@@ -1132,7 +1150,7 @@ float4 main_composite(CompVSOut i) : SV_Target
 #endif
 #if PART
     // a small blur cannot spread the light of a one-frame spark: up to there the blurred layer is averaged like the sharp picture
-    float big = smoothstep(SMALL_BLUR, 2.5 * SMALL_BLUR, NearFar(ViewZ1(c_depth.SampleLevel(p_pt, suv, 0.0).x)).y * g_c2.y * RADIUS_SCALE);
+    float big = smoothstep(SMALL_BLUR, 2.5 * SMALL_BLUR, NearFar(ViewZ1(c_depth.SampleLevel(p_pt, suv, 0.0).x)).y * g_c2.y * Strength);
 #endif
 #if SPREAD && BEHIND
     // on a blurred foreground object the sharp picture must not show through its soft edge: there the far layer holds what is behind it
@@ -1146,9 +1164,9 @@ float4 main_composite(CompVSOut i) : SV_Target
                 n = max(n, max(max(q.x, q.y), max(q.z, q.w)) / g_c2.y);
             }
 #endif
-        m.x = max(m.x, saturate(n * g_c2.y * RADIUS_SCALE - 0.5));
+        m.x = max(m.x, saturate(n * g_c2.y * Strength - 0.5));
 #if PART
-        big = max(big, saturate(n * g_c2.y * RADIUS_SCALE - 0.5));
+        big = max(big, saturate(n * g_c2.y * Strength - 0.5));
 #endif
     }
 #endif
@@ -1175,22 +1193,12 @@ float4 main_composite(CompVSOut i) : SV_Target
 #else
     o = lerp(o, nearL.rgb, m.y);
 #endif
-#if FOCUS_VIEW
+    [branch] if (FocusView)
     {
         const float2 nf = NearFar(ViewZ1(c_depth.Sample(p_pt, uv).x)) / max(g_c2.x, 1e-6);
         const float  sharp = saturate(1.0 - max(nf.x, nf.y) * 25.0);
         const float  l = dot(o, float3(0.2126, 0.7152, 0.0722));
         o = lerp(o, l * float3(0.35, 1.6, 0.5) + float3(0.0, 0.03, 0.005), 0.65 * sharp);
     }
-#endif
-#if DIAG_CB
-    {
-        // 9 values, each as 4 bars: |v| x1000 fraction at full scales 0.1, 1, 10, 100 (white length / screen width)
-        const float v[9] = { g_c1.x, g_c1.y, g_c1.z, g_c1.w, g_c2.x, g_c2.y, g_c2.z, g_c2.w, ViewZ1(c_depth.SampleLevel(p_pt, float2(0.5, 0.5), 0.0).x) };
-        const float row = uv.y * 72.0;
-        const uint k = (uint)row;
-        if (k < 36) { const float fs[4] = { 0.1, 1.0, 10.0, 100.0 }; const float x = abs(v[k / 4]) / fs[k & 3]; o = uv.x < x ? float3(4, 4, 4) : float3(0, 0, 0); }
-    }
-#endif
     return float4(o, 1.0);
 }

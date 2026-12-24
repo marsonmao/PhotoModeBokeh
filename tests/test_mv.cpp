@@ -131,22 +131,31 @@ int main(int argc, char **argv)
 		}
 		g_mv = keep; g_lightReady = false; g_lightFrames = 0; g_lit = false;
 	}
-	// 2b. focus on the eyes
+	// 2b. autofocus: eyes, back of the head, body. The camera is at 0 and looks along +y, the game's focus is the straight line to the head bone
 	{
-		const float q[4] = { 0, 0, 0, 1 }; const int pos[3] = { 0, 0, 0 }; MvSettings s; DofInfo d = { 2.714f, 0.6857f, 8.64f, 2.0f / 1080, 0.25f }; int eye;   // camera looks along +y
-		auto set = [&](std::initializer_list<double> e) { int i = 0; for (double v : e) s.eyes[i / 3][i % 3] = v, ++i; s.eyeNum = i / 3; };
-		auto go = [&] { return photo_focus(s, d, pos, q, 15, 16 / 9.f, eye); };
-		{
-			// close-up: the head bone 20.6 cm away, the eyes 12 cm; at 2 m something 60 cm in front is not the eye of that head
-			MvSettings cs; DofInfo cd = d; const int cp[3] = {}; const float cq[4] = { 0, 0, 0, 1 }; int ce; cs.eyeNum = 1; cs.eyes[0][1] = 0.12; cd.focus = 0.206f;
-			CHECK(fabsf(photo_focus(cs, cd, cp, cq, 60, 16 / 9.f, ce) - 0.12f) < 1e-4f && ce == 0, "close-up at 12 cm: focus on the eye");
-			cs.eyes[0][1] = 1.4; cd.focus = 2.0f; CHECK(photo_focus(cs, cd, cp, cq, 60, 16 / 9.f, ce) == 2.0f && ce < 0, "an eye far from the game's focus is left alone");
-		}
-		CHECK(go() == 2.714f && eye == -1, "no eyes: the game's focus");
-		set({ -0.03, 2.66, 0, 0.03, 2.62, 0 }); CHECK(fabsf(go() - 2.62f) < 1e-5f && eye == 1, "nearest eye");
-		set({ 0, 1.9, 0 }); CHECK(go() == 2.714f, "eye that is blurred in the live view: ignored");
-		set({ 0.8, 2.62, 0 }); CHECK(go() == 2.714f, "eye outside the frame: ignored"); set({ 0, -2.62, 0 }); CHECK(go() == 2.714f, "eye behind the camera: ignored");
-		set({ 0, 2.62, 0 }); s.eyeFocus = false; CHECK(go() == 2.714f, "switched off"); s.eyeFocus = true; s.autoFocus = false; CHECK(go() == 2.714f, "manual focus: kept");
+		const float q[4] = { 0, 0, 0, 1 }; const int pos[3] = {}; MvSettings s; DofInfo d = { 2.714f, 0.6857f, 8.64f, 2.0f / 1080, 0.25f }; FocusOn on; float fov = 60;
+		auto stand = [&](int i, double x, double y, double z, double turn) {                                    // turn: degrees, 0 = looks at the camera
+			Body &b = s.bodies[i]; const double a = turn * 0.01745329252, fx = -sin(a), fy = -cos(a); if (i >= s.bodyNum) s.bodyNum = i + 1;
+			auto put = [&](double *p, double ahead, double side, double up) { p[0] = x + fx * ahead + fy * side; p[1] = y + fy * ahead - fx * side; p[2] = z + up; };
+			put(b.eye[0], 0.1, -0.033, 0.049); put(b.eye[1], 0.1, 0.033, 0.049); put(b.head, 0, 0, 0); put(b.ahead, 1, 0, 0);
+			const double part[kBodyParts][3] = { { 0, 0, -.28 }, { 0, 0, -.63 }, { .1, .22, -.66 }, { .1, -.22, -.66 }, { 0, .2, -.42 }, { 0, -.2, -.42 }, { 0, .06, -1.12 }, { 0, -.06, -1.12 }, { 0, .1, -1.61 }, { 0, -.1, -1.61 } };
+			for (int k = 0; k < kBodyParts; ++k) put(b.part[k], part[k][0], part[k][1], part[k][2]);
+			if (!i) d.focus = (float)sqrt(x * x + y * y + z * z); };
+		auto go = [&] { return photo_focus(s, d, pos, q, fov, 16 / 9.f, on); };
+		auto is = [&](double want, FocusOn what, const char *name) { const float f = go(); CHECK(fabs(f - want) < 0.02 && on == what, "%s: %.3f m (game %.3f m)", name, f, d.focus); };
+		CHECK(go() == 2.714f && on == kGameFocus, "nobody there: the game's focus");
+		stand(0, 0, 2.7, 0, 0); is(2.6, kEye, "face in the middle"); stand(0, 0, 0.22, 0, 0); is(0.12, kEye, "close-up at 12 cm");
+		stand(0, 1.27, 3.3, 0.7, 0); is(3.2, kEye, "V left of the middle"); stand(0, 2.6, 2.8, 0, 0); is(2.7, kEye, "face near the edge of the picture");
+		stand(0, 0, 2.7, 0, 90); is(2.667, kEye, "profile"); stand(0, 0, 2.7, 0, 180); is(2.59, kHeadBack, "looks away"); stand(0, 1.27, 3.3, 0.7, 150); is(3.19, kHeadBack, "looks away, off the middle");
+		stand(0, 0, 1.0, 0.95, 0); is(0.92, kBodyPart, "head above the picture (chest 0.87, arms 0.96)"); stand(0, 0, 1.0, 1.61, 0); is(0.93, kBodyPart, "only legs and feet");
+		{ double most = 0, last = 0; for (int k = 0; k <= 1800; ++k) { stand(0, 0, 2.7, 0, k * 0.1); const double f = go(); if (k && fabs(f - last) > most) most = fabs(f - last); last = f; } CHECK(most < 0.002, "turning around: no jump (largest step %.4f m in 0.1 degree)", most); }
+		{ double most = 0, last = 0; for (int k = 0; k <= 600; ++k) { stand(0, 0, 1.0, 0.7 + k * 0.002, 0); const double f = go(); if (on == kBodyPart) { if (last && fabs(f - last) > most) most = fabs(f - last); last = f; } } CHECK(most < 0.03, "moving down the body: no jump (largest step %.4f m in 2 mm)", most); }
+		stand(0, 0, -2.7, 0, 0); CHECK(go() == d.focus && on == kGameFocus, "V behind the camera: the game's focus");
+		stand(0, 0, 2.7, 0, 0); stand(1, 0.4, 2.2, 0, 0); is(2.6, kEye, "another character in front: stays on the one the game picked"); d.focus = 2.236f; is(2.1, kEye, "and on the other when the game picks that one");
+		d.focus = 6; CHECK(go() == 6 && on == kGameFocus, "the game focuses on something else: left alone");
+		d.lost = true; is(2.6, kEye, "target lost: the character nearest to the middle"); s.bodyNum = 1; stand(0, 0, 1.0, 1.61, 0); d.focus = 6; is(0.93, kBodyPart, "target lost, legs in the picture");
+		stand(0, 0, -2.7, 0, 0); d.focus = 6; CHECK(go() == 6 && on == kGameFocus, "target lost, nobody in the picture: the game's focus"); d.lost = false; s.bodyNum = 0; stand(0, 0, 2.7, 0, 0);
+		d.focus = 2.7f; s.eyeFocus = false; CHECK(go() == 2.7f, "switched off"); s.eyeFocus = true; s.autoFocus = false; CHECK(go() == 2.7f, "manual focus: kept");
 	}
 	// 3. averaging light
 	{
@@ -282,11 +291,11 @@ int main(int argc, char **argv)
 		auto pass = [&] { memcpy((uint8_t *)m + 512, c, sizeof c); dev->CreateConstantBufferView(&cv, hnd); read_dof_constants(); std::array<float, 14> r; memcpy(r.data(), (uint8_t *)m + 512, sizeof r); return r; };
 		g_run = true; g_photoFocus = 3.0f; g_photoCoc = 0.9f; g_photoZone = 0.1f; g_frames.num = 2; g_frames.uv[1][0] = 0.01f; g_frames.uv[1][1] = -0.02f; auto r = pass(); read_dof_constants(); auto r2 = r; memcpy(r2.data(), (uint8_t *)m + 512, sizeof r2);
 		CHECK(r[4] == 0.01f && r[5] == 3.0f && r[6] == 0.9f && r[7] == -0.02f && r[8] == 0.9f && r[9] == c[9] && r[10] == 0.1f && r[11] == -2 && !memcmp(r.data(), c, 16) && r2 == r && fabsf(g_dofInfo.focus - 3.6068f) < 0.001f, "photo: lens values written once, live focus kept");
-		g_run = false; g_photoFocus = 0; g_mv = {}; g_mv.eyeNum = 1; g_mv.eyes[0][1] = 3.2; g_liveCam = { { 0, 0, 0 }, { 0, 0, 0, 1 }, 55, 16 / 9.f, GetTickCount64() }; g_enabled = g_gate = g_complete = true; r = pass();
+		g_run = false; g_photoFocus = 0; g_mv = {}; g_mv.bodyNum = 1; { Body &b = g_mv.bodies[0]; b.head[1] = 3.55; b.ahead[1] = 2.55; b.eye[0][1] = b.eye[1][1] = 3.2; } g_liveCam = { { 0, 0, 0 }, { 0, 0, 0, 1 }, 55, 16 / 9.f, GetTickCount64() }; g_enabled = g_gate = g_complete = true; r = pass();
 		CHECK(fabsf(r[5] - 3.2f) < 1e-5f && r[4] == 0 && r[7] == 0 && fabsf(r[10] - 0.1f) < 1e-5f && r[11] == -1 && r[6] == lens_coc(g_mv, g_dofInfo), "live view: focus on the eye, zone %.3f at aperture 4, blur %.3f", r[10], r[6]);
 		g_complete = false; r = pass(); CHECK(!memcmp(r.data(), c, sizeof c), "without our shaders the game's values stay");
 		DofInfo z = { 3, .69f, 8.64f, 2 / 1080.f, 1.0f }; std::string t; for (float N : { 1.f, 2.f, 4.f, 8.f, 16.f, 32.f, 64.f, 99.f }) { z.farSlope = 1 / N; char q[40]; snprintf(q, sizeof q, "  %g: %.0f%%", N, sharp_zone(g_mv, z) * 100); t += q; }
-		z.farSlope = 1; CHECK(sharp_zone(g_mv, z) == 0, "sharp zone per aperture:%s", t.c_str()); g_mv.autoFocus = false; int eye; const int o0[3] = {}; const float q0[4] = { 0, 0, 0, 1 }; CHECK(photo_focus(g_mv, z, o0, q0, 55, 1.7f, eye) == 3, "manual focus stays where it is"); dhp->Release();
+		z.farSlope = 1; CHECK(sharp_zone(g_mv, z) == 0, "sharp zone per aperture:%s", t.c_str()); g_mv.autoFocus = false; FocusOn on; const int o0[3] = {}; const float q0[4] = { 0, 0, 0, 1 }; CHECK(photo_focus(g_mv, z, o0, q0, 55, 1.7f, on) == 3, "manual focus stays where it is"); dhp->Release();
 		up->Unmap(0, nullptr); CHECK(g_uploads.size() == 1, "unmapped buffer forgotten"); up2->Release(); hh->Release(); up->Release(); CHECK(g_uploads.empty(), "freed buffers forgotten");
 		MH_DisableHook(MH_ALL_HOOKS);
 	}
