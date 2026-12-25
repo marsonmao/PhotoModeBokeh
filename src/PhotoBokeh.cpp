@@ -722,7 +722,7 @@ static const char *state_text(const Settings &s)
 	if (g_incompatible) return "unsupported";
 	if (!g_enabled) return "off";
 	if (!g_gate) return "closed";
-	if (g_shaders < kNumShaders) return "waiting";
+	if (g_shaders < kNumShaders) return g_mvReady ? "waiting" : "unsupported";
 	if (!g_complete || (g_mvReady && s.movingCamera && !g_photoSet)) return "building";
 	{ std::lock_guard<std::mutex> lk(g_mvMx); if (GetTickCount64() - g_dofAt > 1000 && !photo_frozen()) return "no_dof"; }
 	return "ready";
