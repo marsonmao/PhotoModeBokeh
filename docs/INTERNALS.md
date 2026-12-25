@@ -37,9 +37,14 @@ Each pass gets 256 bytes, of which the game uses 14 floats:
 - **Fill:** a small disc of one lattice cell closes the gaps between the taps, weighted by how much light each neighbour collected.
 - **Composite:** in the live view depth is coarser than colour and jittered. Its mask is scaled up along the edges of the colour
   picture (hair coverage around the pixel, then the closest colour), or hair in front of lights breaks up. Photo frames have full-resolution depth.
-- **Hair mask:** averaged over frames while the picture stands still (`HISTORY`, `History.h`). Buffer: 16 bytes with the picture size and a frame
-  counter, then per colour pixel 13 bits mask, 6 bits edge, 8 bits brightness, 5 bits age. The far layer's alpha carries four codes of 0 to 12,
-  base 13, as a negative half float; code 0 = no edge, the composite decides. See `docs/decisions/20261225-hair-over-lights.md`.
+- **Hair mask:** averaged over frames while the picture stands still (`HISTORY`, `History.h`). Every colour pixel has three shares: sharp,
+  slightly blurred, background. Buffer: 16 bytes with the picture size and a frame counter, then per colour pixel 9 bits sharp, 9 bits slightly
+  blurred, 2 bits edge, 7 bits brightness, 5 bits age. Edge 0 = no edge here, the second field then holds the pixel's own blur / 80. The far
+  layer's alpha carries four codes of 0 to 12, base 13, as a negative half float. Code 0 = no edge, the composite uses the pixel's own depth.
+  Code 1 = stays sharp. See `docs/decisions/20261225-hair-over-lights.md`.
+- **Slightly blurred hair** goes into the near layer, over the blurred background. The low 5 bits of its CoC are its share there, 31 = really in
+  front of the focus. The near layer's alpha is negative where this hair lies: it may not cover sharp pixels. Only while depth is coarser than colour.
+- Background is only what has more than half of the largest blur (`Deep`), so twice the focus distance or further.
 - `RUN` writes a pass out twice. The compiler removes all disc shaping from the copy for plain round discs.
 - Clean edges off = `EDGE_FIX 0` and `PREP_SPLIT 0`: the game's own rules.
 

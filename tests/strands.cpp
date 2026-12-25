@@ -36,7 +36,10 @@ static float front(float x, float y, float *c)
 	const float u = hypotf(x - 420, (y - 190) / 1.25f) - 130, v = 330 + 0.0016f * (x - 420) * (x - 420) + 12 * sinf(x * 0.02f) - y, d = fminf(u, v); if (d > 0) return 0;
 	const float t = (0.45f + 0.35f * sinf(x * 0.021f + 1) * cosf(y * 0.017f)) * (1 + 0.12f * sinf(x * 0.7f) * sinf(y * 0.6f)) + (d > -4 && x > 420 ? 0.9f : 0); c[0] = 0.34f * t; c[1] = 0.21f * t; c[2] = 0.15f * t; return 1;
 }
-static float depth_at(float x, float y) { float c[3]; uint32_t h = (int)x * 374761393u + (int)y * 668265263u + g_frame * 2246822519u; h = (h ^ (h >> 13)) * 1274126177u; if (front(x, y, c) * 1023 > ((h ^ (h >> 16)) & 1023)) return FOCUS; if (g_scene != 2) return FAR_Z; const float t = fmaxf(0, fminf(1, (y - 60) / 480)); return 1 / (1 / FOCUS + (1 / (3 * FOCUS) - 1 / FOCUS) * t); }
+static const float ZONE = 0.166f; static float g_own[2] = { 0, 0 }, g_disc = RL; static bool g_deep = false;
+static float own_blur(float x) { const float t = fmaxf(0, fminf(1, (x - g_shift - 225) / 520)); return g_own[0] + (g_own[1] - g_own[0]) * t; }
+static float front_z(float x) { const float r = own_blur(x); if (!g_deep || r == 0) return FOCUS; const float c = r > 0 ? ZONE + (1 - ZONE) * r / g_disc : r / g_disc - ZONE; return FOCUS / (1 - c); }
+static float depth_at(float x, float y) { float c[3]; uint32_t h = (int)x * 374761393u + (int)y * 668265263u + g_frame * 2246822519u; h = (h ^ (h >> 13)) * 1274126177u; if (front(x, y, c) * 1023 > ((h ^ (h >> 16)) & 1023)) return front_z(x); if (g_scene != 2) return FAR_Z; const float t = fmaxf(0, fminf(1, (y - 60) / 480)); return 1 / (1 / FOCUS + (1 / (3 * FOCUS) - 1 / FOCUS) * t); }
 static float halton(int i, int b) { float f = 1, r = 0; for (++i; i; i /= b) { f /= b; r += f * (i % b); } return r - 0.5f; }
 static double srgb(double v) { return 255 * lin_to_srgb(v < 0 ? 0 : v > 1 ? 1 : v); }
 int main(int argc, char **a)
@@ -49,9 +52,10 @@ int main(int argc, char **a)
 	int ds = 3, frames = 9, warm = 0, still = 0, move = -1, all = 0, lights = -1; float swing = 0, calm = 1e9f; bool vanilla = false; double top[5] = { 1e9, 1e9, 1e9, 1e9, 1e9 }; float strength = 4, radius = RL; const char *out_name = nullptr; std::vector<std::pair<std::string, std::string>> extra;
 	for (int i = 2; i < argc; ++i)
 	{
-		if (sscanf(a[i], "@ds=%d", &ds) + sscanf(a[i], "@frames=%d", &frames) + sscanf(a[i], "@warm=%d", &warm) + sscanf(a[i], "@still=%d", &still) + sscanf(a[i], "@move=%d", &move) + sscanf(a[i], "@all=%d", &all) + sscanf(a[i], "@swing=%f", &swing) + sscanf(a[i], "@lights=%d", &lights) + sscanf(a[i], "@calm=%f", &calm) + sscanf(a[i], "@radius=%f", &radius) + sscanf(a[i], "@strength=%f", &strength) > 0) continue;
+		if (sscanf(a[i], "@ds=%d", &ds) + sscanf(a[i], "@frames=%d", &frames) + sscanf(a[i], "@warm=%d", &warm) + sscanf(a[i], "@still=%d", &still) + sscanf(a[i], "@move=%d", &move) + sscanf(a[i], "@all=%d", &all) + sscanf(a[i], "@swing=%f", &swing) + sscanf(a[i], "@lights=%d", &lights) + sscanf(a[i], "@calm=%f", &calm) + sscanf(a[i], "@own=%f,%f", g_own, g_own + 1) + sscanf(a[i], "@radius=%f", &radius) + sscanf(a[i], "@strength=%f", &strength) > 0) continue;
 		if (!strcmp(a[i], "@vanilla")) vanilla = true; else if (!strcmp(a[i], "@same")) g_same = true; else if (!strcmp(a[i], "@body")) g_scene = 1; else if (!strcmp(a[i], "@ramp")) g_scene = 2; else if (!strcmp(a[i], "@fringe")) g_scene = 3; else if (sscanf(a[i], "@max=%lf,%lf,%lf,%lf,%lf", top, top + 1, top + 2, top + 3, top + 4) > 0) {} else if (!strncmp(a[i], "@out=", 5)) out_name = a[i] + 5; else { std::string q = a[i]; const size_t e = q.find('='); if (e != std::string::npos && a[i][0] != '@') extra.push_back({ q.substr(0, e), q.substr(e + 1) }); }
 	}
+	for (int i = 2; i < argc; ++i) if (!strncmp(a[i], "@own=", 5)) { g_deep = true; if (!strchr(a[i], ',')) g_own[1] = g_own[0]; } g_disc = radius;
 	auto comp = (PFN_Compile)GetProcAddress(LoadLibraryA("d3dcompiler_47.dll"), "D3DCompile"); auto mk = (PFN_D3D11_CREATE_DEVICE)GetProcAddress(LoadLibraryA("d3d11.dll"), "D3D11CreateDevice");
 	ID3D11Device *d = nullptr; ID3D11DeviceContext *x = nullptr; if (FAILED(mk(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &d, nullptr, &x))) return 2;
 	const float gain = 8, maxR = 80;
@@ -82,9 +86,23 @@ int main(int argc, char **a)
 			float c[3] = {}, p[3] = {}, hs[3] = {}, k = 0; for (int i = 0; i < S * S; ++i) { const float u = X + (i % S + 0.5f) / S, v = y + (i / S + 0.5f) / S; float q[3]; back(u, v, q); float o[3]; const float h = front(u, v, o); k += h; for (int j = 0; j < 3; ++j) p[j] += q[j], hs[j] += h > 0 ? h * o[j] : 0, c[j] += h > 0 ? h * o[j] + (1 - h) * q[j] : q[j]; }
 			const int q = y * W + X; cov[q] = k / (S * S); for (int j = 0; j < 3; ++j) hc[q * 3 + j] = hs[j] / (S * S), cv[q * 4 + j] = c[j] / (S * S), bv[q * 4 + j] = p[j] / (S * S); cv[q * 4 + 3] = bv[q * 4 + 3] = 1;
 		} }); for (auto &t : th) t.join();
+		if (!g_deep) return;
+		std::vector<float> f(W * H * 3), fa(W * H), prem(W * H * 4); constexpr int B = 16; const float lo = fminf(g_own[0], g_own[1]), hi = fmaxf(g_own[0], g_own[1]); const int bins = hi - lo < 0.1f ? 1 : B;
+		for (int n = bins - 1; n >= 0; --n)
+		{
+			const float r = fabsf(lo + (hi - lo) * (n + 0.5f) / bins), rr = r + 0.5f; const int R = (int)ceilf(rr); std::vector<float> k((2 * R + 1) * (2 * R + 1)); float sum = 0;
+			for (int y = -R; y <= R; ++y) for (int X = -R; X <= R; ++X) sum += k[(y + R) * (2 * R + 1) + X + R] = fmaxf(0, fminf(1, rr - hypotf(X, y)));
+			std::vector<uint8_t> busy(H); for (int y = 0; y < H; ++y) for (int X = 0; X < W; ++X) { const int q = y * W + X; const int b = bins == 1 ? 0 : (int)fminf(B - 1, fmaxf(0, (own_blur(X + 0.5f) - lo) / (hi - lo) * B)); float *o = &prem[q * 4]; const float a = b == n ? cov[q] : 0; o[3] = a; if (a > 0) busy[y] = 1; const float m = a > 0 ? 1 / (1 + fmaxf(hc[q * 3], fmaxf(hc[q * 3 + 1], hc[q * 3 + 2])) / a) : 0; for (int j = 0; j < 3; ++j) o[j] = hc[q * 3 + j] * m; }
+			std::vector<std::thread> tw; for (int t = 0; t < 6; ++t) tw.emplace_back([&, t] { for (int y = t; y < H; y += 6) for (int X = 0; X < W; ++X)
+			{
+				float o[4] = {}; for (int v = -R; v <= R; ++v) { const int yy = y + v; if (yy < 0 || yy >= H || !busy[yy]) continue; const float *kk = &k[(v + R) * (2 * R + 1) + R]; for (int u = X < R ? -X : -R; u <= (X + R < W ? R : W - 1 - X); ++u) { const float *p = &prem[(yy * W + X + u) * 4]; for (int j = 0; j < 4; ++j) o[j] += kk[u] * p[j]; } }
+				const int q = y * W + X; for (int j = 0; j < 4; ++j) o[j] /= sum; for (int j = 0; j < 3; ++j) f[q * 3 + j] = f[q * 3 + j] * (1 - o[3]) + o[j]; fa[q] = 1 - (1 - fa[q]) * (1 - o[3]);
+			} }); for (auto &t : tw) t.join();
+		}
+		hc = f; cov = fa;
 	};
 	auto run = [&](const T &dep, const T &c, float *to) {
-		float k[32] = { 1.f / hw, 1.f / hh, 0, 0, 0, FOCUS, coc, 0, coc, 8.64f, 0.166f, -1, 1, 1, 1, 1 };
+		float k[32] = { 1.f / hw, 1.f / hh, 0, 0, 0, FOCUS, coc, 0, coc, 8.64f, ZONE, -1, 1, 1, 1, 1 };
 		const float look[16] = { strength, maxR, gain, 0.2f, 0, 0, 0, 0, 0, 0, 0, 0.5f, 0, keep, (float)(W * H), 1 }; memcpy(k + 16, look, 64); cb(6, k, 128);
 		pass(cp, { dep, c }, { pn, pf, pc }, hw, hh); pass(ct, { pc, pc }, { T{}, T{}, tc }, hw, hh); pass(gf, { pf, tc }, { g0, g1 }, hw, hh); pass(ff, { g0, g1, tc }, { fl }, hw, hh); pass(gn, { pn, tc }, { g0, g1 }, hw, hh); pass(fn, { g0, g1, tc }, { nl }, hw, hh);
 		pass(cc, { nl, fl, c, dep }, { out }, W, H); x->CopyResource(rd, out.t); D3D11_MAPPED_SUBRESOURCE mp; x->Map(rd, 0, D3D11_MAP_READ, 0, &mp);
@@ -108,7 +126,7 @@ int main(int argc, char **a)
 		last = res;
 		for (int y = 16; y < H - 16; ++y) for (int X = 16; X < W - 16; ++X)
 		{
-			const int q = y * W + X; double e = 0, w[3], h[3]; const float *pu = &pure[q * 3], tm = (1 - cov[q]) / (1 + fmaxf(pu[0], fmaxf(pu[1], pu[2]))), hm = 1 / (1 + fmaxf(hc[q * 3], fmaxf(hc[q * 3 + 1], hc[q * 3 + 2])) / fmaxf(cov[q], 0.01f)); float mix[3], hi = 0; for (int j = 0; j < 3; ++j) mix[j] = hc[q * 3 + j] * hm + tm * pu[j], hi = fmaxf(hi, mix[j]); for (int j = 0; j < 3; ++j) { w[j] = srgb(mix[j] / fmaxf(1 - hi, 1e-3f)); h[j] = srgb(res[q * 3 + j]); e = fmax(e, fabs(w[j] - h[j])); img[(y * W * 2 + X) * 3 + 2 - j] = (uint8_t)h[j]; img[(y * W * 2 + W + X) * 3 + 2 - j] = (uint8_t)w[j]; }
+			const int q = y * W + X; double e = 0, w[3], h[3]; const float *pu = &pure[q * 3], tm = (1 - cov[q]) / (1 + fmaxf(pu[0], fmaxf(pu[1], pu[2]))), hm = g_deep ? 1 : 1 / (1 + fmaxf(hc[q * 3], fmaxf(hc[q * 3 + 1], hc[q * 3 + 2])) / fmaxf(cov[q], 0.01f)); float mix[3], hi = 0; for (int j = 0; j < 3; ++j) mix[j] = hc[q * 3 + j] * hm + tm * pu[j], hi = fmaxf(hi, mix[j]); for (int j = 0; j < 3; ++j) { w[j] = srgb(mix[j] / fmaxf(1 - hi, 1e-3f)); h[j] = srgb(res[q * 3 + j]); e = fmax(e, fabs(w[j] - h[j])); img[(y * W * 2 + X) * 3 + 2 - j] = (uint8_t)h[j]; img[(y * W * 2 + W + X) * 3 + 2 - j] = (uint8_t)w[j]; }
 			float near_hair = g_scene == 2, far_side = g_scene != 1; const int band = g_scene == 1 ? 6 : 2; for (int v = -band; v <= band; ++v) for (int u = -band; u <= band; ++u) near_hair = fmaxf(near_hair, cov[q + v * W + u]), far_side = fmaxf(far_side, 1 - cov[q + v * W + u]); if (near_hair < 0.05f || far_side < 0.05f) continue;
 			const double lit = srgb(pure[q * 3]), sharp = srgb(bv[q * 4]); Reg &g = r[lit < 90 ? 2 : sharp > 150 ? 1 : 0]; g.e += e * e; g.k++; if (lit < 90) continue;
 			if (cov[q] > 0.95f) { g.thick++; g.lost += h[0] > (w[0] + lit) / 2; } if (cov[q] < 0.05f) { g.open++; g.pale += h[0] < (srgb(kHair[0]) + lit) / 2; }

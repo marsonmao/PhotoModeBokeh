@@ -7,6 +7,12 @@ All versions before had this.
 **Decision:** while the picture stands still, how much a pixel is hair is averaged over up to 31 frames. While it moves, it is decided from
 one frame.
 
+- Three shares per pixel: sharp, slightly blurred, background. In a close-up the hair at the side of the head is a little behind the focus, with
+  a small blur of its own. With two shares it was cut into hair and background texel by texel, and the light filled the holes.
+- Slightly blurred hair is a layer of its own over the background (the near layer). It is soft but whole, like in a real lens.
+- Background needs more than half of the largest blur. Without that, hair at blur 7 behind hair at blur 2 counted as background in frames
+  without a real background sample, and the next real one filled it with light: rows of coloured dots inside the hair.
+- The hair layer goes on a few texels past the edge, where the kept shares of the neighbours say that background is near.
 - One frame: how much of the 6x6 depth samples around is hair, then the colour. Does the pixel look like the hair or like the background
   nearby, measured in stops, so dark hair and a dark street still differ.
 - Hair and light are mixed as in a photo, with the light compressed. Otherwise 5 % of a bright lamp is already white.
@@ -24,14 +30,17 @@ composite decides from one frame.
   hair and lights, in the same frame.
 - 5 % per frame towards the range of this frame's depth, for changes that the colour does not show.
 
-**Cost:** settled blocks are worked out every fifth frame, and the composite saves what prep did. At 4K the whole blur costs as much as in 1.3.1,
-up to 0.8 ms more in the first 8 frames after a stop.
+**Cost:** settled blocks are worked out every fifth frame, and the composite saves what prep did. On recorded close-ups at 4K (RX 7900 XTX, whole
+blur, 1.3.1 = 2.0 ms): the same when the picture stands still, 0.2 ms more while it moves. Hair over the whole screen, moving, costs more
+(an earlier draft: 1.7 ms). The one-frame way without the buffer: 0.7 ms more.
 
 **Rejected**
 
+- One bit per texel for the layer: noise at every pixel of the edge.
 - One frame alone: strands without a hit in the depth map nearby are missing in that frame, so the edge flickers.
 - The buffer read by the composite: seven more hooks for the graphics root arguments.
 - A texture and draw of our own: another pass over the full picture.
 
-**Test:** `tests/strands.sh`, the real shaders against a picture with full coverage, still, swinging, jumping and with lights coming on.
+**Test:** `tests/strands.sh`, the real shaders against a picture with full coverage, still, swinging, jumping and with lights coming on, and
+with hair that has a blur of its own (`@own`). The rows of dots do not show up there, only in recorded game frames.
 `tests/history.sh`, the plugin with a small Direct3D 12 frame.

@@ -22,5 +22,16 @@ go "hair jumps to the side: no trace on that frame" @ds=3 $H @warm=20 @frames=1 
 go "body jumps to the side: no trace on that frame" @ds=3 @body $H @warm=20 @frames=1 @move=20 @max=60,40,10,8,15
 go "hair swings one pixel a frame" @ds=3 $H @swing=1 @warm=8 @frames=3 @max=72,70,6,16,9
 go "the lights come on: no trace on that frame" @ds=3 $H @warm=20 @frames=1 @lights=20 @max=60,60,5,8,4
+O="$H @warm=32 @frames=4"
+go "slightly blurred hair, blur 2, depth 1/3" @ds=3 @own=2 $O @calm=1.9 @max=66,62,6,5,8
+go "slightly blurred hair, blur 5, depth 1/3" @ds=3 @own=5 $O @calm=0.6 @max=32,26,5,2,3
+go "slightly blurred hair, blur 5, depth 1/2" @ds=2 @own=5 $O @calm=0.5 @max=35,22,5,2,3
+go "slightly blurred hair, blur 16, depth 1/3" @ds=3 @own=16 $O @calm=0.4 @max=32,8,5,2,2
+go "hair a little in front of the focus, depth 1/3" @ds=3 @own=-5 $O @calm=0.7 @max=26,28,4,2,2
+go "hair on both sides of the focus, depth 1/3" @ds=3 @own=-6,14 $O @calm=1.1 @max=46,70,5,5,5
+go "hair with blur 1.5 to 8, depth 1/3" @ds=3 @own=1.5,8 $O @calm=1 @max=45,34,5,3,4
+go "see-through hair edge, blur 5, depth 1/3" @ds=3 @fringe @own=5 $O @calm=0.4 @max=20,3,3,2,2
+go "see-through hair edge, blur 8, depth 1/2" @ds=2 @fringe @own=8 $O @calm=0.4 @max=21,3,3,2,2
+go "see-through hair edge in front of the focus, depth 1/3" @ds=3 @fringe @own=-5 $O @calm=0.4 @max=15,3,3,2,2
 wait; for i in $(seq $n); do cat "build/log/strands_$i.txt"; grep -q "^FAIL" "build/log/strands_$i.txt" && bad=1; done
 exit $bad
