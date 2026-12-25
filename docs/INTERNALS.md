@@ -20,7 +20,7 @@ Each pass gets 256 bytes, of which the game uses 14 floats:
 | 10 | not needed by us | sharp zone, part of the focus distance |
 | 11 | 0 | -1 = live view, -2 - n = photo frame n |
 | 12, 13 | used part of the buffer | same |
-| 16 to 31 | unused | look settings, `g_look`, last one 1 = valid |
+| 16 to 31 | unused | look settings, `g_look`, last one 1 = valid. Live: 29 = the last frame's hair mask still counts, 30 = pixels in its buffer |
 
 - The limits are 20 % before and behind the focus. Their ratio is then 1.5. When the autofocus has lost its target they are equal.
 - `parse_dof` rejects changed constants, so they are changed once. The game writes fresh ones for every frame.
@@ -37,6 +37,9 @@ Each pass gets 256 bytes, of which the game uses 14 floats:
 - **Fill:** a small disc of one lattice cell closes the gaps between the taps, weighted by how much light each neighbour collected.
 - **Composite:** in the live view depth is coarser than colour and jittered. Its mask is scaled up along the edges of the colour
   picture (hair coverage around the pixel, then the closest colour), or hair in front of lights breaks up. Photo frames have full-resolution depth.
+- **Hair mask:** averaged over frames while the picture stands still (`HISTORY`, `History.h`). Buffer: 16 bytes with the picture size and a frame
+  counter, then per colour pixel 13 bits mask, 6 bits edge, 8 bits brightness, 5 bits age. The far layer's alpha carries four codes of 0 to 12,
+  base 13, as a negative half float; code 0 = no edge, the composite decides. See `docs/decisions/20261225-hair-over-lights.md`.
 - `RUN` writes a pass out twice. The compiler removes all disc shaping from the copy for plain round discs.
 - Clean edges off = `EDGE_FIX 0` and `PREP_SPLIT 0`: the game's own rules.
 
@@ -82,6 +85,7 @@ For tests, added by hand to `settings.json`:
 | `mv_calm` | 0 = keep sparks |
 | `mv_lag` | frames that drawing runs behind the camera update |
 | `meter` | 0 = the game's exposure |
+| `hair` | 0 = the hair mask comes from one frame |
 | `log_frame_time` | 1 = log the mean frame time |
 
 `METER_SHADER` in `local.env` can point to the game's own exposure shader, then `tests/meter.sh` checks against that one too.

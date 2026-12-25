@@ -389,11 +389,13 @@ static HRESULT STDMETHODCALLTYPE h_LoadStream(ID3D12PipelineLibrary1 *lib, LPCWS
 
 #include "Light.h"
 #include "Meter.h"
+#include "History.h"
 static thread_local int tl_meter = -1;
 static thread_local ID3D12PipelineState *tl_meterPso = nullptr;
 static thread_local bool tl_expo = false;
 static thread_local int tl_light = -1;
 static thread_local ID3D12PipelineState *tl_lightPso = nullptr;
+static thread_local ID3D12PipelineState *tl_orig = nullptr, *tl_twin = nullptr;
 
 static void STDMETHODCALLTYPE h_Draw(ID3D12GraphicsCommandList *cl, UINT vc, UINT ic, UINT sv, UINT si)
 {
@@ -408,10 +410,11 @@ static void STDMETHODCALLTYPE h_Draw(ID3D12GraphicsCommandList *cl, UINT vc, UIN
 
 static void STDMETHODCALLTYPE h_SetPSO(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *pso)
 {
-	tl_target = -1; tl_light = -1; tl_meter = -1; tl_expo = pso && pso == g_meter.orig.load(std::memory_order_relaxed);
+	tl_target = -1; tl_light = -1; tl_meter = -1; tl_orig = pso; tl_twin = nullptr; tl_expo = pso && pso == g_meter.orig.load(std::memory_order_relaxed);
 	if (pso)
 		for (int t = 0; t < kNumTargets; ++t)
 			if (g_slots[t].orig.load(std::memory_order_relaxed) == pso) { tl_target = t; break; }
+	if (tl_target >= 0 && kTargets[tl_target].kind == PREP) past_frame();
 	if (tl_target >= 0) read_dof_constants();
 	if (pso && active())
 	{
@@ -422,7 +425,7 @@ static void STDMETHODCALLTYPE h_SetPSO(ID3D12GraphicsCommandList *cl, ID3D12Pipe
 				ID3D12PipelineState *tw = g_slots[t].twin[photo_twin()].load(std::memory_order_acquire);
 				if (tw && kTargets[t].kind == COMPOSITE && tw == g_slots[t].twin[1].load(std::memory_order_relaxed) && g_light.cs.load(std::memory_order_acquire)) { tl_light = t; tl_lightPso = tw; }
 				if (tw && kTargets[t].kind == COMPOSITE) { tl_meter = t; tl_meterPso = tw; }
-				if (tw) pso = tw;
+				if (tw) pso = tl_twin = tw;
 				break;
 			}
 		}
@@ -453,6 +456,8 @@ static void STDMETHODCALLTYPE h_Dispatch(ID3D12GraphicsCommandList *cl, UINT x, 
 		if (g_lastGrid[t].exchange(key, std::memory_order_relaxed) != key)
 			logf("dispatch %s: %ux%u groups (= %ux%u px at 16x16)%s", kTargets[t].label, x, y, x * 16, y * 16,
 				active() ? "" : " [vanilla]");
+		if (kTargets[t].kind == PREP && past_prep(cl, tl_orig, tl_twin, x, y, z)) return;
+		if (kTargets[t].kind == FILL && kTargets[t].field && past_fill(cl, tl_orig, tl_twin, x, y, z)) return;
 	}
 	o_Dispatch(cl, x, y, z);
 }
@@ -572,7 +577,7 @@ struct Settings
 	float gapEdge = -1.0f;
 	MvSettings mv;
 	bool lensCoc = false;
-	bool meter = true;
+	bool meter = true, hair = true;
 	bool logFrameTime = false;
 };
 
@@ -638,6 +643,7 @@ static bool load_settings(const std::wstring &path, Settings &out, std::string &
 	if (json_num(s, "gap_cells", v)) st.gapCells = v != 0;
 	if (json_num(s, "gap_edge", v)) st.gapEdge = clampv((float)v, -1.0f, 1.0f);
 	if (json_num(s, "meter", v)) st.meter = v != 0;
+	if (json_num(s, "hair", v)) st.hair = v != 0;
 	if (json_num(s, "mv_light", v)) st.mv.light = v != 0;
 	if (json_num(s, "mv_light_gpu", v)) st.mv.hdr = v != 0;
 	if (json_num(s, "mv_calm", v)) st.mv.calm = v != 0;
@@ -681,11 +687,12 @@ static void run_jobs(const std::vector<std::function<void()>> &jobs)
 	for (size_t i = 0; i < n; ++i) th.emplace_back([&] { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); for (size_t k; (k = next++) < jobs.size();) jobs[k](); });
 	for (auto &t : th) t.join();
 }
-static ID3DBlob *compile_variant(const std::string &src, const Settings &st, int field, Kind kind, std::string &err, bool vertex = false, int part = 0)
+static ID3DBlob *compile_variant(const std::string &src, const Settings &st, int field, Kind kind, std::string &err, bool vertex = false, int part = 0, bool past = false)
 {
 	auto num = [](int v) { return std::to_string(v); };
 	const std::string pa = num(part), f = num(field), sc = num(st.quality), fi = num(st.smooth && st.debugView != 3), ef = num(st.edgeFix >= 0 ? st.edgeFix : st.cleanEdges), ps = num(st.prepSplit >= 0 ? st.prepSplit : st.cleanEdges), dv = num(st.debugView);
 	const D3D_SHADER_MACRO macros[] = {
+		{ "HISTORY", past ? "1" : "0" },
 		{ "PART", pa.c_str() }, { "LIGHT", light_on(st) ? "1" : "0" }, { "POINTS", lens_points(st.mv) == kLens ? "22" : "25" }, { "CELLS", st.cells ? "1" : "0" }, { "LENS_COC", st.lensCoc ? "1" : "0" },
 		{ "FIELD", f.c_str() }, { "SAMPLE_COUNT", sc.c_str() }, { "FILL", fi.c_str() }, { "EDGE_FIX", ef.c_str() }, { "PREP_SPLIT", ps.c_str() }, { "DEBUG_VIEW", dv.c_str() }, { nullptr, nullptr } };
 	std::string key = std::string(kind == GATHER ? "g" : kind == FILL ? "f" : kind == PREP ? "p" : vertex ? "v" : "c"); for (const auto *m = macros; m->Name; ++m) { key += m->Definition; key += ' '; }
@@ -701,7 +708,7 @@ static ID3DBlob *compile_variant(const std::string &src, const Settings &st, int
 	return code;
 }
 
-struct Retired { ID3D12PipelineState *pso; std::chrono::steady_clock::time_point at; };
+struct Retired { IUnknown *pso; std::chrono::steady_clock::time_point at; };
 static std::deque<Retired> g_retired;
 
 static void write_status(const std::string &state, const std::string &err = "")
@@ -736,7 +743,7 @@ static void worker()
 	const std::wstring shaderPath = g_dir + L"PhotoBokeh.hlsl";
 	FILETIME lastSettings = {}, lastShader = {};
 	Settings cur; bool haveBuilt = false; Settings built;
-	uint32_t builtGen = 0; int unread = 0;
+	uint32_t builtGen = 0, pastGen = 0; int unread = 0;
 	std::string src, text, lastText; bool srcChanged = false;
 
 	bool photoBuilt = false, failed = false; std::string photoKey, buildErr;
@@ -846,7 +853,7 @@ static void worker()
 			lastShader = fa.ftLastWriteTime;
 			FILE *f = _wfopen(shaderPath.c_str(), L"rb");
 			if (f) { src.clear(); char b[8192]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0) src.append(b, n); fclose(f); }
-			haveBuilt = false;
+			haveBuilt = false; ++pastGen;
 			srcChanged = true;
 			changed = true;
 			std::lock_guard<std::mutex> lk(g_codeMx); for (auto &c : g_code) c.second->Release();
@@ -883,7 +890,10 @@ static void worker()
 		const auto now = std::chrono::steady_clock::now();
 		light_idle();
 		if (dev && g_compile && g_complete) meter_build(dev, g_compile);
-		g_noteArgs = meter_wanted();
+		if (dev && g_compile && g_complete && haveBuilt && !failed && (g_photoSet || !g_mvReady || !cur.movingCamera))
+			past_build(dev, cur.hair && g_mvReady && g_gate && built.debugView == 0 && (built.edgeFix >= 0 ? built.edgeFix : built.cleanEdges), shader_key(built) + std::to_string(pastGen),
+				[&](int field, Kind kind, std::string &e) { return compile_variant(src, built, field, kind, e, false, 0, true); }, [&](IUnknown *o) { if (o) g_retired.push_back({ o, now }); });
+		g_noteArgs = meter_wanted() || past_wanted();
 		if (failed) g_canPhoto = false;
 		while (!g_retired.empty() && now - g_retired.front().at > std::chrono::seconds(5))
 		{

@@ -77,6 +77,7 @@ constexpr int kLookAt = 16;
 static bool photo_twin() { return g_run && photo_running() && g_photoSet.load(std::memory_order_acquire); }
 
 std::atomic<int> g_focusSet{ 0 };
+static std::atomic<float> g_pastStill{ 0 }, g_pastRoom{ 0 };
 static void read_dof_constants()
 {
 	if (!g_mvReady) return;
@@ -110,7 +111,7 @@ static void read_dof_constants()
 				set_lens(c, seen ? photo_focus(s, d, cam.pos, cam.q, cam.fov, cam.aspect, on) : d.focus, lens_coc(s, d), sharp_zone(s, d), 0, 0);
 			}
 			uint8_t *to = const_cast<uint8_t *>(it->second.cpu) + off;
-			memcpy(to + 16, c + 4, 32); memcpy(to + kLookAt * 4, s.look[photo_twin()], sizeof s.look[0]); g_focusSet.fetch_add(want > 0, std::memory_order_relaxed);
+			memcpy(to + 16, c + 4, 32); float look[16]; memcpy(look, s.look[photo_twin()], sizeof look); if (want <= 0) look[13] = g_pastStill, look[14] = g_pastRoom; memcpy(to + kLookAt * 4, look, sizeof look); g_focusSet.fetch_add(want > 0, std::memory_order_relaxed);
 		}
 	}
 	if (want > 0) return;

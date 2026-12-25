@@ -64,25 +64,26 @@ static void meter_see(const D3D12_SHADER_BYTECODE &cs, ID3D12PipelineState *pso,
 	logf("found the exposure pass: pipeline %p", (void *)pso);
 }
 
-static ID3D12RootSignature *meter_signature(ID3D12Device *dev, ID3D12RootSignature *game, UINT node, UINT &extra)
+static ID3D12RootSignature *meter_signature(ID3D12Device *dev, ID3D12RootSignature *game, UINT node, UINT &extra, bool past = false)
 {
+	const char *who = past ? "hair" : "exposure";
 	std::vector<uint8_t> blob; { std::lock_guard<std::mutex> lk(g_sigMx); auto it = g_sigs.find(game); if (it != g_sigs.end()) blob = it->second; }
 	const HMODULE dll = GetModuleHandleW(L"d3d12.dll");
 	auto read = (PFN_D3D12_CREATE_VERSIONED_ROOT_SIGNATURE_DESERIALIZER)GetProcAddress(dll, "D3D12CreateVersionedRootSignatureDeserializer");
 	auto write = (PFN_D3D12_SERIALIZE_VERSIONED_ROOT_SIGNATURE)GetProcAddress(dll, "D3D12SerializeVersionedRootSignature");
-	if (blob.empty() || !read || !write) { logf("exposure: root signature unknown"); return nullptr; }
+	if (blob.empty() || !read || !write) { logf("%s: root signature unknown", who); return nullptr; }
 	ID3D12VersionedRootSignatureDeserializer *de = nullptr; const D3D12_VERSIONED_ROOT_SIGNATURE_DESC *was = nullptr; ID3D12RootSignature *rs = nullptr; ID3DBlob *out = nullptr;
 	HRESULT hr = read(blob.data(), blob.size(), __uuidof(ID3D12VersionedRootSignatureDeserializer), (void **)&de);
 	if (SUCCEEDED(hr)) hr = de->GetRootSignatureDescAtVersion(D3D_ROOT_SIGNATURE_VERSION_1_1, &was);
 	if (SUCCEEDED(hr))
 	{
 		D3D12_VERSIONED_ROOT_SIGNATURE_DESC d = *was; std::vector<D3D12_ROOT_PARAMETER1> p(d.Desc_1_1.pParameters, d.Desc_1_1.pParameters + d.Desc_1_1.NumParameters);
-		D3D12_ROOT_PARAMETER1 x = {}; x.ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV; x.Descriptor.RegisterSpace = 77; x.Descriptor.Flags = D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE;
+		D3D12_ROOT_PARAMETER1 x = {}; x.ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV; x.Descriptor.RegisterSpace = 77; if (past) { x.ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV; x.Descriptor.ShaderRegister = 5; } x.Descriptor.Flags = D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE;
 		extra = (UINT)p.size(); p.push_back(x); d.Desc_1_1.NumParameters = (UINT)p.size(); d.Desc_1_1.pParameters = p.data();
 		hr = extra < 24 ? write(&d, &out, nullptr) : E_FAIL;
 		if (SUCCEEDED(hr)) hr = dev->CreateRootSignature(node, out->GetBufferPointer(), out->GetBufferSize(), __uuidof(ID3D12RootSignature), (void **)&rs);
 	}
-	if (FAILED(hr)) { logf("exposure: root signature failed: %08lx", (unsigned long)hr); rs = nullptr; }
+	if (FAILED(hr)) { logf("%s: root signature failed: %08lx", who, (unsigned long)hr); rs = nullptr; }
 	if (out) out->Release(); if (de) de->Release(); return rs;
 }
 

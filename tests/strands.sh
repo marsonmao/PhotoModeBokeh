@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 . "$(dirname "$0")/env.sh"
 compile strands; bad=0; S="${STRANDS_SHADER:-$SHADER}"
-go() { echo "$1"; build/strands.exe $S "${@:2}" || bad=1; }
+n=0; go() { n=$((n + 1)); { echo "$1"; build/strands.exe $S "${@:2}" || echo "FAILED"; } > "build/log/strands_$n.txt" & [ $((n % 4)) = 0 ] && wait || true; }
 go "hair over lights, depth 1/2" @ds=2 @max=52,60,5,5,4
 go "hair over lights, depth 1/3" @ds=3 @max=68,76,6,14,7
 go "hair as dark as the night behind it, depth 1/2" @ds=2 @same @max=62,60,5,8,8
@@ -11,4 +11,16 @@ go "see-through hair edge in a big light, depth 1/3" @ds=3 @fringe @max=70,5,5,4
 go "skin edge, depth 1/2" @ds=2 @body @max=115,5,10,5,60
 go "skin edge, depth 1/3" @ds=3 @body @max=115,5,11,6,60
 go "blur that grows slowly, depth 1/3" @ds=3 @ramp @max=17,1,2,1,3
+H="HISTORY=1 @still=1"
+go "still picture, hair over lights, depth 1/2" @ds=2 $H @warm=20 @frames=3 @calm=1 @max=42,60,5,4,2
+go "still picture, hair over lights, depth 1/3" @ds=3 $H @warm=20 @frames=3 @calm=1 @max=46,60,5,7,4
+go "still picture, hair as dark as the night, depth 1/3" @ds=3 @same $H @warm=20 @frames=3 @calm=1.5 @max=62,62,5,15,7
+go "still picture, see-through hair edge, depth 1/3" @ds=3 @fringe $H @warm=20 @frames=3 @calm=0.8 @max=56,5,5,2,3
+go "still picture, skin edge, depth 1/3" @ds=3 @body $H @warm=20 @frames=3 @calm=0.5 @max=115,5,6,5,60
+go "still picture, slowly growing blur, depth 1/3" @ds=3 @ramp $H @warm=20 @frames=1 @max=17,1,2,1,3
+go "hair jumps to the side: no trace on that frame" @ds=3 $H @warm=20 @frames=1 @move=20 @max=60,70,6,14,8
+go "body jumps to the side: no trace on that frame" @ds=3 @body $H @warm=20 @frames=1 @move=20 @max=60,40,10,8,15
+go "hair swings one pixel a frame" @ds=3 $H @swing=1 @warm=8 @frames=3 @max=72,70,6,16,9
+go "the lights come on: no trace on that frame" @ds=3 $H @warm=20 @frames=1 @lights=20 @max=60,60,5,8,4
+wait; for i in $(seq $n); do cat "build/log/strands_$i.txt"; grep -q "^FAIL" "build/log/strands_$i.txt" && bad=1; done
 exit $bad
