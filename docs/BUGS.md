@@ -1,14 +1,14 @@
 # Bugs that must not come back
 
 Every bug found by a user or by us gets a line here before it is fixed. `Offline` is the test that failed before the fix and runs with
-`tests/all.sh`. `In game` is a check on the exact DLL of a release. `tests/release_check.py` blocks a release while a bug is open or a
+`tests/all.sh`. `In game` is a check on the exact files of a release. `tests/release_check.py` blocks a release while a bug is open or a
 check is missing. Anything never looked at in the game is listed too, as `unchecked`: it blocks a release until it is checked or accepted by name.
 
 | Id | Bug | Offline | In game | Status |
 |---|---|---|---|---|
 | half-blur | Photo has less blur than the live view: the moving camera is off, but its half-strength look is on | run: random photos | photo-normal, photo-twice | fixed |
 | wrong-hint | Unsupported game version: the panel says "Open Photo Mode" inside Photo Mode | run: unknown game version | | fixed |
-| hair-light | Live view with an upscaler: thin hair in front of bright lights breaks into blocks and holes (vanilla: clean) | strands: hair over lights | live-hair, live-motion | fixed |
+| hair-light | Live view with an upscaler: thin hair in front of bright lights breaks into blocks and holes (vanilla: fine dots) | strands: hair over lights | live-hair, live-motion | fixed |
 | live-sparkle | Live view with path tracing: a one-frame spark flashes as a light disc (1 in 24 frames) | | | open |
 | rim-glint | Tiny glint, about 30 px at 4K, where a rim light meets the edge of a slightly blurred object | | | open |
 | grey-smear | One photo had soft grey smears in the bangs, cause unknown | | | open |
