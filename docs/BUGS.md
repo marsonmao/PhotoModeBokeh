@@ -8,7 +8,7 @@ check is missing. Anything never looked at in the game is listed too, as `unchec
 |---|---|---|---|---|
 | half-blur | Photo has less blur than the live view: the moving camera is off, but its half-strength look is on | run: random photos | photo-normal, photo-twice | fixed |
 | wrong-hint | Unsupported game version: the panel says "Open Photo Mode" inside Photo Mode | run: unknown game version | | fixed |
-| hair-light | Live view with an upscaler: thin hair in front of bright lights breaks into blocks and holes (vanilla: clean) | | live-hair | open |
+| hair-light | Live view with an upscaler: thin hair in front of bright lights breaks into blocks and holes (vanilla: clean) | strands: hair over lights | live-hair, live-motion | fixed |
 | live-sparkle | Live view with path tracing: a one-frame spark flashes as a light disc (1 in 24 frames) | | | open |
 | rim-glint | Tiny glint, about 30 px at 4K, where a rim light meets the edge of a slightly blurred object | | | open |
 | grey-smear | One photo had soft grey smears in the bangs, cause unknown | | | open |
@@ -26,3 +26,4 @@ check is missing. Anything never looked at in the game is listed too, as `unchec
 - **close-up:** face at about 20 cm, autofocus on: eyes sharp in the photo. Log: "on an eye".
 - **live-hair:** thin hair in front of a bright light, upscaler at its lowest quality and off, face close up and full body. Next to vanilla and the
   previous release: not worse than either.
+- **live-motion:** the same view while V changes the pose, while the camera moves, and one second after: no traces of old hair.
