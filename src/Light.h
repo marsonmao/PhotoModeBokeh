@@ -119,7 +119,7 @@ struct LightGpu
 	std::atomic<ID3D12PipelineState *> cs{ nullptr }; ID3D12RootSignature *rs = nullptr;
 	ID3D12Resource *pic = nullptr, *sum = nullptr, *grid = nullptr; uint8_t *gridCpu = nullptr; UINT64 picSize = 0, sumSize = 0;
 
-	int last = -1; std::atomic<ULONGLONG> used{ 0 };
+	int last = -1; std::atomic<ULONGLONG> used{ 0 }; bool filled = false;
 };
 static LightGpu g_light;
 static std::mutex g_lightMx;
@@ -275,9 +275,9 @@ static void light_idle()
 constexpr int kGridBytes = 65 * 37 * 4;
 static void light_grids(const MvSettings &s, uint8_t *to)
 {
-	static CatGrid g; static const uint8_t *at = nullptr; static float is[8];
-	const float now[8] = { s.gap, (float)s.blades, s.bladeRot, s.anamorphic, s.discEdge, s.fringe, s.catEye, 1 }; if (at == to && !memcmp(is, now, sizeof is)) return;
-	at = to; memcpy(is, now, sizeof is);
+	static CatGrid g; static float is[8];
+	const float now[8] = { s.gap, (float)s.blades, s.bladeRot, s.anamorphic, s.discEdge, s.fringe, s.catEye, 1 }; if (g_light.filled && !memcmp(is, now, sizeof is)) return;
+	g_light.filled = true; memcpy(is, now, sizeof is);
 	for (int n = 0; n < lens_points(s); ++n)
 	{
 		float w[3]; lens_weights(s, n, w); if (s.catEye > 0) cat_grid(s, n, w, g);
@@ -306,7 +306,7 @@ static bool light_draw(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *const
 	{
 		if (n > 0) return fail("picture size changed");
 		for (ID3D12Resource **r : { &g_light.pic, &g_light.sum, &g_light.grid }) { if (*r) (*r)->Release(); *r = nullptr; }
-		g_light.pic = light_buffer(dev, ps, false); g_light.sum = light_buffer(dev, ss, false); g_light.grid = light_buffer(dev, kGridBytes * kFrames, true); g_light.picSize = ps; g_light.sumSize = ss;
+		g_light.pic = light_buffer(dev, ps, false); g_light.sum = light_buffer(dev, ss, false); g_light.grid = light_buffer(dev, kGridBytes * kFrames, true); g_light.picSize = ps; g_light.sumSize = ss; g_light.filled = false;
 		if (!g_light.pic || !g_light.sum || !g_light.grid || FAILED(g_light.grid->Map(0, nullptr, (void **)&g_light.gridCpu))) { g_light.picSize = 0; return fail("no memory"); }
 	}
 	if (n == 0) light_grids(s, g_light.gridCpu);
