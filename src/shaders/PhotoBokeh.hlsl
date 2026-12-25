@@ -1218,8 +1218,9 @@ void PrepLive(uint2 tid, float2 uv, float2 st, float2 dsz, float2 fsz)
             {
                 const float2 t = (b0 + 1.0 + 2.0 * float2(i % 3 - 1, i / 3 - 1)) / dsz; const float4 at = s_blur[i], far_ = smoothstep(0.35, 0.65, (at - front) / gulf);
                 const float w = i == 4 ? 0.2 : 0.05;
-                const float3 c = p_colour.SampleLevel(p_lin, t, 0.0).rgb; const float lum = 1.0 / (1.0 + 8.0 * Luma(c)), wa = dot(1.0 - far_, at >= from) * w * lum * lum, wb = dot(far_, 1.0) * w;
-                fore += float4(c, 1.0) * wa; back += float4(c, 1.0) * wb;
+                const float4 cr = p_colour.GatherRed(p_pt, t), cg = p_colour.GatherGreen(p_pt, t), cb = p_colour.GatherBlue(p_pt, t);
+                const float4 lum = 1.0 / (1.0 + 8.0 * (cr * 0.2126 + cg * 0.7152 + cb * 0.0722)), wa = (1.0 - far_) * w * lum * lum * (at >= from), wb = far_ * w;
+                fore += float4(dot(wa, cr), dot(wa, cg), dot(wa, cb), dot(wa, 1.0)); back += float4(dot(wb, cr), dot(wb, cg), dot(wb, cb), dot(wb, 1.0));
                 seen += w * float2(dot((1.0 - far_) * (at >= from), 0.25), dot(far_, 0.25));
             }
             const float4 lum = 1.0 / (1.0 + 8.0 * (r * 0.2126 + g * 0.7152 + b * 0.0722)), wa = mid * mid * lerp(lum * lum, 1.0, mid > 0.95), wb = open * open;

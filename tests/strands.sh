@@ -38,17 +38,17 @@ go "one frame, slightly blurred hair, blur 5" @ds=3 @own=5 @calm=5 @max=40,32,5,
 go "one frame, see-through hair edge, blur 5" @ds=3 @fringe @own=5 @calm=1.6 @max=44,3,3,2,2
 L="@light"
 go "light hair over lights, depth 1/2" @ds=2 $L @haze=0.8,1.8 @calm=9 @max=42,28,18,5,4
-go "light hair over lights, depth 1/3" @ds=3 $L @haze=1.2,4.7 @calm=17 @max=55,40,23,15,11
-go "light see-through hair edge, depth 1/3" @ds=3 $L @haze=2.7,3.2 @fringe @calm=3.2 @max=60,5,8,4,3
+go "light hair over lights, depth 1/3" @ds=3 $L @haze=1.2,4.7 @calm=15 @max=55,40,23,15,11
+go "light see-through hair edge, depth 1/3" @ds=3 $L @haze=2.7,3.2 @fringe @calm=2.8 @max=60,5,8,4,3
 go "light skin edge, depth 1/3" @ds=3 $L @haze=0.8,0.7 @body @calm=0.4 @max=112,5,15,5,60
 go "light hair, blur 5, depth 1/3" @ds=3 $L @haze=2.7,12.8 @own=5 @calm=14 @max=40,18,33,3,4
-go "lamps as bright as the hair, depth 1/3" @ds=3 $L @haze=1.2,4.7 @lamp=0.045 @calm=14 @max=28,20,22,23,3
-go "lamps as bright as the see-through edge, depth 1/3" @ds=3 $L @haze=2.7,3.2 @fringe @lamp=0.045 @calm=2.3 @max=22,19,9,3,2
+go "lamps as bright as the hair, depth 1/3" @ds=3 $L @haze=1.2,4.7 @lamp=0.045 @calm=12 @max=24,18,22,23,3
+go "lamps as bright as the see-through edge, depth 1/3" @ds=3 $L @haze=2.7,3.2 @fringe @lamp=0.045 @calm=1.8 @max=20,14,9,3,2
 go "still picture, light hair over lights" @ds=3 $L @haze=0.9,3.2 $H @warm=20 @frames=3 @calm=1.6 @max=38,28,19,5,4
 go "still picture, light see-through hair edge" @ds=3 $L @haze=2.7,3.3 @fringe $H @warm=20 @frames=3 @calm=0.8 @max=48,3,8,4,2
 go "still picture, light skin edge" @ds=3 $L @haze=0.8,0.7 @body $H @warm=20 @frames=3 @calm=0.2 @max=112,5,13,5,60
 go "still picture, light hair, blur 5" @ds=3 $L @haze=2.3,8.9 @own=5 $O @calm=3.4 @max=27,13,33,3,3
-go "still picture, lamps as bright as the hair" @ds=3 $L @haze=0.9,3.2 @lamp=0.045 $H @warm=20 @frames=3 @calm=1.6 @max=22,16,19,9,2
+go "still picture, lamps as bright as the hair" @ds=3 $L @haze=0.9,3.2 @lamp=0.045 $H @warm=20 @frames=3 @calm=1.6 @max=17,16,19,9,2
 M="HISTORY=1"
 go "the hair moves, depth 1/2" @ds=2 $M @calm=4.7 @haze=0.8,1.3 @max=56,62,5,5,5
 go "the hair moves, depth 1/3" @ds=3 $M @calm=8.5 @haze=0.8,2.1 @max=66,68,6,14,6
