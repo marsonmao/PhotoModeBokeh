@@ -28,6 +28,7 @@ local STATES = {
     waiting     = { "Open Photo Mode to see changes", NOTE },
     no_dof      = { "Turn on depth of field in Photo Mode", NOTE },
     unsupported = { "Not made for this version of the game", NOTE },
+    blocked     = { "Can't work with this graphics setup", NOTE },
     error       = { "Error, using the game's own blur", NOTE },
     stopped     = { "Plugin not running: is RED4ext installed?", NOTE },
 }

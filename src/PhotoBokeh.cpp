@@ -46,7 +46,7 @@ enum Kind { GATHER = 0, FILL = 1, PREP = 2, COMPOSITE = 3 };
 constexpr int kNumTargets = 9;
 constexpr int kNumShaders = 6;
 struct Target { const char *hashPrefix; int field; Kind kind; const char *label; };
-static const Target kTargets[kNumTargets] = {
+static Target kTargets[kNumTargets] = {
 	{ "fa7e56eb5182", 1, GATHER, "far blur (h)" },
 	{ "186bf9fef815", 0, GATHER, "near blur (h)" },
 	{ "abe57525e34b", 1, FILL,   "far combine (v)" },
@@ -82,6 +82,7 @@ static std::atomic<bool> g_mvReady{ false };
 static bool active() { return g_mvReady.load(std::memory_order_relaxed) && g_enabled.load(std::memory_order_relaxed) && g_gate.load(std::memory_order_relaxed) && g_complete.load(std::memory_order_acquire); }
 static std::atomic<uint32_t> g_rebuildGen{ 1 };
 
+#include "Wrapped.h"
 #include "Cover.h"
 #include "MultiView.h"
 #include "DofConstants.h"
@@ -100,7 +101,7 @@ static int match_target(const void *code, size_t size)
 
 static void register_pipeline(int t, ID3D12Device *dev, ID3D12PipelineState *pso, ID3D12RootSignature *rs, UINT nodeMask, const char *via)
 {
-	if (!pso || !rs) return;
+	if (!pso || !rs || !take_device(dev)) return;
 	std::lock_guard<std::mutex> lk(g_slotMx);
 	Slot &s = g_slots[t];
 	pso->AddRef(); rs->AddRef();
@@ -109,14 +110,13 @@ static void register_pipeline(int t, ID3D12Device *dev, ID3D12PipelineState *pso
 	if (s.rootSig) s.rootSig->Release();
 	s.rootSig = rs; s.nodeMask = nodeMask;
 	if (oldOrig) oldOrig->Release();
-	if (!g_device.load()) { dev->AddRef(); g_device = dev; }
 	g_rebuildGen++;
 	logf("found %s (%s) via %s: pipeline %p", kTargets[t].label, kTargets[t].hashPrefix, via, (void *)pso);
 }
 
 static void register_graphics(int t, ID3D12Device *dev, ID3D12PipelineState *pso, const D3D12_GRAPHICS_PIPELINE_STATE_DESC &d, const char *via)
 {
-	if (!pso || !d.pRootSignature) return;
+	if (!pso || !d.pRootSignature || !take_device(dev)) return;
 	{
 		std::lock_guard<std::mutex> lk(g_slotMx);
 		int pick = -1;
@@ -148,7 +148,6 @@ static void register_graphics(int t, ID3D12Device *dev, ID3D12PipelineState *pso
 	for (size_t i = 0; i < s.il.size(); ++i) s.il[i].SemanticName = s.ilNames[i].c_str();
 	s.g.InputLayout = { s.il.empty() ? nullptr : s.il.data(), (UINT)s.il.size() };
 	if (oldOrig) oldOrig->Release();
-	if (!g_device.load()) { dev->AddRef(); g_device = dev; }
 	g_rebuildGen++;
 	logf("found %s (%s) via %s: pipeline %p, RT0 format %d, %u RTs, input elements %u", kTargets[t].label, kTargets[t].hashPrefix, via,
 		(void *)pso, (int)d.RTVFormats[0], d.NumRenderTargets, d.InputLayout.NumElements);
@@ -474,7 +473,7 @@ static bool hook(void *target, void *detour, void **orig, const char *what)
 	return s == MH_OK;
 }
 
-static bool install_d3d12_hooks()
+static bool place_hooks()
 {
 	HMODULE d3d12 = LoadLibraryW(L"d3d12.dll");
 	auto create = d3d12 ? reinterpret_cast<PFN_D3D12_CREATE_DEVICE>(GetProcAddress(d3d12, "D3D12CreateDevice")) : nullptr;
@@ -482,6 +481,8 @@ static bool install_d3d12_hooks()
 	ID3D12Device *dev = nullptr;
 	HRESULT hr = create(nullptr, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), (void **)&dev);
 	if (FAILED(hr) || !dev) { logf("temp device failed: %08lx", (unsigned long)hr); return false; }
+	{ ID3D12Device *low = lowest(dev); dev->Release(); if (!low) { logf("no end to the wrapped devices"); return false; } dev = low; }
+	memcpy(g_deviceFns, table_of(dev), sizeof g_deviceFns);
 
 	bool ok = hook(vfunc(dev, 11), (void *)h_CreateCompute, (void **)&o_CreateCompute, "ID3D12Device::CreateComputePipelineState");
 	hook(vfunc(dev, 16), (void *)h_CreateSig, (void **)&o_CreateSig, "CreateRootSignature");
@@ -518,16 +519,17 @@ static bool install_d3d12_hooks()
 	if (SUCCEEDED(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, __uuidof(ID3D12CommandAllocator), (void **)&alloc)) &&
 		SUCCEEDED(dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc, nullptr, __uuidof(ID3D12GraphicsCommandList), (void **)&cl)))
 	{
+		if (ID3D12Device *d = device_of(cl)) { if (d != dev) { logf("command lists belong to another device"); ok = false; } d->Release(); }
 		ok &= hook(vfunc(cl, 25), (void *)h_SetPSO, (void **)&o_SetPSO, "ID3D12GraphicsCommandList::SetPipelineState");
-		hook(vfunc(cl, 14), (void *)h_Dispatch, (void **)&o_Dispatch, "ID3D12GraphicsCommandList::Dispatch");
+		ok &= hook(vfunc(cl, 14), (void *)h_Dispatch, (void **)&o_Dispatch, "ID3D12GraphicsCommandList::Dispatch");
 		if (g_mvReady)
 		{
 			install_constant_hooks(dev);
-			hook(vfunc(cl, 12), (void *)h_Draw, (void **)&o_Draw, "ID3D12GraphicsCommandList::DrawInstanced");
-			hook(vfunc(cl, 10), (void *)h_Reset, (void **)&o_Reset, "Reset"); hook(vfunc(cl, 46), (void *)h_SetRts, (void **)&o_SetRts, "OMSetRenderTargets");
-			hook(vfunc(cl, 29), (void *)h_RootSig, (void **)&o_RootSig, "SetComputeRootSignature"); hook(vfunc(cl, 31), (void *)h_Table, (void **)&o_Table, "SetComputeRootDescriptorTable");
-			hook(vfunc(cl, 33), (void *)h_Const, (void **)&o_Const, "SetComputeRoot32BitConstant"); hook(vfunc(cl, 35), (void *)h_Consts, (void **)&o_Consts, "SetComputeRoot32BitConstants");
-			hook(vfunc(cl, 37), (void *)h_RootBuf<0>, (void **)&o_RootBuf[0], "SetComputeRootConstantBufferView"); hook(vfunc(cl, 39), (void *)h_RootBuf<1>, (void **)&o_RootBuf[1], "SetComputeRootShaderResourceView"); hook(vfunc(cl, 41), (void *)h_RootBuf<2>, (void **)&o_RootBuf[2], "SetComputeRootUnorderedAccessView");
+			ok &= hook(vfunc(cl, 12), (void *)h_Draw, (void **)&o_Draw, "ID3D12GraphicsCommandList::DrawInstanced");
+			hook(vfunc(cl, 10), (void *)h_Reset, (void **)&o_Reset, "Reset"); ok &= hook(vfunc(cl, 46), (void *)h_SetRts, (void **)&o_SetRts, "OMSetRenderTargets");
+			ok &= hook(vfunc(cl, 29), (void *)h_RootSig, (void **)&o_RootSig, "SetComputeRootSignature"); ok &= hook(vfunc(cl, 31), (void *)h_Table, (void **)&o_Table, "SetComputeRootDescriptorTable");
+			ok &= hook(vfunc(cl, 33), (void *)h_Const, (void **)&o_Const, "SetComputeRoot32BitConstant"); ok &= hook(vfunc(cl, 35), (void *)h_Consts, (void **)&o_Consts, "SetComputeRoot32BitConstants");
+			ok &= hook(vfunc(cl, 37), (void *)h_RootBuf<0>, (void **)&o_RootBuf[0], "SetComputeRootConstantBufferView"); ok &= hook(vfunc(cl, 39), (void *)h_RootBuf<1>, (void **)&o_RootBuf[1], "SetComputeRootShaderResourceView"); ok &= hook(vfunc(cl, 41), (void *)h_RootBuf<2>, (void **)&o_RootBuf[2], "SetComputeRootUnorderedAccessView");
 			hook(vfunc(dev, 20), (void *)h_CreateRtv, (void **)&o_CreateRtv, "CreateRenderTargetView"); hook(vfunc(dev, 23), (void *)h_Copy, (void **)&o_Copy, "CopyDescriptors"); hook(vfunc(dev, 24), (void *)h_CopySimple, (void **)&o_CopySimple, "CopyDescriptorsSimple");
 			ID3D12GraphicsCommandList4 *c4 = nullptr; if (SUCCEEDED(cl->QueryInterface(__uuidof(ID3D12GraphicsCommandList4), (void **)&c4)) && c4) { hook(vfunc(c4, 68), (void *)h_BeginPass, (void **)&o_BeginPass, "BeginRenderPass"); c4->Release(); }
 		}
@@ -546,6 +548,12 @@ static bool install_d3d12_hooks()
 	if (alloc) alloc->Release();
 	dev->Release();
 	return ok;
+}
+static bool install_d3d12_hooks()
+{
+	if (place_hooks()) return true;
+	MH_DisableHook(MH_ALL_HOOKS); g_mvReady = false; stay_out("the graphics functions of the game can't be reached");
+	return false;
 }
 
 struct Settings
@@ -726,6 +734,7 @@ static void write_status(const std::string &state, const std::string &err = "")
 static int g_shaders = 0;
 static const char *state_text(const Settings &s)
 {
+	if (g_blocked) return "blocked";
 	if (g_incompatible) return "unsupported";
 	if (!g_enabled) return "off";
 	if (!g_gate) return "closed";
@@ -784,13 +793,13 @@ static void worker()
 				auto graphics = [&, t, c](ID3DBlob *ps, ID3D12PipelineState **to) {
 					D3D12_GRAPHICS_PIPELINE_STATE_DESC d; { std::lock_guard<std::mutex> lk(g_slotMx); d = g_slots[t].g; d.pRootSignature = g_slots[t].rootSig; }
 					d.VS = { vsBlobs[c]->GetBufferPointer(), vsBlobs[c]->GetBufferSize() }; d.PS = { ps->GetBufferPointer(), ps->GetBufferSize() };
-					return o_CreateGraphics ? o_CreateGraphics(dev, &d, __uuidof(ID3D12PipelineState), (void **)to) : dev->CreateGraphicsPipelineState(&d, __uuidof(ID3D12PipelineState), (void **)to); };
+					return dev->CreateGraphicsPipelineState(&d, __uuidof(ID3D12PipelineState), (void **)to); };
 				jobs.push_back([&, graphics, t, c] { hrs[t] = graphics(blobs[c], &made[t]); });
 				if (light) for (int i = 0; i < 4; ++i) jobs.push_back([&, graphics, t, i] { const HRESULT h = graphics(parts[i], &madePart[t][i]); if (FAILED(h)) { madePart[t][i] = nullptr; logf("light: pipeline %d failed: %08lx", i, (unsigned long)h); } });
 			}
 			else jobs.push_back([&, t] {
 				D3D12_COMPUTE_PIPELINE_STATE_DESC d = {}; { std::lock_guard<std::mutex> lk(g_slotMx); d.pRootSignature = g_slots[t].rootSig; d.NodeMask = g_slots[t].nodeMask; }
-				d.CS = { blobs[t]->GetBufferPointer(), blobs[t]->GetBufferSize() }; hrs[t] = o_CreateCompute(dev, &d, __uuidof(ID3D12PipelineState), (void **)&made[t]); });
+				d.CS = { blobs[t]->GetBufferPointer(), blobs[t]->GetBufferSize() }; hrs[t] = dev->CreateComputePipelineState(&d, __uuidof(ID3D12PipelineState), (void **)&made[t]); });
 		}
 		run_jobs(jobs);
 		std::lock_guard<std::mutex> lk(g_slotMx); const auto now = std::chrono::steady_clock::now();
@@ -886,7 +895,7 @@ static void worker()
 			photoBuilt = true; photoKey = photo_key(cur);
 			if (gen != g_rebuildGen.load()) photoBuilt = false;
 		}
-		write_status(failed ? "error" : state_text(cur), buildErr);
+		write_status(failed ? "error" : state_text(cur), g_blocked ? g_blocked.load() : buildErr);
 
 		const auto now = std::chrono::steady_clock::now();
 		light_idle();
@@ -935,7 +944,7 @@ extern "C" __declspec(dllexport) bool Main(HMODULE self, uint8_t reason, const v
 
 		if (MH_Initialize() != MH_OK) { logf("MinHook init failed"); return true; }
 		install_multiview();
-		if (!install_d3d12_hooks()) logf("some D3D12 hooks failed; bokeh may not work");
+		install_d3d12_hooks();
 		write_status("waiting");
 		g_worker = std::thread(worker);
 		cover::start();

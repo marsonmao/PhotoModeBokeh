@@ -86,7 +86,7 @@ s = do([n for n in names if n.startswith("Bokeh on")][0]); check(not s["enabled"
 photo[0] = False; [frame() for _ in range(9)]; a = saved(); [f() for f in hot.values()]; [frame() for _ in range(3)]; check(saved() == a, "keys do nothing outside Photo Mode"); photo[0] = True; [frame() for _ in range(9)]; a = saved(); [f() for f in hot.values()]; check(saved()["enabled"] != a["enabled"], "and work in it"); hot["pb_toggle"]()
 for _ in range(50): hot["pb_stronger"]()
 check(saved()["strength"] == 6, "stronger stops at the end"); lines = {}
-for st in ("ready", "building", "off", "closed", "waiting", "no_dof", "unsupported", "error", "stopped", "???"): state["state"] = st; [frame() for _ in range(8)]; lines[st] = texts[0]
+for st in ("ready", "building", "off", "closed", "waiting", "no_dof", "unsupported", "blocked", "error", "stopped", "???"): state["state"] = st; [frame() for _ in range(8)]; lines[st] = texts[0]
 state["state"] = "asked"; [frame() for _ in range(8)]; early = texts[0]; G.now += 30; [frame() for _ in range(8)]; check(early not in (lines["stopped"], lines["ready"]) and texts[0] == lines["stopped"], "no answer from the plugin: the panel says it is not running")
 check(all(lines.values()) and max(map(len, lines.values())) < 46 and lines["???"] == lines["stopped"], "every status has a short text"); state["state"] = "ready"
 rnd = random.Random(7); ok = True; samples = []; choices = list(names)

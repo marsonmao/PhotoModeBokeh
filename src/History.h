@@ -93,7 +93,7 @@ template <class C, class R> static void past_build(ID3D12Device *dev, bool want,
 		if (!sig) return fail("signature");
 		std::string err; ID3DBlob *cs = compile(field[i], kind[i], err); if (!cs) { logf("hair: %s", err.c_str()); return fail("no shader"); }
 		D3D12_COMPUTE_PIPELINE_STATE_DESC d = {}; d.pRootSignature = sig; d.CS = { cs->GetBufferPointer(), cs->GetBufferSize() }; d.NodeMask = node[i]; ID3D12PipelineState *q = nullptr;
-		const HRESULT hr = o_CreateCompute ? o_CreateCompute(dev, &d, __uuidof(ID3D12PipelineState), (void **)&q) : dev->CreateComputePipelineState(&d, __uuidof(ID3D12PipelineState), (void **)&q); cs->Release();
+		const HRESULT hr = dev->CreateComputePipelineState(&d, __uuidof(ID3D12PipelineState), (void **)&q); cs->Release();
 		if (FAILED(hr)) return fail("pipeline");
 		w.orig = nullptr; if (ID3D12PipelineState *old = w.twin.exchange(nullptr)) retire(old);
 		w.ours = sig; w.extra = extra; w.game = game[i]; w.twin.store(q, std::memory_order_release); w.orig = orig[i];

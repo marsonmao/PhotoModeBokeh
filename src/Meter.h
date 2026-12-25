@@ -100,7 +100,7 @@ template <class C> static void meter_build(ID3D12Device *dev, C compile)
 		D3D12_HEAP_PROPERTIES hp = {}; hp.Type = D3D12_HEAP_TYPE_DEFAULT; D3D12_RESOURCE_DESC d = {}; d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; d.Width = kMeterW; d.Height = kMeterH; d.DepthOrArraySize = d.MipLevels = 1;
 		d.SampleDesc.Count = 1; d.Format = DXGI_FORMAT_R16G16B16A16_FLOAT; d.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET; const D3D12_DESCRIPTOR_HEAP_DESC h = { D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1, D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0 };
 		if (FAILED(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr, __uuidof(ID3D12Resource), (void **)&m.pic)) || FAILED(dev->CreateDescriptorHeap(&h, __uuidof(ID3D12DescriptorHeap), (void **)&m.heap))) return fail("no memory");
-		m.rtv = m.heap->GetCPUDescriptorHandleForHeapStart(); (o_CreateRtv ? o_CreateRtv(dev, m.pic, nullptr, m.rtv) : dev->CreateRenderTargetView(m.pic, nullptr, m.rtv));
+		m.rtv = m.heap->GetCPUDescriptorHandleForHeapStart(); dev->CreateRenderTargetView(m.pic, nullptr, m.rtv);
 		ID3D12Resource *b = light_buffer(dev, (UINT64)kMeterPitch * kMeterH, false); if (!b) return fail("no memory"); m.buf = b;
 	}
 	ID3DBlob *vs = nullptr, *ps = nullptr;
@@ -115,7 +115,7 @@ template <class C> static void meter_build(ID3D12Device *dev, C compile)
 		d.VS = { vs->GetBufferPointer(), vs->GetBufferSize() }; d.PS = { ps->GetBufferPointer(), ps->GetBufferSize() }; d.InputLayout = {}; d.DepthStencilState = {}; d.DSVFormat = DXGI_FORMAT_UNKNOWN;
 		d.NumRenderTargets = 1; for (auto &f : d.RTVFormats) f = DXGI_FORMAT_UNKNOWN;
 		d.RTVFormats[0] = DXGI_FORMAT_R16G16B16A16_FLOAT; d.BlendState = {}; d.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL; d.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
-		const HRESULT hr = o_CreateGraphics ? o_CreateGraphics(dev, &d, __uuidof(ID3D12PipelineState), (void **)&q) : dev->CreateGraphicsPipelineState(&d, __uuidof(ID3D12PipelineState), (void **)&q);
+		const HRESULT hr = dev->CreateGraphicsPipelineState(&d, __uuidof(ID3D12PipelineState), (void **)&q);
 		if (FAILED(hr)) return fail("drawing the sharp picture not possible");
 		m.drawFor[t] = o; m.draw[t] = q;
 	}
@@ -127,7 +127,7 @@ template <class C> static void meter_build(ID3D12Device *dev, C compile)
 		ID3D12RootSignature *sig = meter_signature(dev, rs, node, m.extra); if (!sig) return fail("signature");
 		ID3DBlob *cs = code("cs", "cs_5_1", false); if (!cs) return fail("no shader");
 		D3D12_COMPUTE_PIPELINE_STATE_DESC d = {}; d.pRootSignature = sig; d.CS = { cs->GetBufferPointer(), cs->GetBufferSize() }; d.NodeMask = node; ID3D12PipelineState *q = nullptr;
-		const HRESULT hr = (o_CreateCompute ? o_CreateCompute(dev, &d, __uuidof(ID3D12PipelineState), (void **)&q) : dev->CreateComputePipelineState(&d, __uuidof(ID3D12PipelineState), (void **)&q)); cs->Release();
+		const HRESULT hr = dev->CreateComputePipelineState(&d, __uuidof(ID3D12PipelineState), (void **)&q); cs->Release();
 		if (FAILED(hr)) return fail("pipeline");
 		std::lock_guard<std::mutex> lk(g_slotMx); m.built = gen; if (gen == m.gen) { m.ours = sig; m.twin.store(q, std::memory_order_release); logf("exposure: measured from the sharp picture"); }
 	}

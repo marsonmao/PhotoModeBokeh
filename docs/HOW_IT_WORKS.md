@@ -49,3 +49,6 @@ The lens points are taken in a mixed order, because many lights get brighter in 
 
 **Finding game code.** The hooks for the photo camera are found by byte patterns at start-up, all or nothing. If one is
 missing, photos use the normal blur.
+
+**Other programs around the graphics device.** ReShade and similar programs hand the game a wrapped device. The plugin works on the
+real one beneath it (`src/Wrapped.h`), so its hooks and objects always belong together. If that is not possible it changes nothing.
