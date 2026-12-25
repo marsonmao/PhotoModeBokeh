@@ -148,6 +148,17 @@ int main(int argc, char **argv)
 			const bool ok = !bad && (!t.runs || (all == kLens && shows == 3 && fabsf(jx / kLens + 0.4f) < 0.001f && fabsf(jy / kLens - 0.4f) < 0.001f));
 			F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); CHECK(ok && !memcmp(pos, home, 12) && F(kOffJitter)[0] == 1 && !photo_running(), "real light, %s: %d lens points, %d frames show the average, mean sub-pixel offset %.2f %.2f (%d wrong)", t.what, all, shows, jx / kLens, jy / kLens, bad);
 		}
+		struct { const char *what; int took; bool still; } twice[] = { { "quick rehearsal", 500, true }, { "slow rehearsal", 20000, true }, { "mod switched off in between", 20000, false } };
+		for (auto &t : twice)
+		{
+			auto sample = [&](int n) { F(kOffJitter)[0] = -0.2f * (n % 5); F(kOffJitter)[1] = 0.2f * (n / 5); stub_check(v.data()); return hypotf((pos[0] - home[0]) / 131072.f, (pos[2] - home[2]) / 131072.f); };
+			g_mv.on = true; memcpy(pos, home, 12); F(kOffShift)[0] = F(kOffShift)[1] = 0; F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); g_dofAt = GetTickCount64();
+			for (int i = 0; i < 33; ++i) sample(i < 8 ? 0 : i - 8);
+			const bool gaveUp = !g_lit; { g_dofAt -= t.took; g_runAt -= 100; } g_mv.on = t.still; g_lightFrames = 0;
+			int moved = 0; for (int n = 0; n < 25; ++n) { moved += sample(n) > 0.001f; g_lightFrames = n + 1; }
+			const bool twin = photo_twin(), lit = g_lit; F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data());
+			CHECK(gaveUp && (t.still ? moved > 15 && twin && lit : !moved && !twin) && !memcmp(pos, home, 12) && !photo_running(), "photo rendered twice (ray reconstruction), %s: %d lens points moved, photo look %d, light %d", t.what, moved, twin, lit);
+		}
 		g_mv = keep; g_lightReady = false; g_lightFrames = 0; g_lit = false;
 	}
 	{

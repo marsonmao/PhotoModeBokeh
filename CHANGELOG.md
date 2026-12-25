@@ -4,6 +4,10 @@
 - Works with game version 2.51 as well as 2.5.
 - The help texts no longer say that aperture goes to 100: that is only so with a mod that extends the slider.
 
+## 1.3.2
+- Fixed: with DLSS Ray Reconstruction on, a photo could come out with about half the blur seen live. The game renders such a photo
+  twice, and when the first round took more than 3 seconds the mod sat out the second one.
+
 ## 1.3.1
 - The panel window is now called "3 Background Problem", like the Nexus page.
 
