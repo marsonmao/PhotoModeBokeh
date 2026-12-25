@@ -395,6 +395,7 @@ static HRESULT STDMETHODCALLTYPE h_LoadStream(ID3D12PipelineLibrary1 *lib, LPCWS
 #include "Meter.h"
 #include "Bloom.h"
 #include "History.h"
+#include "Near.h"
 static thread_local int tl_meter = -1;
 static thread_local ID3D12PipelineState *tl_meterPso = nullptr;
 static thread_local bool tl_expo = false, tl_bloom = false;
@@ -463,6 +464,7 @@ static void STDMETHODCALLTYPE h_Dispatch(ID3D12GraphicsCommandList *cl, UINT x, 
 		if (g_lastGrid[t].exchange(key, std::memory_order_relaxed) != key)
 			logf("dispatch %s: %ux%u groups (= %ux%u px at 16x16)%s", kTargets[t].label, x, y, x * 16, y * 16,
 				active() ? "" : " [vanilla]");
+		if (kTargets[t].kind == PREP && z == 1) near_prep(cl, tl_orig, tl_twin, x, y);
 		if (kTargets[t].kind == PREP && past_prep(cl, tl_orig, tl_twin, x, y, z)) return;
 		if (kTargets[t].kind == FILL && kTargets[t].field && past_fill(cl, tl_orig, tl_twin, x, y, z)) return;
 	}
@@ -911,7 +913,8 @@ static void worker()
 		if (dev && g_compile && g_complete && haveBuilt && !failed && (g_photoSet || !g_mvReady || !cur.movingCamera))
 			past_build(dev, cur.hair && g_mvReady && g_gate && built.debugView == 0 && (built.edgeFix >= 0 ? built.edgeFix : built.cleanEdges), shader_key(built) + std::to_string(pastGen),
 				[&](int field, Kind kind, std::string &e) { return compile_variant(src, built, field, kind, e, false, 0, true); }, [&](IUnknown *o) { if (o) g_retired.push_back({ o, now }); });
-		g_noteArgs = meter_wanted() || past_wanted();
+		if (dev && g_compile && g_complete) near_build(dev, g_mvReady && g_gate && cur.movingCamera, g_compile);
+		g_noteArgs = meter_wanted() || past_wanted() || g_nearPass.ready;
 		if (failed) g_canPhoto = false;
 		while (!g_retired.empty() && now - g_retired.front().at > std::chrono::seconds(5))
 		{

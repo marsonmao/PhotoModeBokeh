@@ -65,8 +65,12 @@
 #endif
 #ifndef BEHIND_CALM
 #define BEHIND_CALM 8.0
+#define BEHIND_FEW 0.3
+#define BEHIND_RINGS 8
 #endif
 #define SPREAD (SOLID_DISC && EDGE_FIX && DEBUG_VIEW == 0)
+#define SMOOTH_BEHIND SPREAD
+#define BEHIND_UNIT 16.0
 #if EDGE_FIX && !LENS_COC
 #define HAIR 1
 #else
@@ -102,6 +106,12 @@
 #endif
 #ifndef GAP
 #define GAP 0.5
+#endif
+#ifndef UNSEEN
+#define UNSEEN 0.02
+#endif
+#ifndef MOVE
+#define MOVE 1.0
 #endif
 #ifndef LOOK_EDGE
 #define LOOK_EDGE 0.0
@@ -139,6 +149,8 @@ static float  Strength = RADIUS_SCALE, MaxRadius = MAX_RADIUS, HlGain = HL_GAIN,
 static int    Blades = BLADES;
 static float  BladeRot = BLADE_ROT, Anamorphic = ANAMORPHIC, CatEye = CAT_EYE;
 static float  DiscEdge = DISC_EDGE, Fringe = FRINGE, LookEdge = LOOK_EDGE, Gap = GAP;
+static float  Move = MOVE;
+bool LikeLive() { return !LENS_COC || Move < 1.0; }
 static bool   FocusView = FOCUS_VIEW != 0;
 static float  Frame = 0.0;
 static float2 Squash = 1.0;
@@ -151,18 +163,21 @@ void LookFromPlugin()
         Blades = (int)g_look[1].x; BladeRot = g_look[1].y; Anamorphic = g_look[1].z; CatEye = g_look[1].w;
         DiscEdge = g_look[2].x; Fringe = g_look[2].y; LookEdge = g_look[2].z; Gap = g_look[2].w;
         FocusView = g_look[3].x > 0.5;
+#if LENS_COC
+        Move = 1.0 - g_look[3].y;
+#endif
     }
     Frame = max(-g_c2.w - 1.0, 0.0);
     Squash = float2(1.0 - 0.5 * Anamorphic, 1.0);
 }
 bool Shaped() { return Blades >= 3 || Anamorphic != 0.0 || CatEye != 0.0 || DiscEdge != 0.0 || Fringe != 0.0 || LookEdge != 0.0; }
 #define RUN(pass) [branch] if (Shaped()) pass; else { Blades = 0; Anamorphic = CatEye = DiscEdge = Fringe = LookEdge = 0.0; Squash = 1.0; pass; }
-#define LOOK_TEXELS 5
+#define LOOK_TEXELS 6
 #define LOOK_UNIT   1024.0
 float3 LookTexel(uint i)
 {
     const float3 v = i == 0 ? float3(Frame, Strength, MaxRadius) : i == 1 ? float3(HlGain, HlFrom, Blades) : i == 2 ? float3(BladeRot, Anamorphic, CatEye)
-                   : i == 3 ? float3(DiscEdge, Fringe, LookEdge) : float3(Gap, Shares, 1.0);
+                   : i == 3 ? float3(DiscEdge, Fringe, LookEdge) : i == 4 ? float3(Gap, Shares, 1.0) : float3(Move, 0.0, 0.0);
     return v / LOOK_UNIT;
 }
 bool IsLookTexel(uint2 px) { return px.y == 0 && px.x < LOOK_TEXELS; }
@@ -175,7 +190,7 @@ void LookFromTexels(Texture2D<float4> t)
         const float3 a = t.Load(int3(0, 0, 0)).rgb * LOOK_UNIT, b = t.Load(int3(1, 0, 0)).rgb * LOOK_UNIT, c = t.Load(int3(2, 0, 0)).rgb * LOOK_UNIT, d = t.Load(int3(3, 0, 0)).rgb * LOOK_UNIT;
         Strength = a.y; MaxRadius = a.z; HlGain = b.x; HlFrom = b.y; Blades = (int)(b.z + 0.5);
         BladeRot = c.x; Anamorphic = c.y; CatEye = c.z; DiscEdge = d.x; Fringe = d.y; LookEdge = d.z;
-        Gap = e.x; Shares = e.y;
+        Gap = e.x; Shares = e.y; Move = t.Load(int3(5, 0, 0)).r * LOOK_UNIT;
     }
     Squash = float2(1.0 - 0.5 * Anamorphic, 1.0);
 }
@@ -239,7 +254,7 @@ float2 LensPointAt(uint n)
 {
     n = LENS_ORDER(n);
     const float l = sqrt(((float)n + 0.5) / POINTS), a = (float)n * GOLDEN_ANGLE;
-    return -float2(cos(a), sin(a)) * (l * ShapeScale(a));
+    return -float2(cos(a), sin(a)) * (l * ShapeScale(a) * Move);
 }
 float Phi(float2 v)
 {
@@ -475,8 +490,15 @@ void Gather(uint2 px)
     [branch]
     if (!(tile > 0.0))
     {
+#if SMOOTH_BEHIND && FIELD
+        if (LikeLive() && hidden <= 0.0 && nearR > 0.5 && centre.a < 0.0) { g_outReal[px] = float4(centre.rgb, 0.0); PutImag(px, float4(2.0, 0.0, 0.0, -1.0 / BEHIND_UNIT)); return; }
+#endif
 #if SPREAD && FIELD
+#if SMOOTH_BEHIND
+        if (bW > 0.0) { g_outReal[px] = float4(bCol / bW, 0.0); PutImag(px, float4(0.0, 0.0, 0.0, LikeLive() ? -1.0 / BEHIND_UNIT : 0.0)); return; }
+#else
         if (bW > 0.0) { g_outReal[px] = float4(bCol / bW, 0.0); PutImag(px, 0.0); return; }
+#endif
 #endif
         g_outReal[px] = float4(centre.rgb, 0.0);
         PutImag(px, float4(centre.rgb, 0.0));
@@ -602,7 +624,14 @@ void Gather(uint2 px)
     g_outReal[px] = float4(outc, tile);
 #endif
 #if SOLID_DISC
-    PutImag(px, float4(0.0, 0.0, 0.0, wsum / (float)RING_TAPS));
+#if SMOOTH_BEHIND && FIELD
+    if (LikeLive() && hidden > 0.0 && wsum < BEHIND_FEW * (float)RING_TAPS) wsum = (wsum / (BEHIND_FEW * (float)RING_TAPS) - 1.0) * (float)RING_TAPS / BEHIND_UNIT;
+    const bool lone = LikeLive() && centre.a < 0.0 && hidden <= 0.0 && wsum <= 1e-3;
+    if (lone) wsum = -(float)RING_TAPS / BEHIND_UNIT;
+#else
+    const bool lone = false;
+#endif
+    PutImag(px, float4(lone ? 2.0 : 0.0, 0.0, 0.0, wsum / (float)RING_TAPS));
 #else
     PutImag(px, float4(0.0, 0.0, 0.0, tile));
 #endif
@@ -635,6 +664,13 @@ RWTexture2D<float4> f_out  : register(u0, space0);
 static float4 Filled = 0.0;
 static float  Pack = 0.0;
 
+#if SMOOTH_BEHIND && FIELD
+float Behind(float a) { return saturate(-a * BEHIND_UNIT); }
+float Share(float a) { return a < 0.0 ? BEHIND_FEW * (1.0 - Behind(a)) : a; }
+#else
+float Share(float a) { return a; }
+#endif
+
 void Fill(uint2 px)
 {
     const float2 texel = g_c0.xy;
@@ -647,11 +683,12 @@ void Fill(uint2 px)
     {
         const float2 cell = FILL_CELL * reach / ((float)RINGS + 0.5) * texel;
         float4 fa = fg; float ws = 1.0;
+        const uint rings = clamp((uint)ceil(reach * 0.107 - 0.5), FILL_RINGS, 8);
         uint ring = 1, slot = 0;
         [loop]
-        for (uint i = 1; i < 1 + 3 * FILL_RINGS * (FILL_RINGS + 1); ++i)
+        for (uint i = 1; i < 1 + 3 * rings * (rings + 1); ++i)
         {
-            const float r01 = (float)ring / ((float)FILL_RINGS + 0.5);
+            const float r01 = (float)ring / ((float)rings + 0.5);
             const float ang = RingAngle(ring, slot);
             if (++slot == 6 * ring) { slot = 0; ++ring; }
             float s, c;
@@ -681,7 +718,7 @@ void Fill(uint2 px)
         const float  radius = min(tile * Strength, MaxRadius);
 #if SOLID_DISC
         const float2 cell = FILL_CELL * radius / ((float)RINGS + 0.5) * texel;
-        float  wsum = f_imag.SampleLevel(g_smp, uv, 0.0).a;
+        float  wsum = Share(f_imag.SampleLevel(g_smp, uv, 0.0).a);
         float3 acc  = col * wsum; float all = 1.0;
         uint ring = 1, slot = 0;
         [loop]
@@ -693,7 +730,7 @@ void Fill(uint2 px)
             float s, c;
             sincos(ang, s, c);
             const float2 suv = saturate(uv + float2(c, s) * (r01 * ShapeScale(ang)) * Squash * cell);
-            const float  w   = f_imag.SampleLevel(g_smp, suv, 0.0).a * (1.0 - r01 * r01);
+            const float  w   = Share(f_imag.SampleLevel(g_smp, suv, 0.0).a) * (1.0 - r01 * r01);
             acc  += f_real.SampleLevel(g_smp, suv, 0.0).rgb * w;
             wsum += w; all += 1.0 - r01 * r01;
         }
@@ -712,6 +749,29 @@ void Fill(uint2 px)
         col = acc / wsum;
 #endif
     }
+#if SMOOTH_BEHIND && FIELD
+    const float behind = Behind(f_imag.Load(int3(px, 0)).a);
+    [branch]
+    if (behind > 0.0)
+    {
+        const float2 cell = FILL_CELL * (min(f_tile.SampleLevel(g_smp, uv, 0.0).x * Strength, MaxRadius) + 3.0) / 6.0 * texel;
+        const float own = f_imag.Load(int3(px, 0)).r > 1.0 ? 1e-3 : 1.0; float3 acc = f_real.Load(int3(px, 0)).rgb * own; float ws = own;
+        uint ring = 1, slot = 0;
+        [loop]
+        for (uint i = 1; i < 1 + 3 * BEHIND_RINGS * (BEHIND_RINGS + 1); ++i)
+        {
+            const float r01 = (float)ring / ((float)BEHIND_RINGS + 0.5);
+            float s, c;
+            sincos(RingAngle(ring, slot), s, c);
+            if (++slot == 6 * ring) { slot = 0; ++ring; }
+            const float2 suv = saturate(uv + float2(c, s) * r01 * cell);
+            const float4 im = f_imag.SampleLevel(g_smp, suv, 0.0);
+            const float  a = im.a, w = (1.0 - r01 * r01) * max(Behind(a), Share(a) / BEHIND_FEW) * max(1.0 - im.r, 1e-3);
+            acc += f_real.SampleLevel(g_smp, suv, 0.0).rgb * w; ws += w;
+        }
+        col = lerp(col, acc / ws, behind);
+    }
+#endif
 #endif
 #if HISTORY && FIELD
     Filled = float4(col, known);
@@ -1557,7 +1617,7 @@ float4 main_composite(CompVSOut i) : SV_Target
 #elif PART == 3
     return float4(fg.rgb, 1.0);
 #else
-    return float4(m.x * big, fg.a, farA.a, 1.0);
+    return float4(m.x * big, fg.a, Move < 1.0 ? max(farA.a, UNSEEN) : farA.a, 1.0);
 #endif
 #endif
     float3 o = lerp(scene, farL, m.x);
