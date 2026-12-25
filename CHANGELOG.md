@@ -6,6 +6,7 @@
 - Fixed: a saved photo could have about half the blur seen live. It happens when the game renders the photo twice, for example with DLSS
   Ray Reconstruction, and the first round takes more than 3 seconds.
 - Fixed: now and then a photo had far too little blur, because the mod read the numbers of another effect of the game.
+- Fixed: after a long time in Photo Mode, photos could lose part of the mod's look until the next start of the game.
 - The weaker blur that belongs to the moving camera can no longer be used without it, whatever goes wrong during a photo.
 - If the game makes a blur pass again during a photo, its own blur no longer gets the mod's numbers.
 - On a game version the mod does not know, the mod changes nothing and the panel says so. It used to say "Open Photo Mode to see changes",

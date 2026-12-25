@@ -176,6 +176,40 @@ int main(int argc, char **argv)
 		g_mv = keep; g_lightReady = false; g_lightFrames = 0; g_lit = false;
 	}
 	{
+		const auto keepReset = o_Reset; const auto keepRs = o_RootSig; const auto keepTable = o_Table; const auto keepConsts = o_Consts;
+		o_Reset = [](ID3D12GraphicsCommandList *, ID3D12CommandAllocator *, ID3D12PipelineState *) -> HRESULT { return S_OK; }; o_RootSig = [](ID3D12GraphicsCommandList *, ID3D12RootSignature *) {};
+		o_Table = [](ID3D12GraphicsCommandList *, UINT, D3D12_GPU_DESCRIPTOR_HANDLE) {}; o_Consts = [](ID3D12GraphicsCommandList *, UINT, UINT, const void *, UINT) {}; g_noteArgs = true;
+		std::atomic<int> unknown{ 0 }, wrong{ 0 }, lists{ 0 };
+		auto record = [&](size_t id, uint32_t v) {
+			auto *cl = (ID3D12GraphicsCommandList *)(0x20000000000 + id * 0x4c0); auto *rs = (ID3D12RootSignature *)(0x1000 + (size_t)v * 16); const uint32_t c[2] = { v, v + 1 };
+			h_Reset(cl, nullptr, nullptr); h_RootSig(cl, rs); h_Table(cl, 1, { v * 32ull }); h_Consts(cl, 2, 2, c, 1); SwitchToThread(); ++lists;
+			const RootArgs *a = args_of(cl, false); if (!a || !a->fresh) { ++unknown; return; }
+			wrong += a->rs != rs || a->a[1].kind != 1 || a->a[1].v != v * 32ull || a->a[2].num != 3 || a->a[2].c[1] != v || a->a[2].c[2] != v + 1 || a->a[0].kind || a->a[3].kind; };
+		constexpr int kMinutes = 40;
+		for (int s = 0; s < kMinutes * 60; ++s)
+		{
+			std::vector<std::thread> t;
+			for (int w = 0; w < 4; ++w) t.emplace_back([&, w] { for (int i = 0; i < 40; ++i) record((size_t)w * 1000 + i, s * 100 + i); for (int i = 0; i < 2; ++i) record(10000 + ((size_t)s * 8 + w * 2 + i), s * 100 + 50 + i); });
+			for (auto &x : t) x.join();
+#ifndef NO_AGE
+			for (auto &l : g_argLists) if (l.at) l.at -= 1000;
+#endif
+		}
+		CHECK(!unknown && !wrong, "%d minutes in Photo Mode, %d command lists recorded, %d of them new: %d not known, %d with another list's arguments", kMinutes, lists.load(), kMinutes * 60 * 8, unknown.load(), wrong.load());
+		auto *open = (ID3D12GraphicsCommandList *)0x30000000000; const uint32_t c = 1; h_Consts(open, 0, 1, &c, 0); const RootArgs *half = args_of(open, false); CHECK(!half || !half->fresh, "a command list first seen half-way is not trusted");
+		o_Reset = keepReset; o_RootSig = keepRs; o_Table = keepTable; o_Consts = keepConsts; g_noteArgs = false;
+	}
+	{
+		const MvSettings keep = g_mv; const bool run = g_run; g_mv.hdr = true; g_mv.gap = 0.5f; g_run = true; g_frames.num = 0; g_frames.idx[g_frames.num++] = 0; int left[4];
+		auto photo = [&] { g_lightFail = false; light_draw((ID3D12GraphicsCommandList *)0x40000000000, nullptr, nullptr, DXGI_FORMAT_R16G16B16A16_FLOAT, nullptr, 3, 1, 0, 0); return (int)!g_lightBroken; };
+		g_lightBroken = false; for (int &l : left) l = photo();
+		CHECK(left[0] && left[1] && !left[2] && !left[3], "one photo without the light average does not switch it off for the next one, three in a row do (still on: %d %d %d %d)", left[0], left[1], left[2], left[3]);
+		g_lightBroken = g_lightFail = false; g_mv = keep; g_run = run; g_frames.num = 0;
+#ifndef NO_AGE
+		g_lightFails = 0;
+#endif
+	}
+	{
 		const float q[4] = { 0, 0, 0, 1 }; const int pos[3] = {}; MvSettings s; DofInfo d = { 2.714f, 0.6857f, 8.64f, 2.0f / 1080, 0.25f }; FocusOn on; float fov = 60;
 		auto stand = [&](int i, double x, double y, double z, double turn) {
 			Body &b = s.bodies[i]; const double a = turn * 0.01745329252, fx = -sin(a), fy = -cos(a); if (i >= s.bodyNum) s.bodyNum = i + 1;

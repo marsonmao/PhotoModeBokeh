@@ -68,6 +68,7 @@ static ULONGLONG photo_wait()
 
 static std::atomic<bool> g_lightReady{ false };
 static std::atomic<bool> g_lightFail{ false };
+static std::atomic<int> g_lightFails{ 0 };
 static std::atomic<int> g_lightFrames{ 0 };
 
 static int lens_points(const MvSettings &s) { return s.hdr && !g_lightBroken.load(std::memory_order_relaxed) ? kLens : kFrames; }

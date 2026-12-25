@@ -14,6 +14,7 @@ check is missing. Anything never looked at in the game is listed too, as `unchec
 | wrapped-device | The game crashes on start with ReShade: function of its device called with the real device | wrapped | with-reshade | fixed |
 | foreign-constants | About 1 photo in 20 far too weak: the constants of another pass were taken for the blur's. Live, that pass was changed. Also in 1.3.1 | run: constants of another pass | many-photos | fixed |
 | photo-glow | Photos put a haze of light over hair and face that vanilla does not have; gone with Highlight boost 0. Live too, most without an upscaler | bloom: glow over the person as in the game | glow | fixed |
+| long-session | After a long time in Photo Mode (seen after 19 minutes and 68 photos) the list of the game's command lists is full: photos lose their light average and one was made without the mod, live hair flickers. One failed photo also switched the light average off until the next start | run: 40 minutes in Photo Mode, one photo without the light average | many-photos | fixed |
 | near-pattern | An object far in front of the focus breaks into patterned discs, different in the photo and live | | | open |
 | hair-light | Live view with an upscaler: thin hair in front of bright lights breaks into blocks and holes (vanilla: fine dots) | strands: hair over lights | live-hair, live-motion | fixed |
 | green-flash | Live view with the upscaler off: short green flashes over the picture, vanilla has none; also in 1.3.1 | | | open |
@@ -33,7 +34,8 @@ check is missing. Anything never looked at in the game is listed too, as `unchec
   (second pass), on". Same picture as photo-normal.
 - **texts:** every text and tooltip of the panel fits the game's own aperture slider.
 - **plugin-off:** the mod used once, then a start without the DLL: about 20 s later the panel says "Plugin not running", not "Ready".
-- **many-photos:** 40 Space photos in a row, two characters known, aperture 4: the log never says "game 1.000 m" by itself, every photo as
+- **many-photos:** 80 Space photos in one Photo Mode visit of at least 25 minutes, two characters known, aperture 4: no "not known", no "older
+  than the photo", no "still not ready" in the log; the log never says "game 1.000 m" by itself, every photo as
   strong as the live view.
 - **with-reshade:** ReShade installed as `dxgi.dll`: the game starts, the log says "working on the device beneath it", live view and photo
   look the same as without ReShade.
