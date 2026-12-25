@@ -103,4 +103,6 @@ got = [json.loads(l) for l in subprocess.run([os.path.abspath(sys.argv[2]), *pat
 def same(a, b): return len(a) == len(b) and all(map(same, a, b)) if isinstance(a, list) else abs(a - b) < 1e-4
 for a, b in zip(samples, got): lost |= {k for k in a if b is None or k not in b or not same(a[k], b[k])}
 check(len(got) == len(samples) and not lost, "the plugin reads all %d values of %d files as the panel wrote them %s" % (len(samples[-1]), len(samples), sorted(lost)))
+import re; named = [q for f in (sys.argv[1], "README.md") for q in re.findall(r"[^\n]*aperture[^\n]*", open(f, encoding="utf-8").read()) if re.search(r"\b(1|1\.0|100) = ", q)]
+check(not named, "no text names a fixed end of the game's aperture slider %s" % [q[:60] for q in named])
 L.execute("events.onOverlayClose()"); frame(); check(not seen and not saved()["focus_view"], "closed: nothing drawn, no green in photos"); sys.exit(bad)
