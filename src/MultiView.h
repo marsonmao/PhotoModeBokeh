@@ -299,10 +299,10 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 		g_runFrames = 0; g_lightFrames = 0; g_lightFail = false;
 		g_lit = g_mv.hdr && g_mv.light && cells_on(g_mv) && g_lightReady.load(std::memory_order_acquire);
 		g_photoFocus = 0; g_frames.num = g_frames.passes = 0; g_frames.at = 0; g_frames.log[0] = 0;
-		const bool fresh = g_dofAt && now - g_dofAt < 3000;
+		const bool secondPass = newPhoto && g_run, fresh = g_dofAt && (secondPass || now - g_dofAt < 3000);
 		g_run = g_mv.on && active() && g_photoSet.load(std::memory_order_acquire) && fresh;
-		if (!g_run) photo_step(0);
-		if (g_mv.on) logf("moving camera: photo starts, %s (mod active %d, photo shaders %d, focus known %d)", g_run ? "on" : "off", (int)active(), (int)g_photoSet.load(), (int)fresh);
+		if (!g_run) { g_photoAt = 0; photo_step(0); }
+		if (g_mv.on) logf("moving camera: photo starts%s, %s (mod active %d, photo shaders %d, focus known %d)", secondPass ? " again (second pass)" : "", g_run ? "on" : "off", (int)active(), (int)g_photoSet.load(), (int)fresh);
 	}
 	g_runAt = now;
 	if (!g_run) { if (active()) store_live_cam(v); return; }
