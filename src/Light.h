@@ -273,7 +273,7 @@ static void light_drop()
 {
 	const ULONGLONG now = GetTickCount64(); const bool wait = now - g_light.used.load() < 2000;
 	for (ID3D12Resource **r : { &g_light.pic, &g_light.sum, &g_light.grid }) { if (*r) { if (wait) g_lightOld.push_back({ *r, now }); else (*r)->Release(); } *r = nullptr; }
-	g_light.picSize = g_light.sumSize = 0; g_light.gridCpu = nullptr; g_light.filled = false;
+	g_light.picSize = g_light.sumSize = 0; g_light.gridCpu = nullptr;
 }
 static void light_idle()
 {
@@ -316,7 +316,7 @@ static bool light_draw(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *const
 	{
 		if (n > 0) return fail("picture size changed");
 		light_drop();
-		g_light.pic = light_buffer(dev, ps, false); g_light.sum = light_buffer(dev, ss, false); g_light.grid = light_buffer(dev, kGridBytes * kFrames, true); g_light.picSize = ps; g_light.sumSize = ss;
+		g_light.pic = light_buffer(dev, ps, false); g_light.sum = light_buffer(dev, ss, false); g_light.grid = light_buffer(dev, kGridBytes * kFrames, true); g_light.picSize = ps; g_light.sumSize = ss; g_light.filled = false;
 		if (!g_light.pic || !g_light.sum || !g_light.grid || FAILED(g_light.grid->Map(0, nullptr, (void **)&g_light.gridCpu))) { g_light.picSize = 0; return fail("no memory"); }
 	}
 	if (n == 0) light_grids(s, g_light.gridCpu);
