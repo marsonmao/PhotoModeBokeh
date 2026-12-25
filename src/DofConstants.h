@@ -113,7 +113,7 @@ static void read_dof_constants()
 			memcpy(c, it->second.cpu + off, sizeof c);
 			++known;
 			if (!parse_dof(c, d)) { if (!odd && c[0] > 0 && c[0] < 0.02f && c[1] > 0 && c[1] < 0.02f && c[2] == 0 && c[3] == 0 && c[8] > 0 && c[8] < 50 && c[9] > 0 && c[9] < 5000 && c[11] > -1) odd = true, memcpy(strange, c, sizeof c); continue; }
-			if (all_ones(c) || (sure && !own_scale(c)))
+			if (all_ones(c) || (!own_scale(c) && (sure || c[2] != 0 || c[3] != 0)))
 			{
 				if (foreign.fetch_add(1) < 5) logf("constants of another pass left alone: %g %g | %g %g %g %g | %g %g %g %g | %g %g", c[0], c[1], c[4], c[5], c[6], c[7], c[8], c[9], c[10], c[11], c[12], c[13]);
 				continue;

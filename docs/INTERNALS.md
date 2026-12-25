@@ -26,6 +26,8 @@ Each pass gets 256 bytes, of which the game uses 14 floats:
 - `parse_dof` rejects changed constants, so they are changed once. The game writes fresh ones for every frame.
 - Other passes have 256 bytes that start with a texel size too, one of them only ones after it. The blur's own have float 9 times float 1,
   divided by float 13, equal to 0.008. While those are around (3 s), nothing else is read or changed.
+  Later, floats 2 and 3 must be 0: the lens flare and the glow have a second texel size there. Its block of ones made photos weak, and our lens
+  in it gave green flashes, most without an upscaler.
 - The buffers are found by their mapped address. An object attached to each buffer removes the entry when the game frees it.
 - Look settings reach only the first and last pass. The passes in between read them from 5 texels of the layers, divided by 1024 and with
   alpha -1, so that they never count as a colour.
