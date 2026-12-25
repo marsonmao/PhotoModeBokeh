@@ -698,6 +698,14 @@ float2 NearFar(float z)
 float4 NearC4(float4 z) { return float4(NearFar(z.x).x, NearFar(z.y).x, NearFar(z.z).x, NearFar(z.w).x) * g_c2.y; }
 float4 FarC4(float4 z)  { return float4(NearFar(z.x).y, NearFar(z.y).y, NearFar(z.z).y, NearFar(z.w).y) * g_c2.y; }
 
+float3 FitGuide(float3 c) { return log2(max(c, 0.0) + 0.004); }
+float FitWeight(float3 a, float3 b)
+{
+    const float3 d = a - b;
+    const float  w = 1.0 / (dot(d, d) + 0.02);
+    return w * w;
+}
+
 float4 ViewZ(float4 d)
 {
     return 1.0 / max((d * g12[26].x + g12[26].y) * g12[25].x + g12[25].y, 1e-7);
@@ -843,7 +851,24 @@ void main_prep(uint3 tid : SV_DispatchThreadID)
                 nearest = min(nearest, min(min(ck.x, ck.y), min(ck.z, ck.w)));
             }
             const float own = farA;
-            farA *= min(min(m.x, m.y), min(m.z, m.w));
+            const float open = min(min(m.x, m.y), min(m.z, m.w));
+            float sure = 0.0;
+            float2 fsz; p_colour.GetDimensions(fsz.x, fsz.y);
+            [branch] if (dsz.x < fsz.x * 0.9 && open < 1.0)
+            {
+                const float3 gc = FitGuide(farCol);
+                const float2 b = floor(uv * dsz - 0.5);
+                float2 acc = 0.0;
+                [unroll] for (int y = -1; y <= 2; ++y)
+                [unroll] for (int x = -1; x <= 2; ++x)
+                {
+                    const float2 q = (b + float2(x, y) + 0.5) * o;
+                    const float  w = FitWeight(FitGuide(p_colour.SampleLevel(p_lin, q, 0).rgb), gc);
+                    acc += w * float2(saturate(FarC4(ViewZ(p_depth.SampleLevel(p_pt, q, 0).xxxx)).x / EDGE_SOFT), 1.0);
+                }
+                sure = smoothstep(0.6, 0.9, acc.x / acc.y);
+            }
+            farA *= open;
 #if FAR_OWN
             {
                 const float e = saturate((own - nearest) * Strength - 1.0) * (1.0 - smoothstep(0.35, 0.7, nearest / max(own, 1e-4)));
@@ -852,6 +877,7 @@ void main_prep(uint3 tid : SV_DispatchThreadID)
                 farA = lerp(farA * (1.0 - e), lerp(own, nearest, e), p);
             }
 #endif
+            farA = max(farA, own * sure);
         }
 #endif
     }
@@ -884,9 +910,6 @@ void main_prep(uint3 tid : SV_DispatchThreadID)
     if (IsLookTexel(tid.xy)) p_far[tid.xy] = p_near[tid.xy] = float4(LookTexel(tid.x), -1.0);
 }
 
-#ifndef JBU_SIGMA
-#define JBU_SIGMA 0.35
-#endif
 #ifndef JBU_RADIUS
 #define JBU_RADIUS 2.0
 #endif
@@ -939,8 +962,6 @@ float2 CompMask(float z, float wide = 0.0)
     return m;
 }
 
-float3 Guide(float3 c) { return log2(1.0 + max(c, 0.0) * 4.0); }
-
 float4 main_composite(CompVSOut i) : SV_Target
 {
     LookFromPlugin();
@@ -967,11 +988,11 @@ float4 main_composite(CompVSOut i) : SV_Target
         const float2 p = uv * dsz - 0.5;
         const float2 b = floor(p);
         const float2 f = p - b;
-        const float3 gc = Guide(scene);
+        const float3 gc = FitGuide(scene);
         const int2 hi = int2(dsz) - 1;
         float2 acc = 0.0;
-        float  ws = 0.0, wsSpatial = 0.0;
-        float2 accSpatial = 0.0;
+        float  ws = 0.0;
+        float2 range = float2(1.0, 0.0), share = 0.0;
         float4 za[4]; float farMax = 0.0;
         [unroll] for (int k = 0; k < 4; ++k)
         {
@@ -986,13 +1007,27 @@ float4 main_composite(CompVSOut i) : SV_Target
             const float2 mt = CompMask(zt, smoothstep(2.0, 4.0, farMax / max(NearFar(zt).y * g_c2.y, 1e-4)));
             const float2 d  = abs(float2(x, y) - f);
             const float  sp = saturate(1.0 - d.x / JBU_RADIUS) * saturate(1.0 - d.y / JBU_RADIUS);
-            const float3 g  = Guide(c_scene.SampleLevel(p_lin, (float2(t) + 0.5) / dsz, 0.0).rgb);
-            const float3 dg = g - gc;
-            const float  w  = sp * exp(-dot(dg, dg) / (2.0 * JBU_SIGMA * JBU_SIGMA));
-            acc += w * mt; ws += w;
-            accSpatial += sp * mt; wsSpatial += sp;
+            const float  w  = (sp + 0.1) * FitWeight(FitGuide(c_scene.SampleLevel(p_lin, (float2(t) + 0.5) / dsz, 0.0).rgb), gc);
+            share += (sp + 0.1) * float2(mt.x, 1.0); acc += w * mt; ws += w; range = float2(min(range.x, mt.x), max(range.y, mt.x));
         }
-        m = ws > 1e-4 ? acc / ws : accSpatial / max(wsSpatial, 1e-6);
+        m = acc / ws;
+        [branch] if (range.y - range.x > 0.01)
+        {
+            float2 cover = 0.0;
+            [unroll] for (int gy = -1; gy <= 1; ++gy)
+            [unroll] for (int gx = -1; gx <= 1; ++gx)
+            {
+                const float2 c = b + 1.0 + 2.0 * float2(gx, gy);
+                const float4 q = saturate(FarC4(ViewZ(c_depth.GatherRed(p_pt, c / dsz))) * Strength - 0.5);
+                const float4 dx = abs(c.x + float4(-1.0, 0.0, 0.0, -1.0) - p.x), dy = abs(c.y + float4(0.0, 0.0, -1.0, -1.0) - p.y);
+                const float4 k = saturate(1.0 - dx / 3.0) * saturate(1.0 - dy / 3.0);
+                cover += float2(dot(k, q), dot(k, 1.0));
+            }
+            const float  soft = cover.x / cover.y;
+            const float2 mean = float2(acc.x, ws - acc.x) / max(float2(share.x, share.y - share.x), 1e-3);
+            const float  side = sqrt(max(mean.y, 1e-6) / max(mean.x, 1e-6));
+            m.x = lerp(range.x, range.y, smoothstep(0.25, 0.95, soft / max(soft + (1.0 - soft) * side, 1e-6)));
+        }
     }
 #endif
 #if PART
@@ -1032,6 +1067,13 @@ float4 main_composite(CompVSOut i) : SV_Target
 #endif
 #endif
     float3 o = lerp(scene, farL, m.x);
+#if EDGE_FIX
+    [branch] if (dsz.x < ssz.x * 0.9)
+    {
+        const float3 t = lerp(scene / (1.0 + max(scene.r, max(scene.g, scene.b))), farL / (1.0 + max(farL.r, max(farL.g, farL.b))), m.x);
+        o = t / max(1.0 - max(t.r, max(t.g, t.b)), 1e-4);
+    }
+#endif
 #if SPREAD
     o = o * (1.0 - saturate(nearL.a)) + nearL.rgb;
 #else

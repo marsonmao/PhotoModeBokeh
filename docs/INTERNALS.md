@@ -36,7 +36,7 @@ Each pass gets 256 bytes, of which the game uses 14 floats:
   per tap, because a filtered tap mixes sharp and blurred across an edge. Behind the focus every pixel blurs with its own size.
 - **Fill:** a small disc of one lattice cell closes the gaps between the taps, weighted by how much light each neighbour collected.
 - **Composite:** in the live view depth is coarser than colour and jittered. Its mask is scaled up along the edges of the colour
-  picture (joint bilateral filter), or hair gets crawling dots. Photo frames have full-resolution depth.
+  picture (hair coverage around the pixel, then the closest colour), or hair in front of lights breaks up. Photo frames have full-resolution depth.
 - `RUN` writes a pass out twice. The compiler removes all disc shaping from the copy for plain round discs.
 - Clean edges off = `EDGE_FIX 0` and `PREP_SPLIT 0`: the game's own rules.
 
