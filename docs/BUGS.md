@@ -12,6 +12,7 @@ check is missing. Anything never looked at in the game is listed too, as `unchec
 | pass-again | The game makes a blur pass again during a photo: its own blur gets the mod's numbers (never seen in the game) | run: random photos, blur pass created again | | fixed |
 | aperture-text | Texts say 1 to 100; without other mods the slider is 1.2 to 16 | lua | texts | fixed |
 | wrapped-device | The game crashes on start with ReShade: function of its device called with the real device | wrapped | with-reshade | fixed |
+| foreign-constants | About 1 photo in 20 far too weak: the constants of another pass were taken for the blur's. Live, that pass was changed. Also in 1.3.1 | run: constants of another pass | many-photos | fixed |
 | photo-glow | Photos put a haze of light over hair and face that vanilla does not have; gone with Highlight boost 0. Live too, most without an upscaler | bloom: glow over the person as in the game | glow | fixed |
 | near-pattern | An object far in front of the focus breaks into patterned discs, different in the photo and live | | | open |
 | hair-light | Live view with an upscaler: thin hair in front of bright lights breaks into blocks and holes (vanilla: fine dots) | strands: hair over lights | live-hair, live-motion | fixed |
@@ -32,6 +33,8 @@ check is missing. Anything never looked at in the game is listed too, as `unchec
   (second pass), on". Same picture as photo-normal.
 - **texts:** every text and tooltip of the panel fits the game's own aperture slider.
 - **plugin-off:** the mod used once, then a start without the DLL: about 20 s later the panel says "Plugin not running", not "Ready".
+- **many-photos:** 40 Space photos in a row, two characters known, aperture 4: the log never says "game 1.000 m" by itself, every photo as
+  strong as the live view.
 - **with-reshade:** ReShade installed as `dxgi.dll`: the game starts, the log says "working on the device beneath it", live view and photo
   look the same as without ReShade.
 - **photo-vanilla:** the same place with the mod off. Every preset has to differ clearly from it.

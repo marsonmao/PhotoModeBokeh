@@ -24,6 +24,8 @@ Each pass gets 256 bytes, of which the game uses 14 floats:
 
 - The limits are 20 % before and behind the focus. Their ratio is then 1.5. When the autofocus has lost its target they are equal.
 - `parse_dof` rejects changed constants, so they are changed once. The game writes fresh ones for every frame.
+- Other passes have 256 bytes that start with a texel size too, one of them only ones after it. The blur's own have float 9 times float 1,
+  divided by float 13, equal to 0.008. While those are around (3 s), nothing else is read or changed.
 - The buffers are found by their mapped address. An object attached to each buffer removes the entry when the game frees it.
 - Look settings reach only the first and last pass. The passes in between read them from 5 texels of the layers, divided by 1024 and with
   alpha -1, so that they never count as a colour.
