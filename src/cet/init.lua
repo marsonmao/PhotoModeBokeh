@@ -6,6 +6,7 @@ local DEFAULTS = {
     blade_rotation = 0,
     highlight_gain = 8.0,
     highlight_threshold = 0.2,
+    glow = 0.0,
     quality = 128,
     smooth = true,
     clean_edges = true,
@@ -33,7 +34,7 @@ local STATES = {
     stopped     = { "Plugin not running: is RED4ext installed?", NOTE },
 }
 
-local LOOK_KEYS = { "strength", "max_radius", "blades", "blade_rotation", "highlight_gain", "highlight_threshold",
+local LOOK_KEYS = { "strength", "max_radius", "blades", "blade_rotation", "highlight_gain", "highlight_threshold", "glow",
                     "cat_eye", "anamorphic", "disc_edge", "fringe" }
 local PRESETS = {
     { name = "Default",      hint = "Big, bright, round discs.", v = {} },
@@ -296,6 +297,7 @@ local HINTS = {
     rotation    = "Turns the polygon discs. Only for shapes with blades.",
     hl_gain     = "Makes bright lights stay crisp, punchy discs instead of fading into the blur.\n0 = plain average.",
     hl_thresh   = "How bright a light must be to get the boost.\nLower = more lights turn into bright discs.",
+    glow        = "Lets the light discs spread a soft haze over the picture, hair and face too.\n0 = clean, 1 = full haze.",
     cat_eye     = "Squashes the discs towards the corners of the picture, like a fast lens wide open.",
     anamorphic  = "Tall oval discs, the look of anamorphic film lenses. 1 = half as wide as tall.",
     disc_edge   = "How each disc is filled.\nBelow 0: fades towards the rim (creamy). Above 0: bright rim (soap bubbles).",
@@ -353,6 +355,7 @@ registerForEvent("onDraw", function()
         S.highlight_gain = stepper("Highlight boost", S.highlight_gain, 0.0, 8.0, 0.5, "%.1f", false, HINTS.hl_gain)
         ImGui.BeginDisabled(S.highlight_gain == 0)
         S.highlight_threshold = stepper("Highlight threshold", S.highlight_threshold, 0.2, 4.0, 0.1, "%.2f", false, HINTS.hl_thresh)
+        S.glow = stepper("Dreamy glow", S.glow, 0.0, 1.0, 0.05, "%.2f", false, HINTS.glow)
         ImGui.EndDisabled()
         S.blades = combo("Aperture shape", S.blades, SHAPES, SHAPE_VALUE, HINTS.shape)
         ImGui.BeginDisabled(S.blades == 0)

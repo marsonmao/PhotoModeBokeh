@@ -14,6 +14,12 @@ float4 ps(float4 pos : SV_Position) : SV_Target
 	float3 c = 0; for (int k = -1; k <= 1; ++k) c += scene.Load(int3(clamp(p + int2(2, 1) * k, 0, m), 0)).rgb;
 	return float4(min(c / 3, 65000), 1);
 }
+float4 box(float4 pos : SV_Position) : SV_Target
+{
+	uint2 s; scene.GetDimensions(s.x, s.y); const int2 m = int2(s) - 1; float3 c = 0;
+	for (int k = 0; k < 16; ++k) c += scene.Load(int3(min(int2((floor(pos.xy) + (float2(k & 3, k >> 2) + 0.5) / 4) / float2(W, H) * s), m), 0)).rgb;
+	return float4(min(c / 16, 65000), 1);
+}
 #else
 cbuffer COM : register(b6) { float2 Scale, Offset; float Warp, Gain; };
 SamplerState smp : register(s0);
@@ -36,10 +42,10 @@ ByteAddressBuffer sharp : register(t0, space77);
 struct Meter
 {
 	std::atomic<ID3D12PipelineState *> orig{ nullptr }, twin{ nullptr }; ID3D12RootSignature *rootSig = nullptr, *ours = nullptr; UINT nodeMask = 0, extra = 0;
-	std::atomic<ID3D12PipelineState *> draw[kNumTargets]{}; ID3D12PipelineState *drawFor[kNumTargets] = {};
-	ID3D12Resource *pic = nullptr; std::atomic<ID3D12Resource *> buf{ nullptr }; ID3D12DescriptorHeap *heap = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE rtv = {};
+	std::atomic<ID3D12PipelineState *> draw[kNumTargets]{}, box[kNumTargets]{}; ID3D12PipelineState *drawFor[kNumTargets] = {};
+	ID3D12Resource *pic = nullptr; std::atomic<ID3D12Resource *> buf{ nullptr }, boxBuf{ nullptr }; ID3D12DescriptorHeap *heap = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE rtv = {};
 	std::atomic<unsigned> age{ 1000 };
-	std::atomic<bool> on{ true }, broken{ false }, said{ false };
+	std::atomic<bool> on{ true }, broken{ false }, said{ false }, boxed{ false };
 	uint32_t gen = 1, built = 0;
 };
 static Meter g_meter;
@@ -101,9 +107,9 @@ template <class C> static void meter_build(ID3D12Device *dev, C compile)
 		d.SampleDesc.Count = 1; d.Format = DXGI_FORMAT_R16G16B16A16_FLOAT; d.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET; const D3D12_DESCRIPTOR_HEAP_DESC h = { D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1, D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0 };
 		if (FAILED(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr, __uuidof(ID3D12Resource), (void **)&m.pic)) || FAILED(dev->CreateDescriptorHeap(&h, __uuidof(ID3D12DescriptorHeap), (void **)&m.heap))) return fail("no memory");
 		m.rtv = m.heap->GetCPUDescriptorHandleForHeapStart(); dev->CreateRenderTargetView(m.pic, nullptr, m.rtv);
-		ID3D12Resource *b = light_buffer(dev, (UINT64)kMeterPitch * kMeterH, false); if (!b) return fail("no memory"); m.buf = b;
+		ID3D12Resource *b = light_buffer(dev, (UINT64)kMeterPitch * kMeterH, false); m.boxBuf = light_buffer(dev, (UINT64)kMeterPitch * kMeterH, false); if (!b) return fail("no memory"); m.buf = b;
 	}
-	ID3DBlob *vs = nullptr, *ps = nullptr;
+	ID3DBlob *vs = nullptr, *ps = nullptr, *ps2 = nullptr;
 	for (int t = 0; t < kNumTargets; ++t)
 	{
 		if (kTargets[t].kind != COMPOSITE) continue;
@@ -111,16 +117,19 @@ template <class C> static void meter_build(ID3D12Device *dev, C compile)
 		{ std::lock_guard<std::mutex> lk(g_slotMx); o = g_slots[t].orig.load(); if (!o || m.drawFor[t] == o) continue; d = g_slots[t].g; d.pRootSignature = g_slots[t].rootSig; }
 		if (!vs) vs = code("vs", "vs_5_1", true);
 		if (!ps) ps = code("ps", "ps_5_1", true);
+		if (!ps2) ps2 = code("box", "ps_5_1", true);
 		if (!vs || !ps) return fail("no shader");
 		d.VS = { vs->GetBufferPointer(), vs->GetBufferSize() }; d.PS = { ps->GetBufferPointer(), ps->GetBufferSize() }; d.InputLayout = {}; d.DepthStencilState = {}; d.DSVFormat = DXGI_FORMAT_UNKNOWN;
 		d.NumRenderTargets = 1; for (auto &f : d.RTVFormats) f = DXGI_FORMAT_UNKNOWN;
 		d.RTVFormats[0] = DXGI_FORMAT_R16G16B16A16_FLOAT; d.BlendState = {}; d.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL; d.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
 		const HRESULT hr = dev->CreateGraphicsPipelineState(&d, __uuidof(ID3D12PipelineState), (void **)&q);
 		if (FAILED(hr)) return fail("drawing the sharp picture not possible");
-		m.drawFor[t] = o; m.draw[t] = q;
+		ID3D12PipelineState *q2 = nullptr; if (ps2) { d.PS = { ps2->GetBufferPointer(), ps2->GetBufferSize() }; if (FAILED(dev->CreateGraphicsPipelineState(&d, __uuidof(ID3D12PipelineState), (void **)&q2))) q2 = nullptr; }
+		m.drawFor[t] = o; m.box[t] = q2; m.draw[t] = q;
 	}
 	if (vs) vs->Release();
 	if (ps) ps->Release();
+	if (ps2) ps2->Release();
 	if (m.built != m.gen)
 	{
 		ID3D12RootSignature *rs; UINT node; uint32_t gen; { std::lock_guard<std::mutex> lk(g_slotMx); rs = m.rootSig; node = m.nodeMask; gen = m.gen; }
@@ -133,20 +142,26 @@ template <class C> static void meter_build(ID3D12Device *dev, C compile)
 	}
 }
 
-static void meter_draw(ID3D12GraphicsCommandList *cl, int t, ID3D12PipelineState *whole, UINT vc, UINT ic, UINT sv, UINT si)
+static void meter_draw(ID3D12GraphicsCommandList *cl, int t, ID3D12PipelineState *whole, UINT vc, UINT ic, UINT sv, UINT si, bool glow)
 {
 	Meter &m = g_meter; ID3D12PipelineState *q = m.draw[t].load(std::memory_order_acquire); if (!q || m.drawFor[t] != g_slots[t].orig.load() || tl_rt.cl != cl || !tl_rt.rtv || tl_rt.pass) return;
 	{
 		std::lock_guard<std::mutex> lk(g_rtvMx); auto it = g_rtvs.find(tl_rt.rtv); if (it == g_rtvs.end()) return;
-		const D3D12_RESOURCE_DESC d = it->second->GetDesc(); if (d.Width < kMeterW || d.Height < kMeterH) return;
+		const D3D12_RESOURCE_DESC d = it->second.res->GetDesc(); if (d.Width < kMeterW || d.Height < kMeterH) return;
 	}
-	auto turn = [&](D3D12_RESOURCE_STATES pa, D3D12_RESOURCE_STATES pb, D3D12_RESOURCE_STATES ba, D3D12_RESOURCE_STATES bb) {
-		D3D12_RESOURCE_BARRIER b[2] = {}; b[0].Transition = { m.pic, 0, pa, pb }; b[1].Transition = { m.buf.load(), 0, ba, bb }; cl->ResourceBarrier(2, b); };
+	ID3D12Resource *to = m.buf; auto turn = [&](D3D12_RESOURCE_STATES pa, D3D12_RESOURCE_STATES pb, D3D12_RESOURCE_STATES ba, D3D12_RESOURCE_STATES bb) {
+		D3D12_RESOURCE_BARRIER b[2] = {}; b[0].Transition = { m.pic, 0, pa, pb }; b[1].Transition = { to, 0, ba, bb }; cl->ResourceBarrier(2, b); };
 	o_SetPSO(cl, q); o_SetRts(cl, 1, &m.rtv, FALSE, nullptr); o_Draw(cl, vc, ic, sv, si);
-	o_SetRts(cl, tl_rt.n, tl_rt.all, tl_rt.one, tl_rt.hasDs ? &tl_rt.ds : nullptr); o_SetPSO(cl, whole);
 	const auto RT = D3D12_RESOURCE_STATE_RENDER_TARGET, SRC = D3D12_RESOURCE_STATE_COPY_SOURCE, DST = D3D12_RESOURCE_STATE_COPY_DEST, COM = D3D12_RESOURCE_STATE_COMMON;
 	D3D12_TEXTURE_COPY_LOCATION tex = {}, buf = {}; tex.pResource = m.pic; tex.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; buf.pResource = m.buf; buf.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT; buf.PlacedFootprint.Footprint = { DXGI_FORMAT_R16G16B16A16_FLOAT, kMeterW, kMeterH, 1, kMeterPitch };
 	turn(RT, SRC, COM, DST); cl->CopyTextureRegion(&buf, 0, 0, 0, &tex, nullptr); turn(SRC, RT, DST, COM);
+	m.boxed = glow && m.box[t].load() && m.boxBuf.load();
+	if (m.boxed)
+	{
+		o_SetPSO(cl, m.box[t]); o_Draw(cl, vc, ic, sv, si); buf.pResource = to = m.boxBuf;
+		turn(RT, SRC, COM, DST); cl->CopyTextureRegion(&buf, 0, 0, 0, &tex, nullptr); turn(SRC, RT, DST, COM);
+	}
+	o_SetRts(cl, tl_rt.n, tl_rt.all, tl_rt.one, tl_rt.hasDs ? &tl_rt.ds : nullptr); o_SetPSO(cl, whole);
 	m.age.store(0, std::memory_order_release);
 }
 

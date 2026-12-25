@@ -68,6 +68,12 @@ Each pass gets 256 bytes, of which the game uses 14 floats:
 - Replaced pipelines are released with a delay, the graphics card may still use them.
 - File times move in steps of up to 16 ms. A settings file younger than that is read again, or the second of two fast clicks is lost.
 - The averaging and the exposure pass run between the game's own compute passes. They put its root arguments back afterwards.
+- **Glow** (`Bloom.h`): the game makes smaller and smaller copies of the picture, 9 samples each, and limits the brightest channel (`kBloomHash`).
+  `bloom_take` reads the picture after the composite and compares it with a sharp copy (`Meter.h`), both under the game's own limit: a small lamp loses much of
+  its light there, a large disc does not. In cells of 15x15 it adds up the light the discs gained and the
+  lamps lost, in a window as wide as the blur, and keeps only that share of the gain. `bloom_put` scales the largest of the game's copies. Pixels that the
+  blur did not change stay exactly the same. In photos the sharp copy is averaged over the lens points. If the game's shader is not found, the glow stays as it is and
+  the log says so once; the blur does not depend on it.
 - If the averaging in real light fails once, photos use the game's averaging until the next start.
 
 ## Panel
@@ -89,7 +95,7 @@ For tests, added by hand to `settings.json`:
 | `mv_light_gpu` | 0 = average the finished pictures |
 | `mv_calm` | 0 = keep sparks |
 | `mv_lag` | frames that drawing runs behind the camera update |
-| `meter` | 0 = the game's exposure |
+| `meter` | 0 = the game's exposure, and the glow is not corrected either |
 | `hair` | 0 = the hair mask comes from one frame |
 | `log_frame_time` | 1 = log the mean frame time |
 

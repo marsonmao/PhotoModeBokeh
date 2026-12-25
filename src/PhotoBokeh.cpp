@@ -179,6 +179,7 @@ static ID3D12PipelineState *as_pso(REFIID riid, void *p)
 }
 
 static void meter_see(const D3D12_SHADER_BYTECODE &cs, ID3D12PipelineState *pso, ID3D12RootSignature *rs, UINT nodeMask);
+static void bloom_see(const D3D12_SHADER_BYTECODE &ps, ID3D12PipelineState *pso);
 static HRESULT STDMETHODCALLTYPE h_CreateCompute(ID3D12Device *dev, const D3D12_COMPUTE_PIPELINE_STATE_DESC *d, REFIID riid, void **pp)
 {
 	const HRESULT hr = o_CreateCompute(dev, d, riid, pp);
@@ -196,6 +197,7 @@ static HRESULT STDMETHODCALLTYPE h_CreateGraphics(ID3D12Device *dev, const D3D12
 	const HRESULT hr = o_CreateGraphics(dev, d, riid, pp);
 	if (SUCCEEDED(hr) && d && pp && *pp)
 	{
+		bloom_see(d->PS, as_pso(riid, *pp));
 		const int t = match_target(d->PS.pShaderBytecode, d->PS.BytecodeLength);
 		if (t >= 0 && kTargets[t].kind == COMPOSITE) register_graphics(t, dev, as_pso(riid, *pp), *d, "CreateGraphicsPipelineState");
 	}
@@ -207,6 +209,7 @@ static HRESULT STDMETHODCALLTYPE h_LoadGraphics(ID3D12PipelineLibrary *lib, LPCW
 	const HRESULT hr = o_LoadGraphics(lib, name, d, riid, pp);
 	if (SUCCEEDED(hr) && d && pp && *pp)
 	{
+		bloom_see(d->PS, as_pso(riid, *pp));
 		const int t = match_target(d->PS.pShaderBytecode, d->PS.BytecodeLength);
 		if (t >= 0 && kTargets[t].kind == COMPOSITE)
 		{
@@ -340,6 +343,7 @@ static void check_stream(ID3D12Device *dev, const D3D12_PIPELINE_STATE_STREAM_DE
 	}
 	else if (g.PS.BytecodeLength)
 	{
+		bloom_see(g.PS, as_pso(riid, pso));
 		const int t = match_target(g.PS.pShaderBytecode, g.PS.BytecodeLength);
 		if (t >= 0 && kTargets[t].kind == COMPOSITE) register_graphics(t, dev, as_pso(riid, pso), g, via);
 	}
@@ -389,28 +393,31 @@ static HRESULT STDMETHODCALLTYPE h_LoadStream(ID3D12PipelineLibrary1 *lib, LPCWS
 
 #include "Light.h"
 #include "Meter.h"
+#include "Bloom.h"
 #include "History.h"
 static thread_local int tl_meter = -1;
 static thread_local ID3D12PipelineState *tl_meterPso = nullptr;
-static thread_local bool tl_expo = false;
+static thread_local bool tl_expo = false, tl_bloom = false;
 static thread_local int tl_light = -1;
 static thread_local ID3D12PipelineState *tl_lightPso = nullptr;
 static thread_local ID3D12PipelineState *tl_orig = nullptr, *tl_twin = nullptr;
 
 static void STDMETHODCALLTYPE h_Draw(ID3D12GraphicsCommandList *cl, UINT vc, UINT ic, UINT sv, UINT si)
 {
-	if (tl_meter >= 0 && meter_wanted()) meter_draw(cl, tl_meter, tl_meterPso, vc, ic, sv, si);
+	if (tl_meter >= 0 && meter_wanted()) meter_draw(cl, tl_meter, tl_meterPso, vc, ic, sv, si, bloom_wanted());
 	if (tl_light >= 0)
 	{
 		const Slot &s = g_slots[tl_light]; ID3D12PipelineState *p[4]; bool all = true; for (int i = 0; i < 4; ++i) all &= (p[i] = s.part[i].load(std::memory_order_acquire)) != nullptr;
-		if (all && light_draw(cl, p, tl_lightPso, s.g.RTVFormats[0], o_SetPSO, vc, ic, sv, si)) return;
+		if (all && light_draw(cl, p, tl_lightPso, s.g.RTVFormats[0], o_SetPSO, vc, ic, sv, si)) { bloom_take(cl, tl_lightPso); return; }
 	}
 	o_Draw(cl, vc, ic, sv, si);
+	if (tl_meter >= 0) bloom_take(cl, tl_meterPso);
+	else if (tl_bloom) bloom_put(cl, tl_orig);
 }
 
 static void STDMETHODCALLTYPE h_SetPSO(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *pso)
 {
-	tl_target = -1; tl_light = -1; tl_meter = -1; tl_orig = pso; tl_twin = nullptr; tl_expo = pso && pso == g_meter.orig.load(std::memory_order_relaxed);
+	tl_target = -1; tl_light = -1; tl_meter = -1; tl_orig = pso; tl_twin = nullptr; tl_expo = pso && pso == g_meter.orig.load(std::memory_order_relaxed); tl_bloom = bloom_is(pso);
 	if (pso)
 		for (int t = 0; t < kNumTargets; ++t)
 			if (g_slots[t].orig.load(std::memory_order_relaxed) == pso) { tl_target = t; break; }
@@ -586,7 +593,7 @@ struct Settings
 	float gapEdge = -1.0f;
 	MvSettings mv;
 	bool lensCoc = false;
-	bool meter = true, hair = true;
+	bool meter = true, hair = true; float glow = 0;
 	bool logFrameTime = false;
 };
 
@@ -652,6 +659,7 @@ static bool load_settings(const std::wstring &path, Settings &out, std::string &
 	if (json_num(s, "gap_cells", v)) st.gapCells = v != 0;
 	if (json_num(s, "gap_edge", v)) st.gapEdge = clampv((float)v, -1.0f, 1.0f);
 	if (json_num(s, "meter", v)) st.meter = v != 0;
+	if (json_num(s, "glow", v)) st.glow = clampv((float)v, 0.0f, 1.0f);
 	if (json_num(s, "hair", v)) st.hair = v != 0;
 	if (json_num(s, "mv_light", v)) st.mv.light = v != 0;
 	if (json_num(s, "mv_light_gpu", v)) st.mv.hdr = v != 0;
@@ -855,7 +863,7 @@ static void worker()
 			unread = 0; lastSettings = fa.ftLastWriteTime;
 			g_enabled = cur.enabled;
 			g_gate = cur.photoMode != 0;
-			g_logFrameTime = cur.logFrameTime; g_meter.on = cur.meter;
+			g_logFrameTime = cur.logFrameTime; g_meter.on = cur.meter; g_bloom.keep = cur.glow;
 			changed = text != lastText; lastText = text;
 		}
 		if (GetFileAttributesExW(shaderPath.c_str(), GetFileExInfoStandard, &fa) && CompareFileTime(&fa.ftLastWriteTime, &lastShader) != 0)
@@ -898,8 +906,8 @@ static void worker()
 		write_status(failed ? "error" : state_text(cur), g_blocked ? g_blocked.load() : buildErr);
 
 		const auto now = std::chrono::steady_clock::now();
-		light_idle();
-		if (dev && g_compile && g_complete) meter_build(dev, g_compile);
+		light_idle(); bloom_idle();
+		if (dev && g_compile && g_complete) { meter_build(dev, g_compile); bloom_build(dev, g_compile); }
 		if (dev && g_compile && g_complete && haveBuilt && !failed && (g_photoSet || !g_mvReady || !cur.movingCamera))
 			past_build(dev, cur.hair && g_mvReady && g_gate && built.debugView == 0 && (built.edgeFix >= 0 ? built.edgeFix : built.cleanEdges), shader_key(built) + std::to_string(pastGen),
 				[&](int field, Kind kind, std::string &e) { return compile_variant(src, built, field, kind, e, false, 0, true); }, [&](IUnknown *o) { if (o) g_retired.push_back({ o, now }); });

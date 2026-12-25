@@ -126,11 +126,12 @@ static std::mutex g_lightMx;
 using PFN_Draw = void(STDMETHODCALLTYPE *)(ID3D12GraphicsCommandList *, UINT, UINT, UINT, UINT);
 static PFN_Draw o_Draw = nullptr;
 
-static std::mutex g_rtvMx; static std::map<SIZE_T, ID3D12Resource *> g_rtvs;
+struct Rtv { ID3D12Resource *res; UINT mip; DXGI_FORMAT format; };
+static std::mutex g_rtvMx; static std::map<SIZE_T, Rtv> g_rtvs;
 static void (STDMETHODCALLTYPE *o_CreateRtv)(ID3D12Device *, ID3D12Resource *, const D3D12_RENDER_TARGET_VIEW_DESC *, D3D12_CPU_DESCRIPTOR_HANDLE) = nullptr;
 static void STDMETHODCALLTYPE h_CreateRtv(ID3D12Device *d, ID3D12Resource *r, const D3D12_RENDER_TARGET_VIEW_DESC *v, D3D12_CPU_DESCRIPTOR_HANDLE h)
 {
-	{ std::lock_guard<std::mutex> lk(g_rtvMx); g_rtvs[h.ptr] = r; }
+	{ std::lock_guard<std::mutex> lk(g_rtvMx); g_rtvs[h.ptr] = { r, !v ? 0 : v->ViewDimension == D3D12_RTV_DIMENSION_TEXTURE2D ? v->Texture2D.MipSlice : ~0u, v ? v->Format : DXGI_FORMAT_UNKNOWN }; }
 	o_CreateRtv(d, r, v, h);
 }
 static void copy_rtvs(ID3D12Device *dev, SIZE_T to, SIZE_T from, UINT n)
@@ -273,7 +274,7 @@ static bool light_draw(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *const
 	auto fail = [&](const char *why) { logf("light: frame %d: %s, photo averaged the old way", n, why); g_lightFail = true; g_lightBroken = true; g_lightFrames = 0; return false; };
 	if (tl_rt.cl != cl || !tl_rt.rtv) return fail("no render target seen");
 	if (tl_rt.pass) return fail("inside a render pass");
-	ID3D12Resource *rt = nullptr; { std::lock_guard<std::mutex> l2(g_rtvMx); auto it = g_rtvs.find(tl_rt.rtv); if (it != g_rtvs.end()) rt = it->second; }
+	ID3D12Resource *rt = nullptr; { std::lock_guard<std::mutex> l2(g_rtvMx); auto it = g_rtvs.find(tl_rt.rtv); if (it != g_rtvs.end()) rt = it->second.res; }
 	if (!rt) return fail("render target unknown");
 	if (fmt != DXGI_FORMAT_R16G16B16A16_FLOAT && fmt != DXGI_FORMAT_R11G11B10_FLOAT) return fail("other colour format");
 	const D3D12_RESOURCE_DESC d = rt->GetDesc(); if (d.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || d.SampleDesc.Count != 1 || d.MipLevels != 1 || d.DepthOrArraySize != 1) return fail("unexpected render target");
