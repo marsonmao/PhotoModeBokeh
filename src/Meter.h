@@ -146,8 +146,8 @@ static void meter_draw(ID3D12GraphicsCommandList *cl, int t, ID3D12PipelineState
 {
 	Meter &m = g_meter; ID3D12PipelineState *q = m.draw[t].load(std::memory_order_acquire); if (!q || m.drawFor[t] != g_slots[t].orig.load() || tl_rt.cl != cl || !tl_rt.rtv || tl_rt.pass) return;
 	{
-		std::lock_guard<std::mutex> lk(g_rtvMx); auto it = g_rtvs.find(tl_rt.rtv); if (it == g_rtvs.end()) return;
-		const D3D12_RESOURCE_DESC d = it->second.res->GetDesc(); if (d.Width < kMeterW || d.Height < kMeterH) return;
+		const Rtv v = target_now(); if (!v.res) return;
+		const D3D12_RESOURCE_DESC d = v.res->GetDesc(); if (d.Width < kMeterW || d.Height < kMeterH) return;
 	}
 	ID3D12Resource *to = m.buf; auto turn = [&](D3D12_RESOURCE_STATES pa, D3D12_RESOURCE_STATES pb, D3D12_RESOURCE_STATES ba, D3D12_RESOURCE_STATES bb) {
 		D3D12_RESOURCE_BARRIER b[2] = {}; b[0].Transition = { m.pic, 0, pa, pb }; b[1].Transition = { to, 0, ba, bb }; cl->ResourceBarrier(2, b); };
