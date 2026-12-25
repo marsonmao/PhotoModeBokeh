@@ -15,6 +15,8 @@ check is missing. Anything never looked at in the game is listed too, as `unchec
 | photo-glow | Photos put a haze of light over hair and face that vanilla does not have; gone with Highlight boost 0. Live too, most without an upscaler | bloom: glow over the person as in the game | glow | fixed |
 | near-pattern | An object far in front of the focus breaks into patterned discs, different in the photo and live | | | open |
 | hair-light | Live view with an upscaler: thin hair in front of bright lights breaks into blocks and holes (vanilla: fine dots) | strands: hair over lights | live-hair, live-motion | fixed |
+| green-flash | Live view with the upscaler off: short green flashes over the picture, vanilla has none; also in 1.3.1 | | | open |
+| hair-squares | Live view with an upscaler, camera moving: tiny square outlines at the thinnest hair tips | | | open |
 | live-sparkle | Live view with path tracing: a one-frame spark flashes as a light disc (1 in 24 frames) | | | open |
 | rim-glint | Tiny glint, about 30 px at 4K, where a rim light meets the edge of a slightly blurred object | | | open |
 | grey-smear | One photo had soft grey smears in the bangs, cause unknown | | | open |
@@ -29,6 +31,7 @@ check is missing. Anything never looked at in the game is listed too, as `unchec
 - **photo-twice:** the same with the photo rendered twice, first round longer than 3 s, as with ray reconstruction. Log: "photo starts again
   (second pass), on". Same picture as photo-normal.
 - **texts:** every text and tooltip of the panel fits the game's own aperture slider.
+- **plugin-off:** the mod used once, then a start without the DLL: about 20 s later the panel says "Plugin not running", not "Ready".
 - **with-reshade:** ReShade installed as `dxgi.dll`: the game starts, the log says "working on the device beneath it", live view and photo
   look the same as without ReShade.
 - **photo-vanilla:** the same place with the mod off. Every preset has to differ clearly from it.
