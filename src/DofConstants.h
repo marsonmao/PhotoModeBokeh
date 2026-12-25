@@ -74,7 +74,7 @@ static void set_lens(float *c, float F, float coc, float zone, float shiftX, flo
 }
 
 constexpr int kLookAt = 16;
-static bool photo_twin() { return photo_running() && g_photoSet.load(std::memory_order_acquire); }
+static bool photo_twin() { return g_run && photo_running() && g_photoSet.load(std::memory_order_acquire); }
 
 std::atomic<int> g_focusSet{ 0 };
 static void read_dof_constants()

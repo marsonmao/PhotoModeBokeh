@@ -8,6 +8,7 @@
 - Fixed: with DLSS Ray Reconstruction on, a photo could come out with about half the blur seen live. The game renders such a photo
   twice, and when the first round took more than 3 seconds the mod sat out the second one.
 - On a game version the mod does not know, the panel now says so. It used to say "Open Photo Mode to see changes", also inside Photo Mode.
+- The weaker blur that belongs to the moving camera can no longer be used without it, whatever goes wrong during a photo.
 
 ## 1.3.1
 - The panel window is now called "3 Background Problem", like the Nexus page.
