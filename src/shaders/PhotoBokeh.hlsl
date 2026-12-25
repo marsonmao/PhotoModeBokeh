@@ -1247,7 +1247,7 @@ void PrepLive(uint2 tid, float2 uv, float2 st, float2 dsz, float2 fsz)
                     const int2 at = int2(i & 3, i >> 2) - 1; const float3 c = p_colour.SampleLevel(p_lin, (b0 + float2(at) + 0.5) / dsz, 0).rgb; const float w = FitWeight(FitGuide(c), gc), f = saturate(Pick(at.x + 2, at.y + 2) / (Strength * EDGE_SOFT));
                     acc += w * float2(f, 1.0); if (f < 0.5) high = max(high, Luma(c));
                 }
-                const float4 keep = max(Unlike(r * 0.2126 + g * 0.7152 + b * 0.0722, high, 4.0, 5.0), Unlike(r * 0.2126 + g * 0.7152 + b * 0.0722, high, 0.5, 1.5) * (((had >> 12) & 3) > 0 ? smoothstep(0.5, 0.9, saturate(1.0 - float4((had >> 23) + ((had >> 14) & 511)) / 511.0)) : 1.0)), wk = wf * keep;
+                const float4 settled = g_look[3].y > 0.0 && ((had >> 12) & 3) > 0 && (had & 31) >= PAST_YOUNG ? smoothstep(0.8, 0.95, saturate(1.0 - float4((had >> 23) + ((had >> 14) & 511)) / 511.0)) : 0.0, keep = max(settled, max(Unlike(r * 0.2126 + g * 0.7152 + b * 0.0722, high, 4.0, 5.0), Unlike(r * 0.2126 + g * 0.7152 + b * 0.0722, high, 0.5, 1.5) * (((had >> 12) & 3) > 0 ? smoothstep(0.5, 0.9, saturate(1.0 - float4((had >> 23) + ((had >> 14) & 511)) / 511.0)) : 1.0))), wk = wf * keep;
                 if (dot(wk, 1.0) > 1e-3) farCol = float3(dot(wk, r), dot(wk, g), dot(wk, b)) / dot(wk, 1.0);
                 sure = smoothstep(0.6, 0.9, acc.x / acc.y) * smoothstep(0.6, 0.98, dot(keep, 0.25)) * smoothstep(2.0, 5.0, (own - nearest) * Strength);
             }
