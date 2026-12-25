@@ -150,7 +150,11 @@ static int    Blades = BLADES;
 static float  BladeRot = BLADE_ROT, Anamorphic = ANAMORPHIC, CatEye = CAT_EYE;
 static float  DiscEdge = DISC_EDGE, Fringe = FRINGE, LookEdge = LOOK_EDGE, Gap = GAP;
 static float  Move = MOVE;
-bool LikeLive() { return !LENS_COC || Move < 1.0; }
+#if LENS_COC
+bool LikeLive() { return Move < 1.0; }
+#else
+bool LikeLive() { return true; }
+#endif
 static bool   FocusView = FOCUS_VIEW != 0;
 static float  Frame = 0.0;
 static float2 Squash = 1.0;
