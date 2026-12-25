@@ -19,6 +19,7 @@ one frame.
   limit, and a pixel doesn't count as its own neighbour. Before, one such sample left sharp dark dots along a shoulder.
 - Background colour next to hair is kept for the blur only if it is clearly brighter than the brightest hair nearby (0.5 to 1.5 stops) and the
   averaged mask agrees, or if it is 4 to 5 stops brighter. Otherwise light hair spread over the dark background as grey haze.
+  Once the average is settled (8 frames), it alone decides, so a lamp as bright as the hair stays whole beside it.
 - Hair and light are mixed as in a photo, with the light compressed. Otherwise 5 % of a bright lamp is already white.
 - Photos keep their mask. Their pictures are the same as before, bit by bit.
 
@@ -44,7 +45,8 @@ grain. None at all made blurred shoulders flicker more than the game does.
 
 | | 1.3.1 | still | something moves |
 |---|---|---|---|
-| hair over the whole screen | 1.9 to 2.0 | 2.7 | 2.9 |
+| recorded close-ups | 2.0 | 1.8 | 1.9 |
+| hair over the whole screen | 1.9 | 2.75 | 3.0 |
 
 Four colour pixels share one depth window, all depth comes from nine reads, and slightly blurred hair up to a radius of 3 is gathered with
 37 taps instead of 127. They are still less than a texel apart.
