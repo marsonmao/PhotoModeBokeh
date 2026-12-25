@@ -7,7 +7,11 @@ check is missing. Anything never looked at in the game is listed too, as `unchec
 | Id | Bug | Offline | In game | Status |
 |---|---|---|---|---|
 | half-blur | Photo has less blur than the live view: the moving camera is off, but its half-strength look is on | run: random photos | photo-normal, photo-twice | fixed |
-| wrong-hint | Unsupported game version: the panel says "Open Photo Mode" inside Photo Mode | run: unknown game version | | fixed |
+| wrong-hint | Unsupported game version: the panel says "Open Photo Mode" or "Turn on depth of field" inside Photo Mode | run: unknown game version | | fixed |
+| pass-again | The game makes a blur pass again during a photo: its own blur gets the mod's numbers (never seen in the game) | run: random photos, blur pass created again | | fixed |
+| aperture-text | Texts say 1 to 100; without other mods the slider is 1.2 to 16 | lua | texts | fixed |
+| photo-glow | Photos put a haze of light over hair and face that vanilla does not have; gone with Highlight boost 0 | | | open |
+| near-pattern | An object far in front of the focus breaks into patterned discs, different in the photo and live | | | open |
 | hair-light | Live view with an upscaler: thin hair in front of bright lights breaks into blocks and holes (vanilla: fine dots) | strands: hair over lights | live-hair, live-motion | fixed |
 | live-sparkle | Live view with path tracing: a one-frame spark flashes as a light disc (1 in 24 frames) | | | open |
 | rim-glint | Tiny glint, about 30 px at 4K, where a rim light meets the edge of a slightly blurred object | | | open |
@@ -22,6 +26,7 @@ check is missing. Anything never looked at in the game is listed too, as `unchec
 - **photo-normal:** path tracing, 4K. Live screenshot and Space photo from the same place: light discs have the same size.
 - **photo-twice:** the same with the photo rendered twice, first round longer than 3 s, as with ray reconstruction. Log: "photo starts again
   (second pass), on". Same picture as photo-normal.
+- **texts:** every text and tooltip of the panel fits the game's own aperture slider.
 - **photo-vanilla:** the same place with the mod off. Every preset has to differ clearly from it.
 - **close-up:** face at about 20 cm, autofocus on: eyes sharp in the photo. Log: "on an eye".
 - **live-hair:** thin hair in front of a bright light, upscaler at its lowest quality and off, face close up and full body. Next to vanilla and the

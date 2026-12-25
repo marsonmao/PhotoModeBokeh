@@ -63,7 +63,7 @@ back_here:
 
 int main(int argc, char **argv)
 {
-	g_mv.hdr = false;
+	g_mv.hdr = false; g_mvReady = true;
 	g_log = stdout;
 	{
 		FILE *f = fopen(argv[1], "rb"); fseek(f, 0, SEEK_END); std::vector<uint8_t> b(ftell(f)); rewind(f); fread(b.data(), 1, b.size(), f); fclose(f);
@@ -106,7 +106,7 @@ int main(int argc, char **argv)
 	}
 	{
 		Settings set; const bool ready = g_mvReady, gate = g_gate, on = g_enabled; const int had = g_shaders; auto now = [&](bool g, bool code, int found) { g_gate = g; g_mvReady = code; g_shaders = found; return std::string(state_text(set)); }; g_enabled = true;
-		CHECK(now(true, false, 4) == "unsupported" && now(true, true, 4) == "waiting" && now(false, true, 0) == "closed" && now(false, false, 0) == "closed", "unknown game version: the panel says so inside Photo Mode");
+		CHECK(now(true, false, 4) == "unsupported" && now(true, false, kNumShaders) == "unsupported" && !active() && now(true, true, 4) == "waiting" && now(false, true, 0) == "closed" && now(false, false, 0) == "closed", "unknown game version: the panel says so inside Photo Mode");
 		g_mvReady = ready; g_gate = gate; g_enabled = on; g_shaders = had;
 	}
 	{
@@ -142,22 +142,22 @@ int main(int argc, char **argv)
 		{
 			unsigned seed = 1; auto rnd = [&](int n) { seed = seed * 1664525u + 1013904223u; return (int)((seed >> 8) % (unsigned)n); };
 			auto later = [&](ULONGLONG t) { g_dofAt -= t; g_runAt -= t; g_liveCam.at -= t; g_photoSeen = g_photoSeen - t; if (g_photoAt) g_photoAt = g_photoAt - t; };
-			int photos = 0, halfAlone = 0, dropped = 0, notBack = 0, broken = 0; FILE *log = g_log; g_log = nullptr;
+			int photos = 0, halfAlone = 0, dropped = 0, notBack = 0, broken = 0, gameBlur = 0; FILE *log = g_log; g_log = nullptr;
 			for (; photos < 4000; ++photos)
 			{
-				g_mv.on = g_enabled = g_photoSet = true; g_lightReady = rnd(4) != 0; memcpy(pos, home, 12); *F(kOffFov) = 15; F(kOffShift)[0] = F(kOffShift)[1] = 0;
+				g_mv.on = g_enabled = g_complete = g_photoSet = true; g_lightReady = rnd(4) != 0; memcpy(pos, home, 12); *F(kOffFov) = 15; F(kOffShift)[0] = F(kOffShift)[1] = 0;
 				for (int i = 0, k = 1 + rnd(3); i < k; ++i) { F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); g_dofAt = GetTickCount64(); }
 				later(rnd(2500));
-				const int warm = rnd(11), rounds = 1 + rnd(3), trouble = rnd(3) ? 0 : 1 + rnd(4), when = rnd(rounds * 25); int at = 0; bool upset = false;
+				const int warm = rnd(11), rounds = 1 + rnd(3), trouble = rnd(3) ? 0 : 1 + rnd(5), when = rnd(rounds * 25); int at = 0; bool upset = false;
 				for (int r = 0; r < rounds; ++r)
 				{
 					const int gap = rnd(3) ? rnd(200) : rnd(2000);
 					for (int i = r ? 0 : -warm; i < 25; ++i)
 					{
-						if (i >= 0 && at++ == when && trouble) { upset = true; if (trouble == 1) g_mv.on = false; if (trouble == 2) g_enabled = false; if (trouble == 3) g_photoSet = false; if (trouble == 4) *F(kOffFov) = 999; }
+						if (i >= 0 && at++ == when && trouble) { upset = true; if (trouble == 1) g_mv.on = false; if (trouble == 2) g_enabled = false; if (trouble == 3) g_photoSet = false; if (trouble == 4) *F(kOffFov) = 999; if (trouble == 5) g_complete = g_photoSet = false; }
 						const int n = i < 0 ? 0 : i; memcpy(pos, home, 12); F(kOffShift)[0] = F(kOffShift)[1] = 0; F(kOffJitter)[0] = -0.2f * (n % 5); F(kOffJitter)[1] = 0.2f * (n / 5);
 						broken += stub_check(v.data()) != 1; if (r == rounds - 1) g_lightFrames = n + 1;
-						const bool moving = g_run && g_frames.num > 0; halfAlone += photo_twin() && !moving; dropped += !upset && !(moving && photo_twin());
+						const bool moving = g_run && g_frames.num > 0; halfAlone += photo_twin() && !moving; gameBlur += g_run && !active(); dropped += !upset && !(moving && photo_twin());
 						if (!g_run && active()) g_dofAt = GetTickCount64();
 						later(gap);
 					}
@@ -166,8 +166,8 @@ int main(int argc, char **argv)
 				for (int i = 0; i < 2; ++i) { F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); }
 				{ const bool cam = memcmp(pos, home, 12) != 0, look = photo_twin(), run = g_enabled && photo_running(); if ((cam || look || run) && notBack++ < 5) printf("      photo %d: trouble %d at %d of %d, camera %d, look %d, running %d\n", photos, trouble, when, rounds * 25, cam, look, run); }
 			}
-			g_log = log; g_enabled = g_photoSet = true;
-			CHECK(!halfAlone && !dropped && !notBack && !broken, "%d random photos (rounds, pauses, trouble in the middle): %d frames with half the blur and no moving camera, %d frames without the lens for no reason, %d not restored, %d registers lost", photos, halfAlone, dropped, notBack, broken);
+			g_log = log; g_enabled = g_complete = g_photoSet = true;
+			CHECK(!halfAlone && !dropped && !notBack && !broken && !gameBlur, "%d random photos (rounds, pauses, trouble in the middle): %d frames with half the blur and no moving camera, %d frames without the lens for no reason, %d not restored, %d registers lost, %d frames with the moving camera on the game's own blur", photos, halfAlone, dropped, notBack, broken, gameBlur);
 		}
 		g_mv = keep; g_lightReady = false; g_lightFrames = 0; g_lit = false;
 	}
@@ -324,6 +324,7 @@ int main(int argc, char **argv)
 		auto pass = [&] { memcpy((uint8_t *)m + 512, c, sizeof c); dev->CreateConstantBufferView(&cv, hnd); read_dof_constants(); std::array<float, 14> r; memcpy(r.data(), (uint8_t *)m + 512, sizeof r); return r; };
 		g_run = true; g_photoFocus = 3.0f; g_photoCoc = 0.9f; g_photoZone = 0.1f; g_frames.num = 2; g_frames.uv[1][0] = 0.01f; g_frames.uv[1][1] = -0.02f; auto r = pass(); read_dof_constants(); auto r2 = r; memcpy(r2.data(), (uint8_t *)m + 512, sizeof r2);
 		CHECK(r[4] == 0.01f && r[5] == 3.0f && r[6] == 0.9f && r[7] == -0.02f && r[8] == 0.9f && r[9] == c[9] && r[10] == 0.1f && r[11] == -2 && !memcmp(r.data(), c, 16) && r2 == r && fabsf(g_dofInfo.focus - 3.6068f) < 0.001f, "photo: lens values written once, live focus kept");
+		{ const bool had = g_complete; g_complete = false; const auto own = pass(); g_complete = had; CHECK(!memcmp(own.data(), c, sizeof c), "photo: a blur pass created again during a photo keeps the game's values"); }
 		g_run = false; g_photoFocus = 0; g_mv = {}; g_mv.bodyNum = 1; { Body &b = g_mv.bodies[0]; b.head[1] = 3.55; b.ahead[1] = 2.55; b.eye[0][1] = b.eye[1][1] = 3.2; } g_liveCam = { { 0, 0, 0 }, { 0, 0, 0, 1 }, 55, 16 / 9.f, GetTickCount64() }; g_enabled = g_gate = g_complete = true; r = pass();
 		CHECK(fabsf(r[5] - 3.2f) < 1e-5f && r[4] == 0 && r[7] == 0 && fabsf(r[10] - 0.1f) < 1e-5f && r[11] == -1 && r[6] == lens_coc(g_mv, g_dofInfo), "live view: focus on the eye, zone %.3f at aperture 4, blur %.3f", r[10], r[6]);
 		{

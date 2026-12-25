@@ -280,7 +280,7 @@ end
 
 local HINTS = {
     enabled     = "Off = the game's own depth of field.\nHandy for quick before/after comparisons.",
-    strength    = "Blur size compared with vanilla: x1 = vanilla amount, x4 = default.\nPhoto Mode's aperture still sets the base (1.0 = most blur).",
+    strength    = "Blur size compared with vanilla: x1 = vanilla amount, x4 = default.\nPhoto Mode's aperture still sets the base (lowest = most blur).",
     limit       = "Caps the biggest discs; only matters when blur would exceed it.\nLower it if far lights look too big or grainy.",
     shape       = "Shape of the light discs.\nRound = modern lens; blades give polygon discs like a stopped-down lens.",
     rotation    = "Turns the polygon discs. Only for shapes with blades.",
@@ -290,7 +290,7 @@ local HINTS = {
     anamorphic  = "Tall oval discs, the look of anamorphic film lenses. 1 = half as wide as tall.",
     disc_edge   = "How each disc is filled.\nBelow 0: fades towards the rim (creamy). Above 0: bright rim (soap bubbles).",
     fringe      = "Warm rim and bluish centre on the light discs, like an old lens.\nSubtle; pairs well with a bright disc edge. 0 = off.",
-    sharp_depth = "Makes the sharp range around the focus wider or thinner, in the live view and in photos.\nPhoto Mode's aperture sets the range itself: 1 = razor thin with the biggest blur, higher = more in focus,\n100 = everything sharp. Raise this if the nose or hair goes soft; 0 = a pure lens at every aperture.",
+    sharp_depth = "Makes the sharp range around the focus wider or thinner, in the live view and in photos.\nPhoto Mode's aperture sets the range itself: lowest = razor thin with the biggest blur, higher = more in focus,\nslider at its maximum = everything sharp. Raise this if the nose or hair goes soft; 0 = a pure lens at every aperture.",
     focus_view  = "Shows in green what is in focus.\nOnly visible while this overlay is open, so it never ends up in a photo.",
     quality     = "Samples per pixel. Higher = smoother discs, slightly slower.\nA new choice takes a few seconds the first time.",
     moving_camera = "Space photos only: the camera moves a few centimetres between the frames of a photo, like light\nthrough a real lens. Cleaner hair and edges, no extra photo time. The live view stays the same.",
@@ -372,7 +372,7 @@ registerForEvent("onDraw", function()
 
         ImGui.Separator()
         if status.state == "building" then ImGui.TextColored(state[2][1], state[2][2], state[2][3], 1.0, state[1])
-        else ImGui.TextDisabled("Photo Mode's aperture still sets the blur: 1.0 = most.") end
+        else ImGui.TextDisabled("Photo Mode's aperture still sets the blur: lowest = most.") end
         ImGui.TextDisabled("For a photo, close this overlay and press Space.")
     end
     ImGui.End()

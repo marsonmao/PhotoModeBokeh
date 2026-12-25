@@ -1,10 +1,13 @@
 # Changelog
 
 ## 1.3.2
-- Fixed: with DLSS Ray Reconstruction on, a photo could come out with about half the blur seen live. The game renders such a photo
-  twice, and when the first round took more than 3 seconds the mod sat out the second one.
-- On a game version the mod does not know, the panel now says so. It used to say "Open Photo Mode to see changes", also inside Photo Mode.
+- Fixed: a saved photo could have about half the blur seen live. It happens when the game renders the photo twice, for example with DLSS
+  Ray Reconstruction, and the first round takes more than 3 seconds.
 - The weaker blur that belongs to the moving camera can no longer be used without it, whatever goes wrong during a photo.
+- If the game makes a blur pass again during a photo, its own blur no longer gets the mod's numbers.
+- On a game version the mod does not know, the mod changes nothing and the panel says so. It used to say "Open Photo Mode to see changes",
+  also inside Photo Mode.
+- Texts about the aperture no longer name 1 and 100: the range depends on the player's other mods.
 - Live view with an upscaler: hair in front of bright lights no longer breaks into blocks and holes.
 
 ## 1.3.1

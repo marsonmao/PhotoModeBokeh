@@ -78,7 +78,8 @@ static std::atomic<bool> g_enabled{ true };
 static std::atomic<bool> g_gate{ true };
 static std::atomic<bool> g_complete{ false };
 static std::atomic<bool> g_incompatible{ false };
-static bool active() { return g_enabled.load(std::memory_order_relaxed) && g_gate.load(std::memory_order_relaxed) && g_complete.load(std::memory_order_acquire); }
+static std::atomic<bool> g_mvReady{ false };
+static bool active() { return g_mvReady.load(std::memory_order_relaxed) && g_enabled.load(std::memory_order_relaxed) && g_gate.load(std::memory_order_relaxed) && g_complete.load(std::memory_order_acquire); }
 static std::atomic<uint32_t> g_rebuildGen{ 1 };
 
 #include "Cover.h"
@@ -729,8 +730,9 @@ static const char *state_text(const Settings &s)
 	if (g_incompatible) return "unsupported";
 	if (!g_enabled) return "off";
 	if (!g_gate) return "closed";
-	if (g_shaders < kNumShaders) return g_mvReady ? "waiting" : "unsupported";
-	if (!g_complete || (g_mvReady && s.movingCamera && !g_photoSet)) return "building";
+	if (!g_mvReady) return "unsupported";
+	if (g_shaders < kNumShaders) return "waiting";
+	if (!g_complete || (s.movingCamera && !g_photoSet)) return "building";
 	{ std::lock_guard<std::mutex> lk(g_mvMx); if (GetTickCount64() - g_dofAt > 1000 && !photo_frozen()) return "no_dof"; }
 	return "ready";
 }

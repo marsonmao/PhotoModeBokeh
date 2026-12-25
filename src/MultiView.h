@@ -36,7 +36,6 @@ static struct { float uv[64][2]; int idx[64], num, passes; ULONGLONG at; char lo
 static struct { int pos[3]; float q[4], fov, aspect; ULONGLONG at; } g_liveCam = {};
 static float g_photoAspect = 0;
 static float g_photoFocus = 0;
-static std::atomic<bool> g_mvReady{ false };
 
 constexpr ULONGLONG kPhotoGap = 60000;
 static std::atomic<ULONGLONG> g_photoAt{ 0 };
@@ -310,8 +309,8 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 	const float *q = reinterpret_cast<const float *>(v + kOffQuat);
 	const float fov = *reinterpret_cast<const float *>(v + kOffFov), aspect = *reinterpret_cast<const float *>(v + kOffAspect);
 	memcpy(s->org, pos, 12); memcpy(s->orgShift, shift, 8); memcpy(s->orgJit, jit, 8);
-	const float norm = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
-	if (!(fov > 0.5f && fov < 170.0f && aspect > 0.2f && aspect < 8.0f && fabsf(norm - 1.0f) < 0.01f)) { s->view = nullptr; g_run = false; g_photoAt = 0; photo_step(0); logf("moving camera: unexpected camera data, skipped"); return; }
+	const bool lost = !active(); const float norm = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
+	if (lost || !(fov > 0.5f && fov < 170.0f && aspect > 0.2f && aspect < 8.0f && fabsf(norm - 1.0f) < 0.01f)) { s->view = nullptr; g_run = false; g_photoAt = 0; photo_step(0); logf("moving camera: stopped, %s", lost ? "the game made a blur pass again" : "unexpected camera data"); return; }
 	int m = n;
 	if (g_lit && (g_lightFail || (g_runFrames >= 6 && !g_lightFrames))) { g_lit = false; logf("light: not running, photo averaged the old way"); }
 	if (g_lit)
@@ -683,7 +682,7 @@ static void install_multiview()
 	MvSites s = {}; bool found = false;
 	for (int i = 0; i < nt->FileHeader.NumberOfSections && !found; ++i)
 		if (!memcmp(sec[i].Name, ".text", 6)) found = find_sites(base + sec[i].VirtualAddress, sec[i].Misc.VirtualSize, s);
-	if (!found) { logf("moving camera: not available for this game version, photos use the normal blur"); return; }
+	if (!found) { logf("not made for this game version: code not found, nothing is changed"); return; }
 	if (MH_CreateHook(s.view, (void *)pb_view_stub, &pb_view_tramp) != MH_OK || MH_CreateHook(s.add, (void *)h_AccAdd, (void **)&o_AccAdd) != MH_OK ||
 		MH_CreateHook(s.fin, (void *)h_AccFinish, (void **)&o_AccFinish) != MH_OK || MH_EnableHook(s.add) != MH_OK || MH_EnableHook(s.fin) != MH_OK || MH_EnableHook(s.view) != MH_OK)
 	{
