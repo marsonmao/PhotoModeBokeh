@@ -24,4 +24,5 @@ check is missing. Anything never looked at in the game is listed too, as `unchec
   (second pass), on". Same picture as photo-normal.
 - **photo-vanilla:** the same place with the mod off. Every preset has to differ clearly from it.
 - **close-up:** face at about 20 cm, autofocus on: eyes sharp in the photo. Log: "on an eye".
-- **live-hair:** thin hair in front of a bright light, upscaler at its lowest quality and off, next to vanilla. Not worse than vanilla.
+- **live-hair:** thin hair in front of a bright light, upscaler at its lowest quality and off, face close up and full body. Next to vanilla and the
+  previous release: not worse than either.
