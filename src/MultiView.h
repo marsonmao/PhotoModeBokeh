@@ -231,7 +231,7 @@ static float photo_focus(const MvSettings &s, const DofInfo &d, const int pos[3]
 
 struct ViewState { uint8_t *view; int org[3], last[3]; float orgShift[2], lastShift[2], orgJit[2], lastJit[2]; };
 static ViewState g_views[8];
-static bool g_run = false;
+static std::atomic<bool> g_run{ false };
 static bool g_lit = false;
 static ULONGLONG g_runAt = 0;
 static int g_runFrames = 0, g_lastSample = 0;
@@ -311,7 +311,7 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 	const float fov = *reinterpret_cast<const float *>(v + kOffFov), aspect = *reinterpret_cast<const float *>(v + kOffAspect);
 	memcpy(s->org, pos, 12); memcpy(s->orgShift, shift, 8); memcpy(s->orgJit, jit, 8);
 	const float norm = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
-	if (!(fov > 0.5f && fov < 170.0f && aspect > 0.2f && aspect < 8.0f && fabsf(norm - 1.0f) < 0.01f)) { s->view = nullptr; g_run = false; logf("moving camera: unexpected camera data, skipped"); return; }
+	if (!(fov > 0.5f && fov < 170.0f && aspect > 0.2f && aspect < 8.0f && fabsf(norm - 1.0f) < 0.01f)) { s->view = nullptr; g_run = false; g_photoAt = 0; photo_step(0); logf("moving camera: unexpected camera data, skipped"); return; }
 	int m = n;
 	if (g_lit && (g_lightFail || (g_runFrames >= 6 && !g_lightFrames))) { g_lit = false; logf("light: not running, photo averaged the old way"); }
 	if (g_lit)
