@@ -1,5 +1,6 @@
 #include "../src/PhotoBokeh.cpp"
 #include <d3d11.h>
+#include <algorithm>
 static const int W = 960, H = 576, S = 5; static const float RL = 57, FOCUS = 1.898f, FAR_Z = 40;
 static float kHair[3] = { 0.022f, 0.016f, 0.014f }; static float g_lamp = 1; static bool g_blond = false;
 static int g_scene = 0; static bool g_same = false; static int g_frame = 0; static float g_shift = 0; static bool g_unlit = false;
@@ -51,10 +52,10 @@ int main(int argc, char **a)
 	for (const char *q : { "p_pt, uv)", "p_lin, uv * g_c3.xy)" }) for (size_t p; (p = s.find(std::string(".Sample(") + q)) != std::string::npos;) s.replace(p, 8 + strlen(q), ".SampleLevel(" + std::string(q, strlen(q) - 1) + ", 0)");
 	s += "\n[numthreads(16,16,1)] void main_comp(uint3 t : SV_DispatchThreadID) { CompVSOut i = (CompVSOut)0; float2 sz; c_scene.GetDimensions(sz.x, sz.y); if (any(t.xy >= uint2(sz))) return; i.pos = float4(float2(t.xy) + 0.5, 0, 1); i.uv = i.pos.xy / sz; p_near[t.xy] = main_composite(i); }\n"
 		"[numthreads(16,16,1)] void main_tile(uint3 t : SV_DispatchThreadID) { float2 m = 0; for (int y = -1; y < 2; ++y) for (int x = -1; x < 2; ++x) m = max(m, g_tileCoc.Load(int3(max(int2(t.xy) + int2(x, y), 0), 0))); p_coc[t.xy] = m; }\n";
-	int ds = 3, frames = 9, warm = 0, still = 0, move = -1, all = 0, lights = -1; float swing = 0, calm = 1e9f; bool vanilla = false; double top[5] = { 1e9, 1e9, 1e9, 1e9, 1e9 }; float strength = 4, radius = RL; const char *out_name = nullptr; std::vector<std::pair<std::string, std::string>> extra;
+	int ds = 3, frames = 9, warm = 0, still = 0, move = -1, all = 0, lights = -1; float swing = 0, calm = 1e9f, haze[2] = { 1e9f, 1e9f }; bool vanilla = false; double top[5] = { 1e9, 1e9, 1e9, 1e9, 1e9 }; float strength = 4, radius = RL; const char *out_name = nullptr; std::vector<std::pair<std::string, std::string>> extra;
 	for (int i = 2; i < argc; ++i)
 	{
-		if (sscanf(a[i], "@ds=%d", &ds) + sscanf(a[i], "@frames=%d", &frames) + sscanf(a[i], "@warm=%d", &warm) + sscanf(a[i], "@still=%d", &still) + sscanf(a[i], "@move=%d", &move) + sscanf(a[i], "@all=%d", &all) + sscanf(a[i], "@swing=%f", &swing) + sscanf(a[i], "@lights=%d", &lights) + sscanf(a[i], "@calm=%f", &calm) + sscanf(a[i], "@own=%f,%f", g_own, g_own + 1) + sscanf(a[i], "@radius=%f", &radius) + sscanf(a[i], "@lamp=%f", &g_lamp) + sscanf(a[i], "@strength=%f", &strength) > 0) continue;
+		if (sscanf(a[i], "@ds=%d", &ds) + sscanf(a[i], "@frames=%d", &frames) + sscanf(a[i], "@warm=%d", &warm) + sscanf(a[i], "@still=%d", &still) + sscanf(a[i], "@move=%d", &move) + sscanf(a[i], "@all=%d", &all) + sscanf(a[i], "@swing=%f", &swing) + sscanf(a[i], "@lights=%d", &lights) + sscanf(a[i], "@calm=%f", &calm) + sscanf(a[i], "@haze=%f,%f", haze, haze + 1) + sscanf(a[i], "@own=%f,%f", g_own, g_own + 1) + sscanf(a[i], "@radius=%f", &radius) + sscanf(a[i], "@lamp=%f", &g_lamp) + sscanf(a[i], "@strength=%f", &strength) > 0) continue;
 		if (!strcmp(a[i], "@vanilla")) vanilla = true; else if (!strcmp(a[i], "@same")) g_same = true; else if (!strcmp(a[i], "@light")) { g_blond = true; kHair[0] = 0.36f; kHair[1] = 0.31f; kHair[2] = 0.24f; } else if (!strcmp(a[i], "@body")) g_scene = 1; else if (!strcmp(a[i], "@ramp")) g_scene = 2; else if (!strcmp(a[i], "@fringe")) g_scene = 3; else if (sscanf(a[i], "@max=%lf,%lf,%lf,%lf,%lf", top, top + 1, top + 2, top + 3, top + 4) > 0) {} else if (!strncmp(a[i], "@out=", 5)) out_name = a[i] + 5; else { std::string q = a[i]; const size_t e = q.find('='); if (e != std::string::npos && a[i][0] != '@') extra.push_back({ q.substr(0, e), q.substr(e + 1) }); }
 	}
 	for (int i = 2; i < argc; ++i) if (!strncmp(a[i], "@own=", 5)) { g_deep = true; if (!strchr(a[i], ',')) g_own[1] = g_own[0]; } g_disc = radius;
@@ -114,7 +115,7 @@ int main(int argc, char **a)
 	if (g_scene == 2) { std::vector<float> fv(W * H); for (int y = 0; y < H; ++y) for (int X = 0; X < W; ++X) fv[y * W + X] = 1 / depth_at(X + 0.5f, y + 0.5f); x->UpdateSubresource(full.t, 0, nullptr, fv.data(), W * 4, 0); run(full, bare, pure.data()); }
 	const std::vector<float> lit_pure = pure; std::vector<float> dark_pure = pure;
 	if (lights >= 0) { std::vector<float> hv = dv; for (float &v : dv) v = 1 / FAR_Z; g_unlit = true; paint(); x->UpdateSubresource(bare.t, 0, nullptr, bv.data(), W * 16, 0); x->UpdateSubresource(dep.t, 0, nullptr, dv.data(), dw * 4, 0); run(dep, bare, dark_pure.data()); pure = dark_pure; x->UpdateSubresource(col.t, 0, nullptr, cv.data(), W * 16, 0); }
-	double fl2 = 0; int fc = 0, jump = 0; std::vector<uint8_t> img(W * H * 6);
+	double fl2 = 0; int fc = 0, jump = 0; std::vector<float> grey; std::vector<uint8_t> img(W * H * 6);
 	struct Reg { const char *n; double e = 0, k = 0, lost = 0, thick = 0, pale = 0, open = 0; } r[3] = { { "light behind" }, { "lamp behind" }, { "dark behind" } };
 	for (int i = 0; i < frames + warm; ++i)
 	{
@@ -129,15 +130,17 @@ int main(int argc, char **a)
 		for (int y = 16; y < H - 16; ++y) for (int X = 16; X < W - 16; ++X)
 		{
 			const int q = y * W + X; double e = 0, w[3], h[3]; const float *pu = &pure[q * 3], tm = (1 - cov[q]) / (1 + fmaxf(pu[0], fmaxf(pu[1], pu[2]))), hm = g_deep ? 1 : 1 / (1 + fmaxf(hc[q * 3], fmaxf(hc[q * 3 + 1], hc[q * 3 + 2])) / fmaxf(cov[q], 0.01f)); float mix[3], hi = 0; for (int j = 0; j < 3; ++j) mix[j] = hc[q * 3 + j] * hm + tm * pu[j], hi = fmaxf(hi, mix[j]); for (int j = 0; j < 3; ++j) { w[j] = srgb(mix[j] / fmaxf(1 - hi, 1e-3f)); h[j] = srgb(res[q * 3 + j]); e = fmax(e, fabs(w[j] - h[j])); img[(y * W * 2 + X) * 3 + 2 - j] = (uint8_t)h[j]; img[(y * W * 2 + W + X) * 3 + 2 - j] = (uint8_t)w[j]; }
+			if (y >= 60 && y < 530 && X >= 100 && X < 900 && fmax(w[0], fmax(w[1], w[2])) < 60) grey.push_back((float)(h[0] + h[1] + h[2] - w[0] - w[1] - w[2]) / 3);
 			float near_hair = g_scene == 2, far_side = g_scene != 1; const int band = g_scene == 1 ? 6 : 2; for (int v = -band; v <= band; ++v) for (int u = -band; u <= band; ++u) near_hair = fmaxf(near_hair, cov[q + v * W + u]), far_side = fmaxf(far_side, 1 - cov[q + v * W + u]); if (near_hair < 0.05f || far_side < 0.05f) continue;
 			const double lit = srgb(pure[q * 3]), sharp = srgb(bv[q * 4]); Reg &g = r[lit < 90 ? 2 : sharp > 150 ? 1 : 0]; g.e += e * e; g.k++; if (lit < 90) continue;
 			const double hair = srgb(kHair[0]); if (cov[q] > 0.95f && (!g_blond || lit > w[0] + 40)) { g.thick++; g.lost += h[0] > (w[0] + lit) / 2; } if (cov[q] < 0.05f && (!g_blond || lit > hair + 40)) { g.open++; g.pale += h[0] < (hair + lit) / 2; }
 		}
 	}
 	for (auto &g : r) printf("%s: off %.1f lost %.1f dark %.1f; ", g.n, sqrt(g.e / fmax(g.k, 1)), 100 * g.lost / fmax(g.thick, 1), 100 * g.pale / fmax(g.open, 1));
-	printf("flicker %.2f, jumping %.2f %%\n", fc ? fl2 / fc : 0, 100. * jump / fmax(fc, 1));
+	double haze_mid = 0, haze_mean = 0; for (float v : grey) haze_mean += fabs(v) / grey.size(); if (!grey.empty()) { std::nth_element(grey.begin(), grey.begin() + grey.size() / 2, grey.end()); haze_mid = grey[grey.size() / 2]; }
+	printf("flicker %.2f, jumping %.2f %%, haze %.1f %.1f\n", fc ? fl2 / fc : 0, 100. * jump / fmax(fc, 1), haze_mid, haze_mean);
 	const double got[5] = { sqrt(r[0].e / fmax(r[0].k, 1)), sqrt(r[1].e / fmax(r[1].k, 1)), sqrt(r[2].e / fmax(r[2].k, 1)), 100 * r[0].lost / fmax(r[0].thick, 1), 100 * r[0].pale / fmax(r[0].open, 1) };
-	bool ok = !fc || fl2 / fc <= calm; if (!ok) printf("FAIL  flicker above %.1f\n", calm); for (int i = 0; i < 5; ++i) ok = ok && got[i] <= top[i]; if (top[0] < 1e8) printf("%s  limits: light %.0f, lamp %.0f, dark %.0f, strands lost %.0f %%, light dark %.0f %%\n", ok ? "ok  " : "FAIL", top[0], top[1], top[2], top[3], top[4]);
+	bool ok = !fc || fl2 / fc <= calm; if (!ok) printf("FAIL  flicker above %.1f\n", calm); if (haze_mid > haze[0] || haze_mean > haze[1]) { ok = false; printf("FAIL  haze above %.1f %.1f\n", haze[0], haze[1]); } for (int i = 0; i < 5; ++i) ok = ok && got[i] <= top[i]; if (top[0] < 1e8) printf("%s  limits: light %.0f, lamp %.0f, dark %.0f, strands lost %.0f %%, light dark %.0f %%\n", ok ? "ok  " : "FAIL", top[0], top[1], top[2], top[3], top[4]);
 	if (out_name) { FILE *o = fopen(out_name, "wb"); fwrite(img.data(), 1, img.size(), o); fclose(o); }
 	return !ok;
 }

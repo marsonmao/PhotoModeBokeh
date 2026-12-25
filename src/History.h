@@ -33,9 +33,9 @@ static void past_frame()
 	MvSettings s; auto cam = g_liveCam; float lens[3];
 	{ std::lock_guard<std::mutex> lk(g_mvMx); s = g_mv; cam = g_liveCam; const DofInfo d = g_dofInfo; FocusOn on; const bool seen = now - cam.at < 500 && cam.fov > 0.5f && cam.fov < 170 && cam.aspect > 0.2f && cam.aspect < 8; lens[0] = seen ? photo_focus(s, d, cam.pos, cam.q, cam.fov, cam.aspect, on) : d.focus; lens[1] = lens_coc(s, d); lens[2] = sharp_zone(s, d); if (!seen) cam.at = 0; }
 	const int calm = past_still(s, cam.at != 0 && !p.again.exchange(false), cam.pos, cam.q, cam.fov, cam.aspect, lens, x, y, now); const bool fits = p.buf.load(std::memory_order_acquire) && p.size.load() >= p.need.load();
-	const bool still = p.ran && fits; g_pastStill = still ? 1.0f : 0.0f; g_pastRoom = fits ? (float)room : 0.0f;
+	const bool still = p.ran && fits && calm > 3; g_pastStill = still ? 1.0f : 0.0f; g_pastRoom = fits ? (float)room : 0.0f;
 	if (still && calm > 10 && !p.saidStill) { p.saidStill = true; logf("hair: the picture is still, frames are averaged"); }
-	if (fits && calm > 2) p.asked = grid;
+	if (fits) p.asked = grid;
 }
 
 static bool past_run(ID3D12GraphicsCommandList *cl, Past::Pass &w, ID3D12PipelineState *back, ID3D12Resource *buf, UINT x, UINT y, UINT z)

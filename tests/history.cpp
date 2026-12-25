@@ -74,11 +74,11 @@ int main(int argc, char **argv)
 	int bad = 0; auto test = [&](bool ok, const char *name) { printf("%s %s\n", ok ? "ok  " : "FAIL", name); bad += !ok; };
 	Set s = make(384, 256, 2); std::vector<float> m;
 	for (int i = 0; i < 2; ++i) { frame(s, &m); test(look(s, m).packed == 0, "before the buffer is there: every frame alone"); }
-	auto again = [&](Set &s, double noise, const char *name) { int alone = 0; for (; alone < 8; ++alone) { frame(s, &m); if (look(s, m).packed > 0) break; } const Look l = say(name, look(s, m)); test(alone >= 2 && alone < 8 && l.packed == 1 && l.noise > 0.8 * noise, name); };
+	auto again = [&](Set &s, double noise, const char *name) { int alone = 0; for (; alone < 8; ++alone) { frame(s, &m); if (look(s, m).packed > 0) break; } const Look l = say(name, look(s, m)); test(alone < 8 && l.packed == 1 && l.noise > 0.8 * noise, name); };
 	auto settle = [&](Set &s, double noise, const char *name) { for (int i = 0; i < 45; ++i) frame(s, &m); const Look l = say(name, look(s, m)); test(l.packed == 1 && l.noise < 0.45 * noise, name); };
 	again(s, 0.1, "the mask reaches the far layer"); const Look one = look(s, m); test(one.edge > 0.9, "every edge is stored");
 	settle(s, one.noise, "a still picture settles"); g_liveCam.pos[0] += 4000; again(s, one.noise, "a camera move starts again");
-	{ double most = 0; for (int i = 0; i < 12; ++i) { g_liveCam.pos[0] += 40; frame(s, &m); most = fmax(most, look(s, m).packed); } test(most == 0, "nothing is stored while the camera moves"); }
+	{ double least = 1e9; bool all = true; for (int i = 0; i < 12; ++i) { g_liveCam.pos[0] += 40; frame(s, &m); const Look l = look(s, m); all = all && l.packed == 1; least = fmin(least, l.noise); } test(all && least > 0.8 * one.noise, "every frame stands alone while the camera moves"); frame(s, &m); frame(s, &m); test(look(s, m).noise > 0.8 * one.noise, "nor does the first still frame count"); }
 	settle(s, one.noise, "it settles again"); g_mv.look[0][0] *= 1.1f; again(s, one.noise, "a slider starts again"); settle(s, one.noise, "it settles with the new look");
 	g_photoAt = GetTickCount64(); frame(s, &m); test(look(s, m).packed == 0, "never in a photo"); g_photoAt = 0; again(s, one.noise, "after a photo it starts again");
 	settle(s, one.noise, "it settles after a photo"); g_enabled = false; frame(s, &m); g_enabled = true; again(s, one.noise, "switched off and on it starts again");
