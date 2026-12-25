@@ -714,14 +714,13 @@ static std::deque<Retired> g_retired;
 
 static void write_status(const std::string &state, const std::string &err = "")
 {
-	static std::string last;
-	if (g_cetDir.empty() || last == state + err) return;
-	FILE *f = _wfopen((g_cetDir + L"status.json").c_str(), L"wb");
-	if (!f) return;
+	if (g_cetDir.empty()) return;
 	std::string e;
 	for (char c : err.substr(0, 300)) { if (c == '"' || c == '\\') e += '\\'; if (c == '\n' || c == '\r') c = ' '; e += c; }
-	fprintf(f, "{\"version\":\"%d.%d.%d\",\"state\":\"%s\",\"error\":\"%s\"}\n", PB_VERSION_MAJOR, PB_VERSION_MINOR, PB_VERSION_PATCH, state.c_str(), e.c_str());
-	fclose(f); last = state + err;
+	char text[1024], old[1024]; const std::wstring path = g_cetDir + L"status.json";
+	const size_t n = snprintf(text, sizeof text, "{\"version\":\"%d.%d.%d\",\"state\":\"%s\",\"error\":\"%s\"}\n", PB_VERSION_MAJOR, PB_VERSION_MINOR, PB_VERSION_PATCH, state.c_str(), e.c_str());
+	if (FILE *f = _wfopen(path.c_str(), L"rb")) { const size_t had = fread(old, 1, sizeof old, f); fclose(f); if (had == n && !memcmp(old, text, n)) return; }
+	if (FILE *f = _wfopen(path.c_str(), L"wb")) { fwrite(text, 1, n, f); fclose(f); }
 }
 
 static int g_shaders = 0;

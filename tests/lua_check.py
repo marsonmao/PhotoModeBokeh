@@ -51,6 +51,7 @@ def do(name, value=True, frames=3):
     act.clear(); act[name] = value; frame()
     for _ in range(frames): frame()
     return saved()
+check(json.loads(files.get("status.json", "{}")).get("state") == "asked", "a new session throws away the state of the last one")
 PRESETS = ["Default", "Subtle", "Portrait", "Night lights", "Cinema"]
 frame(); frame(); check(not seen, "nothing on the screen while the overlay is closed")
 L.execute("events.onOverlayOpen()"); frame(); names = dict(seen); print("      %d controls: %s" % (len(names), ", ".join(n.lstrip("#") for n in names)))
@@ -86,6 +87,7 @@ photo[0] = False; [frame() for _ in range(9)]; a = saved(); [f() for f in hot.va
 for _ in range(50): hot["pb_stronger"]()
 check(saved()["strength"] == 6, "stronger stops at the end"); lines = {}
 for st in ("ready", "building", "off", "closed", "waiting", "no_dof", "unsupported", "error", "stopped", "???"): state["state"] = st; [frame() for _ in range(8)]; lines[st] = texts[0]
+state["state"] = "asked"; [frame() for _ in range(8)]; early = texts[0]; G.now += 30; [frame() for _ in range(8)]; check(early not in (lines["stopped"], lines["ready"]) and texts[0] == lines["stopped"], "no answer from the plugin: the panel says it is not running")
 check(all(lines.values()) and max(map(len, lines.values())) < 46 and lines["???"] == lines["stopped"], "every status has a short text"); state["state"] = "ready"
 rnd = random.Random(7); ok = True; samples = []; choices = list(names)
 for i in range(6000):

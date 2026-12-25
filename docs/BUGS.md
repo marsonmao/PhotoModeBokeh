@@ -8,6 +8,7 @@ check is missing. Anything never looked at in the game is listed too, as `unchec
 |---|---|---|---|---|
 | half-blur | Photo has less blur than the live view: the moving camera is off, but its half-strength look is on | run: random photos | photo-normal, photo-twice | fixed |
 | wrong-hint | Unsupported game version: the panel says "Open Photo Mode" or "Turn on depth of field" inside Photo Mode | run: unknown game version | | fixed |
+| false-ready | Plugin not loaded: the panel still says "Ready", left over from the last session | lua; run: status | plugin-off | fixed |
 | pass-again | The game makes a blur pass again during a photo: its own blur gets the mod's numbers (never seen in the game) | run: random photos, blur pass created again | | fixed |
 | aperture-text | Texts say 1 to 100; without other mods the slider is 1.2 to 16 | lua | texts | fixed |
 | photo-glow | Photos put a haze of light over hair and face that vanilla does not have; gone with Highlight boost 0 | | | open |

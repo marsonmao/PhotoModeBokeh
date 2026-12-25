@@ -22,6 +22,7 @@ local GOOD, BUSY, NOTE = { 0.55, 0.85, 0.55 }, { 1.0, 0.85, 0.35 }, { 1.0, 0.65,
 local STATES = {
     ready       = { "Ready", GOOD },
     building    = { "Getting ready, a few seconds...", BUSY },
+    asked       = { "Waiting for the plugin...", BUSY },
     off         = { "Off: this is the game's own blur", NOTE },
     closed      = { "Open Photo Mode to see changes", NOTE },
     waiting     = { "Open Photo Mode to see changes", NOTE },
@@ -49,7 +50,7 @@ local S = {}
 local overlayOpen = false
 local dirty, lastSave = false, 0
 local before = nil
-local status, lastStatusRead = {}, -10
+local status, lastStatusRead, statusAsked = {}, -10, 0
 local focusView = false
 local photoMode = false
 local lastModeCheck = -10
@@ -108,6 +109,13 @@ local function readStatus()
     local ok, data = pcall(function() return json.decode(f:read("*a")) end)
     f:close()
     if ok and type(data) == "table" then status = data end
+    if status.state == "asked" and os.clock() - statusAsked > 20 then status = { state = "stopped" } end
+end
+
+local function askStatus()
+    local f = io.open("status.json", "w")
+    if f then f:write(json.encode({ state = "asked" })); f:close() end
+    statusAsked = os.clock()
 end
 
 local function presetValue(p, k) if p.v[k] ~= nil then return p.v[k] end return DEFAULTS[k] end
@@ -179,6 +187,7 @@ end
 registerForEvent("onInit", function()
     load()
     save()
+    askStatus()
 
     ObserveAfter("PhotoModePlayerEntityComponent", "SetupInventory", function(component)
         for _, c in ipairs(characters) do if c == component then return end end

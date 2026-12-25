@@ -108,6 +108,10 @@ int main(int argc, char **argv)
 		Settings set; const bool ready = g_mvReady, gate = g_gate, on = g_enabled; const int had = g_shaders; auto now = [&](bool g, bool code, int found) { g_gate = g; g_mvReady = code; g_shaders = found; return std::string(state_text(set)); }; g_enabled = true;
 		CHECK(now(true, false, 4) == "unsupported" && now(true, false, kNumShaders) == "unsupported" && !active() && now(true, true, 4) == "waiting" && now(false, true, 0) == "closed" && now(false, false, 0) == "closed", "unknown game version: the panel says so inside Photo Mode");
 		g_mvReady = ready; g_gate = gate; g_enabled = on; g_shaders = had;
+		wchar_t dir[MAX_PATH]; GetTempPathW(MAX_PATH, dir); const std::wstring keep = g_cetDir; g_cetDir = dir + std::wstring(L"pb_status_") + std::to_wstring(GetCurrentProcessId()) + L"_"; const std::wstring file = g_cetDir + L"status.json";
+		auto put = [&](const char *t) { FILE *f = _wfopen(file.c_str(), L"wb"); fputs(t, f); fclose(f); }; auto has = [&](const char *t) { char b[1024] = {}; FILE *f = _wfopen(file.c_str(), L"rb"); fread(b, 1, sizeof b - 1, f); fclose(f); return strstr(b, t) != nullptr; };
+		write_status("ready"); const bool first = has("\"ready\""); put("{\"state\":\"asked\"}"); write_status("ready"); const bool again = has("\"ready\""); write_status("error", "a \"b\"\nc"); CHECK(first && again && has("a \\\"b\\\" c"), "status: the panel's question is answered even if nothing changed");
+		DeleteFileW(file.c_str()); g_cetDir = keep;
 	}
 	{
 		std::vector<uint8_t> v(0x4000); auto F = [&](int o) { return (float *)&v[o]; }; int *pos = (int *)&v[kOffPos]; const int home[3] = { 1000, 2000, 3000 }; const float q[4] = { 0, 0, 0, 1 };
