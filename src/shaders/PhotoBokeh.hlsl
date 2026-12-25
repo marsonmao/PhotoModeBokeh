@@ -968,9 +968,9 @@ Hair HairMask(Texture2D<float> depth, Texture2D<float4> colour, float2 uv, float
                 const float4 k = saturate(1.0 - dx / 3.0) * saturate(1.0 - dy / 3.0);
                 cover += float3(dot(k, (1.0 - q) * (1.0 - u)), dot(k, (1.0 - q) * u), dot(k, q));
             }
-            cover *= sqrt(max(acc / max(sum, 1e-3), 1e-6));
+            cover *= pow(max(acc / max(sum, 1e-3), 1e-6), past || soft_ ? 0.5 : 0.25);
             h.share = cover / dot(cover, 1.0);
-            if (!past) h.share = Firm(h.share, 0.25, 0.95);
+            if (!past) h.share = Firm(h.share, soft_ ? 0.15 : 0.3, soft_ ? 0.95 : 1.0);
         }
 #endif
     }
@@ -1190,7 +1190,7 @@ void main_prep(uint3 tid : SV_DispatchThreadID, uint3 group : SV_GroupID, uint i
                 d9[k] = BlurD(p_depth.GatherRed(p_pt, (b0 + 1.0 + 2.0 * float2(k % 3 - 1, k / 3 - 1)) / dsz));
                 blurMin = min(blurMin, min(min(d9[k].x, d9[k].y), min(d9[k].z, d9[k].w))); front = min(front, Behind(d9[k])); blurMax = max(blurMax, max(max(d9[k].x, d9[k].y), max(d9[k].z, d9[k].w)));
             }
-            float4 mid = 1.0, open = 0.0; bool on = false;
+            float4 mid = 1.0, open = 0.0; bool on = false, one = false;
             if (abs(blurMin) >= FRONT_FROM || front > 1e5) front = blurMin;
             [branch] if (abs(front) >= FRONT_FROM && front < 0.4 * MaxRadius)
             {
@@ -1207,7 +1207,8 @@ void main_prep(uint3 tid : SV_DispatchThreadID, uint3 group : SV_GroupID, uint i
                     open = known ? saturate(1.0 - mid - float4(had >> 23) / 511.0) : w;
 #else
                     const Hair h = HairMask(p_depth, p_colour, uv, dsz, float3(dot(r, 0.25), dot(g, 0.25), dot(b, 0.25)), false, blurMax, true);
-                    mid = h.share.y; open = h.share.z;
+                    const float4 v = Blur4(z), w = smoothstep(0.35, 0.65, (v - front) / max(blurMax - front, 1e-3)), u = abs(blurMin) >= FRONT_FROM ? 1.0 : smoothstep(0.8 * FRONT_FROM, 1.2 * FRONT_FROM, v);
+                    mid = h.step > 0.0 ? h.share.y : (1.0 - w) * u; open = h.step > 0.0 ? h.share.z : w; one = true;
 #endif
                 }
             }
@@ -1222,7 +1223,7 @@ void main_prep(uint3 tid : SV_DispatchThreadID, uint3 group : SV_GroupID, uint i
                     fore += float4(dot(wa, cr), dot(wa, cg), dot(wa, cb), dot(wa, 1.0)); back += float4(dot(wb, cr), dot(wb, cg), dot(wb, cb), dot(wb, 1.0));
                     seen += w * float2(dot((1.0 - q) * (d9[i] >= least), 0.25), dot(q, 0.25));
                 }
-                const float4 lum = 1.0 / (1.0 + 8.0 * (r * 0.2126 + g * 0.7152 + b * 0.0722)), wa = mid * mid * lerp(lum * lum, 1.0, mid > 0.95), wb = open * open;
+                const float4 lum = 1.0 / (1.0 + 8.0 * (r * 0.2126 + g * 0.7152 + b * 0.0722)), wa = mid * mid * lerp(lum * lum, 1.0, mid > 0.95 && !one), wb = open * open;
                 fore += float4(dot(wa, r), dot(wa, g), dot(wa, b), dot(wa, 1.0)); back += float4(dot(wb, r), dot(wb, g), dot(wb, b), dot(wb, 1.0));
                 seen = 0.1 * seen + float2(dot(mid, 0.25), dot(open, 0.25)); const float s = seen.x / max(seen.x + seen.y, 1e-4), blur = abs(front) / Strength;
                 if (fore.w > 1e-6) nearCol = fore.rgb / fore.w;

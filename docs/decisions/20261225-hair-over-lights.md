@@ -30,9 +30,17 @@ composite decides from one frame.
   hair and lights, in the same frame.
 - 5 % per frame towards the range of this frame's depth, for changes that the colour does not show.
 
-**Cost:** settled blocks are worked out every fifth frame, and the composite saves what prep did. On recorded close-ups at 4K (RX 7900 XTX, whole
-blur, 1.3.1 = 2.0 ms): the same when the picture stands still, 0.2 ms more while it moves. Hair over the whole screen, moving, costs more
-(an earlier draft: 1.7 ms). The one-frame way without the buffer: 0.7 ms more.
+**One frame is what a moving camera shows,** so it has its own rules. A plain blurred disc at a shoulder must not be read as "partly hair" (that
+drew a false hair line into the light), and one bright sample must not light a whole dark disc. The shares get more contrast there, less than
+needed to look perfectly clean: more makes thin dark strands disappear. Slightly blurred hair gets less of it, its blur hides the
+grain. None at all made blurred shoulders flicker more than the game does.
+
+**Cost:** settled blocks are worked out every fifth frame, and the composite saves what prep did. Whole blur at 4K on an RX 7900 XTX, in ms:
+
+| | 1.3.1 | still | pose or hair moves | camera moves (one frame) |
+|---|---|---|---|---|
+| recorded close-ups | 2.0 | 1.9 | 2.2 | 2.6 to 2.7 |
+| hair over the whole screen | 1.9 | 3.0 | 3.7 | 4.1 |
 
 **Rejected**
 
@@ -42,5 +50,6 @@ blur, 1.3.1 = 2.0 ms): the same when the picture stands still, 0.2 ms more while
 - A texture and draw of our own: another pass over the full picture.
 
 **Test:** `tests/strands.sh`, the real shaders against a picture with full coverage, still, swinging, jumping and with lights coming on, and
-with hair that has a blur of its own (`@own`). The rows of dots do not show up there, only in recorded game frames.
+with hair that has a blur of its own (`@own`), light hair (`@light`)
+and lamps as bright as the hair (`@lamp`). The rows of dots do not show up there, only in recorded game frames.
 `tests/history.sh`, the plugin with a small Direct3D 12 frame.

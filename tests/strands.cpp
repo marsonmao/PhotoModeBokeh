@@ -1,12 +1,14 @@
 #include "../src/PhotoBokeh.cpp"
 #include <d3d11.h>
 static const int W = 960, H = 576, S = 5; static const float RL = 57, FOCUS = 1.898f, FAR_Z = 40;
-static const float kHair[3] = { 0.022f, 0.016f, 0.014f };
+static float kHair[3] = { 0.022f, 0.016f, 0.014f }; static float g_lamp = 1; static bool g_blond = false;
 static int g_scene = 0; static bool g_same = false; static int g_frame = 0; static float g_shift = 0; static bool g_unlit = false;
 static void back(float x, float y, float *c)
 {
 	const float t = 1 + 0.35f * sinf(x * 0.05f + 2 * sinf(y * 0.031f)) * sinf(y * 0.043f) + 0.15f * sinf(x * 0.9f) * sinf(y * 0.8f); c[0] = 0.030f * t; c[1] = 0.032f * t; c[2] = 0.040f * t; if (g_same) for (int i = 0; i < 3; ++i) c[i] = kHair[i] * 1.3f * t;
 	if (g_unlit) return;
+	const float base[3] = { c[0], c[1], c[2] };
+	struct Dim { float *c; const float *b; ~Dim() { if (g_lamp != 1 && memcmp(c, b, 12)) for (int i = 0; i < 3; ++i) c[i] *= g_lamp; } } dim = { c, base };
 	if (g_scene == 3) { if (x < 330 + 40 * sinf(y * 0.011f) && fabsf(fmodf(y, 190) - 95) < 80) { c[0] = 9; c[1] = 14; c[2] = 11; } if (hypotf(x - 610, y - 60) < 30) { c[0] = 14; c[1] = 9; c[2] = 12; } return; }
 	if (hypotf(x - 330, y - 200) < 34) { c[0] = 14; c[1] = 9; c[2] = 12; }
 	if (hypotf(x - 640, y - 380) < 12) { c[0] = 30; c[1] = 26; c[2] = 18; }
@@ -34,7 +36,7 @@ static float front(float x, float y, float *c)
 	if (g_scene == 3) { const float t = 1.2f + 0.7f * sinf(x * 0.75f + 5 * sinf(y * 0.013f)); for (int i = 0; i < 3; ++i) c[i] = t * kHair[i]; return fringe(x, y); }
 	if (g_scene == 0) { const float h = strand(x, y); for (int i = 0; i < 3; ++i) c[i] = h * kHair[i]; return h > 0 ? 1.f : 0.f; }
 	const float u = hypotf(x - 420, (y - 190) / 1.25f) - 130, v = 330 + 0.0016f * (x - 420) * (x - 420) + 12 * sinf(x * 0.02f) - y, d = fminf(u, v); if (d > 0) return 0;
-	const float t = (0.45f + 0.35f * sinf(x * 0.021f + 1) * cosf(y * 0.017f)) * (1 + 0.12f * sinf(x * 0.7f) * sinf(y * 0.6f)) + (d > -4 && x > 420 ? 0.9f : 0); c[0] = 0.34f * t; c[1] = 0.21f * t; c[2] = 0.15f * t; return 1;
+	const float t = (0.45f + 0.35f * sinf(x * 0.021f + 1) * cosf(y * 0.017f)) * (1 + 0.12f * sinf(x * 0.7f) * sinf(y * 0.6f)) + (d > -4 && x > 420 ? 0.9f : 0); c[0] = 0.34f * t; c[1] = 0.21f * t; c[2] = 0.15f * t; if (g_blond) for (int i = 0; i < 3; ++i) c[i] = kHair[i] * t / 0.45f; return 1;
 }
 static const float ZONE = 0.166f; static float g_own[2] = { 0, 0 }, g_disc = RL; static bool g_deep = false;
 static float own_blur(float x) { const float t = fmaxf(0, fminf(1, (x - g_shift - 225) / 520)); return g_own[0] + (g_own[1] - g_own[0]) * t; }
@@ -52,8 +54,8 @@ int main(int argc, char **a)
 	int ds = 3, frames = 9, warm = 0, still = 0, move = -1, all = 0, lights = -1; float swing = 0, calm = 1e9f; bool vanilla = false; double top[5] = { 1e9, 1e9, 1e9, 1e9, 1e9 }; float strength = 4, radius = RL; const char *out_name = nullptr; std::vector<std::pair<std::string, std::string>> extra;
 	for (int i = 2; i < argc; ++i)
 	{
-		if (sscanf(a[i], "@ds=%d", &ds) + sscanf(a[i], "@frames=%d", &frames) + sscanf(a[i], "@warm=%d", &warm) + sscanf(a[i], "@still=%d", &still) + sscanf(a[i], "@move=%d", &move) + sscanf(a[i], "@all=%d", &all) + sscanf(a[i], "@swing=%f", &swing) + sscanf(a[i], "@lights=%d", &lights) + sscanf(a[i], "@calm=%f", &calm) + sscanf(a[i], "@own=%f,%f", g_own, g_own + 1) + sscanf(a[i], "@radius=%f", &radius) + sscanf(a[i], "@strength=%f", &strength) > 0) continue;
-		if (!strcmp(a[i], "@vanilla")) vanilla = true; else if (!strcmp(a[i], "@same")) g_same = true; else if (!strcmp(a[i], "@body")) g_scene = 1; else if (!strcmp(a[i], "@ramp")) g_scene = 2; else if (!strcmp(a[i], "@fringe")) g_scene = 3; else if (sscanf(a[i], "@max=%lf,%lf,%lf,%lf,%lf", top, top + 1, top + 2, top + 3, top + 4) > 0) {} else if (!strncmp(a[i], "@out=", 5)) out_name = a[i] + 5; else { std::string q = a[i]; const size_t e = q.find('='); if (e != std::string::npos && a[i][0] != '@') extra.push_back({ q.substr(0, e), q.substr(e + 1) }); }
+		if (sscanf(a[i], "@ds=%d", &ds) + sscanf(a[i], "@frames=%d", &frames) + sscanf(a[i], "@warm=%d", &warm) + sscanf(a[i], "@still=%d", &still) + sscanf(a[i], "@move=%d", &move) + sscanf(a[i], "@all=%d", &all) + sscanf(a[i], "@swing=%f", &swing) + sscanf(a[i], "@lights=%d", &lights) + sscanf(a[i], "@calm=%f", &calm) + sscanf(a[i], "@own=%f,%f", g_own, g_own + 1) + sscanf(a[i], "@radius=%f", &radius) + sscanf(a[i], "@lamp=%f", &g_lamp) + sscanf(a[i], "@strength=%f", &strength) > 0) continue;
+		if (!strcmp(a[i], "@vanilla")) vanilla = true; else if (!strcmp(a[i], "@same")) g_same = true; else if (!strcmp(a[i], "@light")) { g_blond = true; kHair[0] = 0.36f; kHair[1] = 0.31f; kHair[2] = 0.24f; } else if (!strcmp(a[i], "@body")) g_scene = 1; else if (!strcmp(a[i], "@ramp")) g_scene = 2; else if (!strcmp(a[i], "@fringe")) g_scene = 3; else if (sscanf(a[i], "@max=%lf,%lf,%lf,%lf,%lf", top, top + 1, top + 2, top + 3, top + 4) > 0) {} else if (!strncmp(a[i], "@out=", 5)) out_name = a[i] + 5; else { std::string q = a[i]; const size_t e = q.find('='); if (e != std::string::npos && a[i][0] != '@') extra.push_back({ q.substr(0, e), q.substr(e + 1) }); }
 	}
 	for (int i = 2; i < argc; ++i) if (!strncmp(a[i], "@own=", 5)) { g_deep = true; if (!strchr(a[i], ',')) g_own[1] = g_own[0]; } g_disc = radius;
 	auto comp = (PFN_Compile)GetProcAddress(LoadLibraryA("d3dcompiler_47.dll"), "D3DCompile"); auto mk = (PFN_D3D11_CREATE_DEVICE)GetProcAddress(LoadLibraryA("d3d11.dll"), "D3D11CreateDevice");
@@ -129,7 +131,7 @@ int main(int argc, char **a)
 			const int q = y * W + X; double e = 0, w[3], h[3]; const float *pu = &pure[q * 3], tm = (1 - cov[q]) / (1 + fmaxf(pu[0], fmaxf(pu[1], pu[2]))), hm = g_deep ? 1 : 1 / (1 + fmaxf(hc[q * 3], fmaxf(hc[q * 3 + 1], hc[q * 3 + 2])) / fmaxf(cov[q], 0.01f)); float mix[3], hi = 0; for (int j = 0; j < 3; ++j) mix[j] = hc[q * 3 + j] * hm + tm * pu[j], hi = fmaxf(hi, mix[j]); for (int j = 0; j < 3; ++j) { w[j] = srgb(mix[j] / fmaxf(1 - hi, 1e-3f)); h[j] = srgb(res[q * 3 + j]); e = fmax(e, fabs(w[j] - h[j])); img[(y * W * 2 + X) * 3 + 2 - j] = (uint8_t)h[j]; img[(y * W * 2 + W + X) * 3 + 2 - j] = (uint8_t)w[j]; }
 			float near_hair = g_scene == 2, far_side = g_scene != 1; const int band = g_scene == 1 ? 6 : 2; for (int v = -band; v <= band; ++v) for (int u = -band; u <= band; ++u) near_hair = fmaxf(near_hair, cov[q + v * W + u]), far_side = fmaxf(far_side, 1 - cov[q + v * W + u]); if (near_hair < 0.05f || far_side < 0.05f) continue;
 			const double lit = srgb(pure[q * 3]), sharp = srgb(bv[q * 4]); Reg &g = r[lit < 90 ? 2 : sharp > 150 ? 1 : 0]; g.e += e * e; g.k++; if (lit < 90) continue;
-			if (cov[q] > 0.95f) { g.thick++; g.lost += h[0] > (w[0] + lit) / 2; } if (cov[q] < 0.05f) { g.open++; g.pale += h[0] < (srgb(kHair[0]) + lit) / 2; }
+			const double hair = srgb(kHair[0]); if (cov[q] > 0.95f && (!g_blond || lit > w[0] + 40)) { g.thick++; g.lost += h[0] > (w[0] + lit) / 2; } if (cov[q] < 0.05f && (!g_blond || lit > hair + 40)) { g.open++; g.pale += h[0] < (hair + lit) / 2; }
 		}
 	}
 	for (auto &g : r) printf("%s: off %.1f lost %.1f dark %.1f; ", g.n, sqrt(g.e / fmax(g.k, 1)), 100 * g.lost / fmax(g.thick, 1), 100 * g.pale / fmax(g.open, 1));
