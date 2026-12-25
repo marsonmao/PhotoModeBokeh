@@ -22,6 +22,8 @@ check(abs(lb / la - 1) < 0.05 and fb / lb < 1.12, f'photo, light on an object fa
 check(b.min() > a.min() - 3, f'same, behind the object: darkest {b.min():.0f}, live {a.min():.0f}')
 a, b = R('fg_over_live_l'), R('fg_over_l'); m = np.hypot(xx - 560, yy - 380) > 260; e = np.abs(b - a)[m]
 check(np.sqrt((e ** 2).mean()) < 12, f'same, lights behind the object: off by {np.sqrt((e ** 2).mean()):.1f} rms, mean {(b - a)[m].mean():+.1f}')
+a, b = (R(n)[395:425, 255:290].mean() for n in ('fg_below_live', 'fg_below'))
+check(abs(b - a) < 10, f'photo, object just below the blur limit: it hides the lights behind it as in the live view, {b:.0f}, live {a:.0f} (v1.3.1: 203)')
 def weave(n, x0, x1, y0, y1):
     g = R(n)[y0:y1, x0:x1, 1]; q = np.hypot(*np.meshgrid(np.fft.rfftfreq(x1 - x0), np.fft.fftfreq(y1 - y0))) > 1 / 30
     return np.fft.irfft2(np.fft.rfft2(g) * q, g.shape)[15:-15, 15:-15].std()

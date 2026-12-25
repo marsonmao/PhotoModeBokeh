@@ -28,11 +28,16 @@ struct MvSettings
 static std::mutex g_mvMx;
 static MvSettings g_mv;
 static std::atomic<float> g_nearOver{ 0 }; static std::atomic<ULONGLONG> g_nearAt{ 0 };
-constexpr float kNearWider = 0.04f;
+constexpr float kNearWider = 0.04f, kNearFrom = 0.2f, kNearTo = 0.8f, kNearMove = 0.15f;
+static float near_move(float over)
+{
+	const float x = fminf(fmaxf((over - kNearFrom) / (kNearTo - kNearFrom), 0), 1), m = 1 - (1 - kNearMove) * x * x * (3 - 2 * x);
+	return over > 1 ? fminf(m, kNearWider / (over - 1)) : m;
+}
 static void photo_move(MvSettings &s, float over)
 {
 	float *p = s.look[1]; if (s.move == 1) { s.whole[0] = s.gap; s.whole[1] = p[0]; s.whole[2] = p[1]; s.whole[3] = p[13]; }
-	const float g = s.whole[0], m = g > 0.05f && over > 1 + kNearWider ? kNearWider / (over - 1) : 1; const float own = 1 - (1 - g) * m;
+	const float g = s.whole[0], m = g > 0.05f ? near_move(over) : 1; const float own = 1 - (1 - g) * m;
 	s.move = m; s.gap = own; p[0] = g > 0 ? s.whole[1] * own / g : s.whole[1]; p[1] = m < 1 ? s.whole[2] * own : s.whole[2]; p[13] = 1 - m; if (g > 0) p[11] = own;
 }
 static DofInfo g_dofInfo = {};
@@ -332,7 +337,7 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 	if (!g_photoFocus)
 	{
 		const float over = now - g_nearAt.load() < 3000 ? g_nearOver.load() : 0; photo_move(g_mv, over);
-		if (g_mv.move < 1) logf("moving camera: something very near blurs %.1f times over the limit, camera moves %.0f %%", over, g_mv.move * 100);
+		if (g_mv.move < 1) logf("moving camera: something near blurs %.2f of the limit, camera moves %.0f %%", over, g_mv.move * 100);
 	}
 	const LensPoint p = m < kFrames ? lens_point(g_mv, m) : LensPoint{};
 	if (!g_photoFocus)

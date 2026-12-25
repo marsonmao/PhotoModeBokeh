@@ -108,7 +108,7 @@
 #define GAP 0.5
 #endif
 #ifndef UNSEEN
-#define UNSEEN 0.02
+#define UNSEEN 0.25
 #endif
 #ifndef MOVE
 #define MOVE 1.0
@@ -1621,7 +1621,7 @@ float4 main_composite(CompVSOut i) : SV_Target
 #elif PART == 3
     return float4(fg.rgb, 1.0);
 #else
-    return float4(m.x * big, fg.a, Move < 1.0 ? max(farA.a, UNSEEN) : farA.a, 1.0);
+    return float4(m.x * big, fg.a, max(farA.a, UNSEEN * saturate(4.0 - 4.0 * Move)), 1.0);
 #endif
 #endif
     float3 o = lerp(scene, farL, m.x);

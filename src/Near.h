@@ -11,11 +11,11 @@ RWByteAddressBuffer sum : register(u5, space77);
 	if (any(uv >= 1) || look[3].w != 1 || c2.w >= 0) return;
 	const float at = max((depth.Load(int3(uv * d, 0)) * g12[26].x + g12[26].y) * g12[25].x + g12[25].y, 1e-7);
 	const float over = (c1.y * at - 1 - c2.z) * c1.z * c2.y * look[0].x / max(look[0].y, 1);
-	sum.InterlockedAdd(over >= 1 ? min(uint(over * 4), 31) * 4 : 0, 1, was);
+	sum.InterlockedAdd(uint(clamp(over * 8, 0, 63)) * 4, 1, was);
 }
 )";
 
-constexpr UINT kNearSlots = 32, kNearSize = kNearSlots * 4;
+constexpr UINT kNearSlots = 64, kNearSize = kNearSlots * 4;
 constexpr float kNearShare = 0.003f;
 struct Near
 {
@@ -27,7 +27,7 @@ static float near_over(const uint32_t *is, const uint32_t *was)
 {
 	uint32_t all = 0, top = 0; for (UINT i = 0; i < kNearSlots; ++i) all += is[i] - was[i];
 	if (!all) return 0;
-	for (UINT i = kNearSlots; i-- > 4;) if ((top += is[i] - was[i]) > all * kNearShare) return (i + 0.5f) / 4;
+	for (UINT i = kNearSlots; i-- > 1;) if ((top += is[i] - was[i]) > all * kNearShare) return (i + 0.5f) / 8;
 	return 0;
 }
 
