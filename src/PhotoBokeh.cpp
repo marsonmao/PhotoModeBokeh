@@ -707,7 +707,7 @@ static void run_jobs(const std::vector<std::function<void()>> &jobs)
 static ID3DBlob *compile_variant(const std::string &src, const Settings &st, int field, Kind kind, std::string &err, bool vertex = false, int part = 0, bool past = false)
 {
 	auto num = [](int v) { return std::to_string(v); };
-	const std::string pa = num(part), f = num(field), sc = num(st.quality), fi = num(st.smooth && st.debugView != 3), ef = num(st.edgeFix >= 0 ? st.edgeFix : st.cleanEdges), ps = num(st.prepSplit >= 0 ? st.prepSplit : st.cleanEdges), dv = num(st.debugView);
+	const std::string pa = num(part), f = num(field), sc = num(kind == GATHER || kind == FILL ? st.quality : 128), fi = num(st.smooth && st.debugView != 3), ef = num(st.edgeFix >= 0 ? st.edgeFix : st.cleanEdges), ps = num(st.prepSplit >= 0 ? st.prepSplit : st.cleanEdges), dv = num(st.debugView);
 	const D3D_SHADER_MACRO macros[] = {
 		{ "HISTORY", past ? "1" : "0" },
 		{ "PART", pa.c_str() }, { "LIGHT", light_on(st) ? "1" : "0" }, { "POINTS", lens_points(st.mv) == kLens ? "22" : "25" }, { "CELLS", st.cells ? "1" : "0" }, { "LENS_COC", st.lensCoc ? "1" : "0" },

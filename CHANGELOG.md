@@ -14,6 +14,7 @@
 - Texts about the aperture no longer name 1 and 100: the range depends on the player's other mods.
 - Light discs no longer put a haze over hair and faces, in photos and live. The glow around lights now gets about as much light as in the game
   without the mod. The new slider "Dreamy glow" brings the haze back, from 0 (none) to 1 (as in 1.3.1).
+- Fixed: short green flashes in the live view with the upscaler off.
 - Live view with an upscaler: hair in front of bright lights no longer breaks into blocks and holes.
 
 ## 1.3.1

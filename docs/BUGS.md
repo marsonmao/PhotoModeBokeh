@@ -9,19 +9,22 @@ check is missing. Anything never looked at in the game is listed too, as `unchec
 | half-blur | Photo has less blur than the live view: the moving camera is off, but its half-strength look is on | run: random photos | photo-normal, photo-twice | fixed |
 | wrong-hint | Unsupported game version: the panel says "Open Photo Mode" or "Turn on depth of field" inside Photo Mode | run: unknown game version | | fixed |
 | false-ready | Plugin not loaded: the panel still says "Ready", left over from the last session | lua; run: status | plugin-off | fixed |
-| pass-again | The game makes a blur pass again during a photo: its own blur gets the mod's numbers (never seen in the game) | run: random photos, blur pass created again | | fixed |
+| pass-again | The game makes a blur pass again during a photo: its own blur gets the mod's numbers (never seen in the game) | run: frames with the moving camera on the game's own blur | | fixed |
 | aperture-text | Texts say 1 to 100; without other mods the slider is 1.2 to 16 | lua | texts | fixed |
 | wrapped-device | The game crashes on start with ReShade: function of its device called with the real device | wrapped | with-reshade | fixed |
 | foreign-constants | About 1 photo in 20 far too weak: the constants of another pass were taken for the blur's. Live, that pass was changed. Also in 1.3.1 | run: constants of another pass | many-photos | fixed |
 | photo-glow | Photos put a haze of light over hair and face that vanilla does not have; gone with Highlight boost 0. Live too, most without an upscaler | bloom: glow over the person as in the game | glow | fixed |
-| long-session | After a long time in Photo Mode (seen after 19 minutes and 68 photos) the list of the game's command lists is full: photos lose their light average and one was made without the mod, live hair flickers. One failed photo also switched the light average off until the next start | run: 40 minutes in Photo Mode, one photo without the light average | many-photos | fixed |
+| long-session | After a long time in Photo Mode (seen after 19 minutes and 68 photos) the list of the game's command lists is full: photos lose their light average and one was made without the mod, live hair flickers. One failed photo also switched the light average off until the next start | run: minutes in Photo Mode | many-photos | fixed |
 | near-pattern | An object far in front of the focus breaks into patterned discs, different in the photo and live | | | open |
 | hair-light | Live view with an upscaler: thin hair in front of bright lights breaks into blocks and holes (vanilla: fine dots) | strands: hair over lights | live-hair, live-motion | fixed |
-| green-flash | Live view with the upscaler off: short green flashes over the picture, vanilla has none; also in 1.3.1 | | | open |
+| green-flash | Live view with the upscaler off: short green flashes over the picture, vanilla has none; also in 1.3.1. The mod wrote its blur into the lens flare's constants | run: constants of another pass | upscaler-off | fixed |
+| slow-quality | After a change of the quality it took 6 s until live view and photo were ready (1.3.1: 1.5 s); a photo taken at once came without the moving camera. Shaders that don't depend on the quality were compiled again | hlsl: a new quality compiles only the shaders that use it | quality-photo | fixed |
 | hair-squares | Live view with an upscaler, camera moving: tiny square outlines at the thinnest hair tips | | | open |
 | live-sparkle | Live view with path tracing: a one-frame spark flashes as a light disc (1 in 24 frames) | | | open |
 | rim-glint | Tiny glint, about 30 px at 4K, where a rim light meets the edge of a slightly blurred object | | | open |
 | grey-smear | One photo had soft grey smears in the bangs, cause unknown | | | open |
+| two-people | With two characters the autofocus on the eyes takes V, also when the game focuses on the other one; also in 1.3.1 | | | open |
+| gold-sparkle | Photo: golden sparkles on light hair tips that are out of focus, not in the live view; also in 1.3.1 | | | open |
 | people | Other characters and male V: autofocus only tested offline | | | unchecked |
 | close-up | Autofocus very close to the face aimed behind the eyes | run: close-up at 12 cm | close-up | fixed |
 | hotkeys | The three hotkeys: only tested offline | | | unchecked |
@@ -37,6 +40,8 @@ check is missing. Anything never looked at in the game is listed too, as `unchec
 - **many-photos:** 80 Space photos in one Photo Mode visit of at least 25 minutes, two characters known, aperture 4: no "not known", no "older
   than the photo", no "still not ready" in the log; the log never says "game 1.000 m" by itself, every photo as
   strong as the live view.
+- **upscaler-off:** upscaler off, a dark part of the view watched for 90 s with glow at 1: no green flash.
+- **quality-photo:** a quality not used since the start, then Space at once: log says "photo starts, on", waited less than 3 s.
 - **with-reshade:** ReShade installed as `dxgi.dll`: the game starts, the log says "working on the device beneath it", live view and photo
   look the same as without ReShade.
 - **photo-vanilla:** the same place with the mod off. Every preset has to differ clearly from it.
