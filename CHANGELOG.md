@@ -6,6 +6,7 @@
 - Fixed: a saved photo could have about half the blur seen live. It happens when the game renders the photo twice, for example with DLSS
   Ray Reconstruction, and the first round takes more than 3 seconds.
 - Fixed: now and then a photo had far too little blur, because the mod read the numbers of another effect of the game.
+- Fixed: after a long time in Photo Mode, photos could lose part of the mod's look until the next start of the game.
 - The weaker blur that belongs to the moving camera can no longer be used without it, whatever goes wrong during a photo.
 - If the game makes a blur pass again during a photo, its own blur no longer gets the mod's numbers.
 - On a game version the mod does not know, the mod changes nothing and the panel says so. It used to say "Open Photo Mode to see changes",
@@ -13,6 +14,7 @@
 - Texts about the aperture no longer name 1 and 100: the range depends on the player's other mods.
 - Light discs no longer put a haze over hair and faces, in photos and live. The glow around lights now gets about as much light as in the game
   without the mod. The new slider "Dreamy glow" brings the haze back, from 0 (none) to 1 (as in 1.3.1).
+- Fixed: short green flashes in the live view with the upscaler off.
 - Live view with an upscaler: hair in front of bright lights no longer breaks into blocks and holes.
 
 ## 1.3.1

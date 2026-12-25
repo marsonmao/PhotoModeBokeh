@@ -1,4 +1,5 @@
 import ctypes, sys
+from concurrent.futures import ThreadPoolExecutor
 from ctypes import c_void_p, c_char_p, c_size_t, c_uint, POINTER, byref, Structure
 d3dc = ctypes.WinDLL('d3dcompiler_47.dll')
 class MACRO(Structure): _fields_ = [('Name', c_char_p), ('Definition', c_char_p)]
@@ -24,4 +25,17 @@ for entry, prof, extra in [('main_gather','cs_5_1',dict(LOOK,FIELD='1')),('main_
     msg = blob_text(errs.value)
     print(f"{entry:20s} {prof} {extra}: {'OK' if hr == 0 else 'FAIL %08x' % (hr & 0xffffffff)} {msg.strip()[:400]}")
     ok &= hr == 0
+def bytecode(entry, prof, extra, count):
+    m = dict(base, SAMPLE_COUNT=count); m.update(extra)
+    arr = (MACRO * (len(m) + 1))(*[MACRO(k.encode(), v.encode()) for k, v in m.items()], MACRO(None, None))
+    code, errs = c_void_p(), c_void_p(); hr = d3dc.D3DCompile(src, len(src), b'PhotoBokeh.hlsl', arr, None, entry.encode(), prof.encode(), 1 << 15, 0, byref(code), byref(errs))
+    return blob_text(code.value) if hr == 0 else None
+PHOTO = {'LENS_COC': '1', 'CELLS': '1', 'LIGHT': '1'}
+fixed = [('main_prep', 'cs_5_1', {'FIELD': '0', **x}) for x in ({}, {'HISTORY': '1'}, PHOTO)] + [('main_composite', 'ps_5_1', {'FIELD': '0', **x}) for x in ({}, PHOTO, *[{**PHOTO, 'PART': str(i)} for i in (1, 2, 3, 4)])]
+with ThreadPoolExecutor(4) as pool: codes = list(pool.map(lambda j: bytecode(*j[0], j[1]), [(f, c) for f in fixed for c in ('128', '96', '48')]))
+for i, f in enumerate(fixed):
+    same = codes[3 * i] is not None and len(set(codes[3 * i:3 * i + 3])) == 1; ok &= same
+    print(f"{f[0]:20s} {f[2]}: {'OK   the same code at every quality' if same else 'FAIL quality changes this code: the plugin must not reuse it'}")
+cpp = open('src/PhotoBokeh.cpp', encoding='utf-8').read(); once = 'kind == GATHER || kind == FILL ? st.quality : 128' in cpp; ok &= once
+print(f"{'OK  ' if once else 'FAIL'} a new quality compiles only the shaders that use it")
 sys.exit(0 if ok else 1)
