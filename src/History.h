@@ -11,7 +11,7 @@ static Past g_past;
 static thread_local ID3D12Resource *tl_past = nullptr;
 static bool past_wanted() { return g_past.on.load(std::memory_order_relaxed) && !g_past.broken.load(std::memory_order_relaxed) && active(); }
 
-struct PastSeen { int pos[3]; float q[4], fov, aspect, look[13], lens[3]; UINT x, y; };
+struct PastSeen { int pos[3]; float q[4], fov, aspect, look[LOOK_CHOSEN], lens[3]; UINT x, y; };
 static int past_still(const MvSettings &s, bool camera, const int *pos, const float *q, float fov, float aspect, const float *lens, UINT x, UINT y, ULONGLONG now)
 {
 	static PastSeen was = {}; static ULONGLONG at = 0; static int calm = 0;

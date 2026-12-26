@@ -25,7 +25,7 @@ int main(int, char **argv)
 	int bad = 0; auto test = [&](bool ok, const char *n) { printf("%s %s\n", ok ? "ok  " : "FAIL", n); bad += !ok; };
 	write_settings(4); g_worker = std::thread(worker); test(until([] { return g_photoSet.load() && g_canPhoto; }, 30000), "both sets built");
 	auto strength = [] { std::lock_guard<std::mutex> lk(g_mvMx); return g_mv.strength; };
-	auto shader_look = [](int photo) { std::lock_guard<std::mutex> lk(g_mvMx); return g_mv.look[photo][0]; };
+	auto shader_look = [](int photo) { std::lock_guard<std::mutex> lk(g_mvMx); return g_mv.look[photo][LOOK_STRENGTH]; };
 	auto wait_look = [&](float v) { const double t0 = now_ms(); while (shader_look(0) != v && now_ms() - t0 < 3000) Sleep(0); return now_ms() - t0; };
 	ID3D12PipelineState *tw0 = g_slots[0].twin[0], *tw1 = g_slots[0].twin[1]; double worst = 0, sumT = 0;
 	for (int i = 0; i < 40; ++i) { const float v = 1 + 0.125f * (i % 30); write_settings(v); const double l = wait_look(v); worst = l > worst ? l : worst; sumT += l; Sleep(i % 7); }

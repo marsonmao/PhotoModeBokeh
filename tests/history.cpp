@@ -79,7 +79,7 @@ int main(int argc, char **argv)
 	again(s, 0.1, "the mask reaches the far layer"); const Look one = look(s, m); test(one.edge > 0.9, "every edge is stored");
 	settle(s, one.noise, "a still picture settles"); g_liveCam.pos[0] += 4000; again(s, one.noise, "a camera move starts again");
 	{ double least = 1e9; bool all = true; for (int i = 0; i < 12; ++i) { g_liveCam.pos[0] += 40; frame(s, &m); const Look l = look(s, m); all = all && l.packed == 1; least = fmin(least, l.noise); } test(all && least > 0.8 * one.noise, "every frame stands alone while the camera moves"); frame(s, &m); frame(s, &m); test(look(s, m).noise > 0.8 * one.noise, "nor does the first still frame count"); }
-	settle(s, one.noise, "it settles again"); g_mv.look[0][0] *= 1.1f; again(s, one.noise, "a slider starts again"); settle(s, one.noise, "it settles with the new look");
+	settle(s, one.noise, "it settles again"); g_mv.look[0][LOOK_STRENGTH] *= 1.1f; again(s, one.noise, "a slider starts again"); settle(s, one.noise, "it settles with the new look");
 	g_photoAt = GetTickCount64(); frame(s, &m); test(look(s, m).packed == 0, "never in a photo"); g_photoAt = 0; again(s, one.noise, "after a photo it starts again");
 	settle(s, one.noise, "it settles after a photo"); g_enabled = false; frame(s, &m); g_enabled = true; again(s, one.noise, "switched off and on it starts again");
 	Set big = make(640, 384, 2); again(big, one.noise, "a larger picture gets a larger buffer"); settle(big, one.noise, "which settles"); again(s, one.noise, "a smaller picture starts again");

@@ -20,7 +20,7 @@ Each pass gets 256 bytes, of which the game uses 14 floats:
 | 10 | not needed by us | sharp zone, part of the focus distance |
 | 11 | 0 | -1 = live view, -2 - n = photo frame n |
 | 12, 13 | used part of the buffer | same |
-| 16 to 31 | unused | look settings, `g_look`; 31 = 1: valid. Live: 29 = the last hair mask still counts, 30 = pixels in its buffer |
+| 16 to 31 | unused | look settings, `g_look`, in the order of `LOOK_` in `MultiView.h` |
 
 - The limits lie 20 % before and behind the focus (ratio 1.5). They are equal when the autofocus has lost its target.
 - The game writes fresh constants every frame. `parse_dof` rejects changed ones, so they are changed once.
