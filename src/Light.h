@@ -137,7 +137,7 @@ static void STDMETHODCALLTYPE h_CreateRtv(ID3D12Device *d, ID3D12Resource *r, co
 static void copy_rtvs(ID3D12Device *dev, SIZE_T to, SIZE_T from, UINT n)
 {
 	static const UINT step = dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV); std::lock_guard<std::mutex> lk(g_rtvMx);
-	for (UINT i = 0; i < n; ++i) { auto it = g_rtvs.find(from + (SIZE_T)i * step); if (it != g_rtvs.end()) g_rtvs[to + (SIZE_T)i * step] = it->second; }
+	for (UINT i = 0; i < n; ++i) { auto it = g_rtvs.find(from + (SIZE_T)i * step); if (it != g_rtvs.end()) g_rtvs[to + (SIZE_T)i * step] = it->second; else g_rtvs.erase(to + (SIZE_T)i * step); }
 }
 static void (STDMETHODCALLTYPE *o_CopySimple)(ID3D12Device *, UINT, D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_DESCRIPTOR_HEAP_TYPE) = nullptr;
 static void STDMETHODCALLTYPE h_CopySimple(ID3D12Device *d, UINT n, D3D12_CPU_DESCRIPTOR_HANDLE to, D3D12_CPU_DESCRIPTOR_HANDLE from, D3D12_DESCRIPTOR_HEAP_TYPE t)
@@ -159,12 +159,15 @@ static void STDMETHODCALLTYPE h_Copy(ID3D12Device *d, UINT nd, const D3D12_CPU_D
 	}
 	o_Copy(d, nd, to, cd, ns, from, cs, t);
 }
-static thread_local struct { ID3D12GraphicsCommandList *cl; SIZE_T rtv; bool pass, one, hasDs; UINT n; D3D12_CPU_DESCRIPTOR_HANDLE all[8], ds; } tl_rt = {};
+static thread_local struct { ID3D12GraphicsCommandList *cl; SIZE_T rtv; bool pass, one, hasDs; UINT n; D3D12_CPU_DESCRIPTOR_HANDLE all[8], ds; Rtv to; } tl_rt = {};
+static Rtv rtv_at(SIZE_T h) { std::lock_guard<std::mutex> lk(g_rtvMx); auto it = g_rtvs.find(h); return it != g_rtvs.end() ? it->second : Rtv{}; }
+static Rtv target_now() { return tl_rt.to.res ? tl_rt.to : rtv_at(tl_rt.rtv); }
 static void (STDMETHODCALLTYPE *o_SetRts)(ID3D12GraphicsCommandList *, UINT, const D3D12_CPU_DESCRIPTOR_HANDLE *, BOOL, const D3D12_CPU_DESCRIPTOR_HANDLE *) = nullptr;
 static void STDMETHODCALLTYPE h_SetRts(ID3D12GraphicsCommandList *cl, UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE *h, BOOL one, const D3D12_CPU_DESCRIPTOR_HANDLE *ds)
 {
 	tl_rt = { cl, n && h ? h[0].ptr : 0, false, one != FALSE, ds != nullptr, n < 8 ? n : 8 }; if (ds) tl_rt.ds = *ds;
 	if (h) for (UINT i = 0; i < tl_rt.n; ++i) tl_rt.all[i] = h[one ? 0 : i];
+	if (tl_rt.rtv && g_gate) tl_rt.to = rtv_at(tl_rt.rtv);
 	o_SetRts(cl, n, h, one, ds);
 }
 static void (STDMETHODCALLTYPE *o_BeginPass)(ID3D12GraphicsCommandList4 *, UINT, const D3D12_RENDER_PASS_RENDER_TARGET_DESC *, const D3D12_RENDER_PASS_DEPTH_STENCIL_DESC *, D3D12_RENDER_PASS_FLAGS) = nullptr;
@@ -265,11 +268,18 @@ static ID3D12Resource *light_buffer(ID3D12Device *dev, UINT64 size, bool upload)
 	D3D12_RESOURCE_DESC d = {}; d.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; d.Width = size; d.Height = d.DepthOrArraySize = d.MipLevels = 1; d.SampleDesc.Count = 1; d.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR; if (!upload) d.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
 	ID3D12Resource *r = nullptr; dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, upload ? D3D12_RESOURCE_STATE_GENERIC_READ : D3D12_RESOURCE_STATE_COMMON, nullptr, __uuidof(ID3D12Resource), (void **)&r); return r;
 }
+static std::vector<std::pair<ID3D12Resource *, ULONGLONG>> g_lightOld;
+static void light_drop()
+{
+	const ULONGLONG now = GetTickCount64(); const bool wait = now - g_light.used.load() < 2000;
+	for (ID3D12Resource **r : { &g_light.pic, &g_light.sum, &g_light.grid }) { if (*r) { if (wait) g_lightOld.push_back({ *r, now }); else (*r)->Release(); } *r = nullptr; }
+	g_light.picSize = g_light.sumSize = 0; g_light.gridCpu = nullptr;
+}
 static void light_idle()
 {
-	std::lock_guard<std::mutex> lk(g_lightMx); const ULONGLONG u = g_light.used.load(); if (!u || photo_running() || GetTickCount64() - u < 10000) return;
-	for (ID3D12Resource **r : { &g_light.pic, &g_light.sum, &g_light.grid }) { if (*r) (*r)->Release(); *r = nullptr; }
-	g_light.picSize = g_light.sumSize = 0; g_light.gridCpu = nullptr; g_light.used = 0;
+	std::lock_guard<std::mutex> lk(g_lightMx); while (!g_lightOld.empty() && GetTickCount64() - g_lightOld.front().second > 2000) { g_lightOld.front().first->Release(); g_lightOld.erase(g_lightOld.begin()); }
+	const ULONGLONG u = g_light.used.load(); if (!u || photo_running() || GetTickCount64() - u < 10000) return;
+	light_drop(); g_light.used = 0;
 }
 
 constexpr int kGridBytes = 65 * 37 * 4;
@@ -295,7 +305,7 @@ static bool light_draw(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *const
 	auto fail = [&](const char *why) { logf("light: frame %d: %s, photo averaged the old way", n, why); g_lightFail = true; if (++g_lightFails >= 3) g_lightBroken = true; g_lightFrames = 0; return false; };
 	if (tl_rt.cl != cl || !tl_rt.rtv) return fail("no render target seen");
 	if (tl_rt.pass) return fail("inside a render pass");
-	ID3D12Resource *rt = nullptr; { std::lock_guard<std::mutex> l2(g_rtvMx); auto it = g_rtvs.find(tl_rt.rtv); if (it != g_rtvs.end()) rt = it->second.res; }
+	ID3D12Resource *rt = target_now().res;
 	if (!rt) return fail("render target unknown");
 	if (fmt != DXGI_FORMAT_R16G16B16A16_FLOAT && fmt != DXGI_FORMAT_R11G11B10_FLOAT) return fail("other colour format");
 	const D3D12_RESOURCE_DESC d = rt->GetDesc(); if (d.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || d.SampleDesc.Count != 1 || d.MipLevels != 1 || d.DepthOrArraySize != 1) return fail("unexpected render target");
@@ -305,7 +315,7 @@ static bool light_draw(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *const
 	if (g_light.picSize != ps || g_light.sumSize != ss || !g_light.grid)
 	{
 		if (n > 0) return fail("picture size changed");
-		for (ID3D12Resource **r : { &g_light.pic, &g_light.sum, &g_light.grid }) { if (*r) (*r)->Release(); *r = nullptr; }
+		light_drop();
 		g_light.pic = light_buffer(dev, ps, false); g_light.sum = light_buffer(dev, ss, false); g_light.grid = light_buffer(dev, kGridBytes * kFrames, true); g_light.picSize = ps; g_light.sumSize = ss; g_light.filled = false;
 		if (!g_light.pic || !g_light.sum || !g_light.grid || FAILED(g_light.grid->Map(0, nullptr, (void **)&g_light.gridCpu))) { g_light.picSize = 0; return fail("no memory"); }
 	}

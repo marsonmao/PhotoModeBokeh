@@ -16,7 +16,7 @@ check is missing. Anything never looked at in the game is listed too, as `unchec
 | photo-glow | Photos put a haze of light over hair and face that vanilla does not have; gone with Highlight boost 0. Live too, most without an upscaler | bloom: glow over the person as in the game | glow | fixed |
 | long-session | After a long time in Photo Mode (seen after 19 minutes and 68 photos) the list of the game's command lists is full: photos lose their light average and one was made without the mod, live hair flickers. One failed photo also switched the light average off until the next start | run: minutes in Photo Mode | many-photos | fixed |
 | black-photo | A photo more than 10 s after the last one could come out black: the lens weights were not written again when the new memory had the old address. Never seen in the game; also in 1.3.1 | light: the new memory was at the old address | many-photos | fixed |
-| near-pattern | An object far in front of the focus breaks into patterned discs, different in the photo and live | | | open |
+| near-pattern | An object far in front of the focus breaks into patterned discs in the photo, twice as wide as live, and the background shows through it. The photo's camera moved fully where the live blur stops at its limit | foreground: photo, light on an object far over the blur limit | near-photo | fixed |
 | hair-light | Live view with an upscaler: thin hair in front of bright lights breaks into blocks and holes (vanilla: fine dots) | strands: hair over lights | live-hair, live-motion | fixed |
 | green-flash | Live view with the upscaler off: short green flashes over the picture, vanilla has none; also in 1.3.1. The mod wrote its blur into the lens flare's constants | run: constants of another pass | upscaler-off | fixed |
 | slow-quality | After a change of the quality it took 6 s until live view and photo were ready (1.3.1: 1.5 s); a photo taken at once came without the moving camera. Shaders that don't depend on the quality were compiled again | hlsl: a new quality compiles only the shaders that use it | quality-photo | fixed |
@@ -47,6 +47,7 @@ check is missing. Anything never looked at in the game is listed too, as `unchec
   look the same as without ReShade.
 - **photo-vanilla:** the same place with the mod off. Every preset has to differ clearly from it.
 - **close-up:** face at about 20 cm, autofocus on: eyes sharp in the photo. Log: "on an eye".
+- **near-photo:** focus 8 m, V 1 m, 2 m and 3 m from the camera, lights behind: photo and live alike, no petals, no signs through V; V sharp with a wall near the camera: hair edge as without it
 - **live-hair:** thin hair in front of a bright light, upscaler at its lowest quality and off, face close up and full body. Next to vanilla and the
   previous release: not worse than either.
 - **glow:** V in front of neon signs, Portrait and Default, live and photo, next to vanilla: face as in vanilla, no visible haze on the hair, lamps

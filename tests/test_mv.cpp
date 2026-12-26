@@ -82,6 +82,7 @@ int main(int argc, char **argv)
 		CHECK(stub_check(v.data()) == 1 && !memcmp(pos, home, 12), "normal frame: untouched, registers kept");
 		const float R = lens_radius(g_mv, g_dofInfo, 15); printf("      lens radius %.4f m (hand-tuned in the game test: 0.0335)\n", R);
 		CHECK(fabsf(R - 0.0292f) < 0.001f, "lens radius");
+		{ float jump = 0, wide = 0; bool falls = true; for (float o = 0; o < 8; o += 0.01f) { const float m = near_move(o), n = near_move(o + 0.01f); jump = fmaxf(jump, m - n); falls &= n <= m + 1e-6f; if (o > 1) wide = fmaxf(wide, m * (o - 1)); } CHECK(near_move(0.2f) == 1 && falls && jump < 0.03f && wide < 0.041f, "near things slow the camera down without a jump: at most %.3f a step, photo at most %.0f %% wider than live", jump, wide * 100); }
 		double worst = 0, farPx = 0, sx = 0, sy = 0; bool regs = true;
 		for (int i = 0; i < 33; ++i)
 		{

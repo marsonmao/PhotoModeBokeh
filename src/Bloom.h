@@ -157,7 +157,7 @@ static const char *bloom_target(ID3D12GraphicsCommandList *cl, BloomRun &r)
 {
 	if (tl_rt.cl != cl || !tl_rt.rtv) return "no render target seen";
 	if (tl_rt.pass) return "inside a render pass";
-	Rtv v = {}; { std::lock_guard<std::mutex> lk(g_rtvMx); auto it = g_rtvs.find(tl_rt.rtv); if (it != g_rtvs.end()) v = it->second; }
+	const Rtv v = target_now();
 	if (!v.res) return "render target unknown";
 	const D3D12_RESOURCE_DESC d = v.res->GetDesc(); if (d.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || d.SampleDesc.Count != 1 || d.DepthOrArraySize != 1 || v.mip >= d.MipLevels) return "unexpected render target";
 	r = { cl, args_of(cl, false), v.res, v.mip, (UINT)(d.Width >> v.mip), (UINT)(d.Height >> v.mip), 0, v.format != DXGI_FORMAT_UNKNOWN ? v.format : d.Format };
