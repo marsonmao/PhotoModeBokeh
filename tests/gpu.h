@@ -17,8 +17,8 @@ struct Gpu
 		std::string s; FILE *f = fopen(path, "rb"); if (!f) return s; char b[8192]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0) s.append(b, n); fclose(f);
 		for (const char *q : { ", space0", ", space77" }) for (size_t p; (p = s.find(q)) != std::string::npos;) s.erase(p, strlen(q));
 		for (const char *q : { "p_pt, uv)", "p_lin, uv * g_c3.xy)" }) for (size_t p; (p = s.find(std::string(".Sample(") + q)) != std::string::npos;) s.replace(p, 8 + strlen(q), ".SampleLevel(" + std::string(q, strlen(q) - 1) + ", 0)");
-		return s + "\n[numthreads(16,16,1)] void main_comp(uint3 t : SV_DispatchThreadID) { CompVSOut i = (CompVSOut)0; float2 sz; c_scene.GetDimensions(sz.x, sz.y); if (any(t.xy >= uint2(sz))) return; i.pos = float4(float2(t.xy) + 0.5, 0, 1); i.uv = i.pos.xy / sz; p_near[t.xy] = main_composite(i); }\n"
-			"[numthreads(16,16,1)] void main_tile(uint3 t : SV_DispatchThreadID) { float2 m = 0; for (int y = -1; y < 2; ++y) for (int x = -1; x < 2; ++x) m = max(m, g_tileCoc.Load(int3(max(int2(t.xy) + int2(x, y), 0), 0))); p_coc[t.xy] = m; }\n";
+		return "#ifndef TILE\n#define TILE 1\n#endif\n#line 1\n" + s + "\n[numthreads(16,16,1)] void main_comp(uint3 t : SV_DispatchThreadID) { CompVSOut i = (CompVSOut)0; float2 sz; c_scene.GetDimensions(sz.x, sz.y); if (any(t.xy >= uint2(sz))) return; i.pos = float4(float2(t.xy) + 0.5, 0, 1); i.uv = i.pos.xy / sz; p_near[t.xy] = main_composite(i); }\n"
+			"[numthreads(16,16,1)] void main_tile(uint3 t : SV_DispatchThreadID) { float2 m = 0; for (int y = -TILE; y < 2 * TILE; ++y) for (int x = -TILE; x < 2 * TILE; ++x) m = max(m, g_tileCoc.Load(int3(max(int2(t.xy) * TILE + int2(x, y), 0), 0))); p_coc[t.xy] = m; }\n";
 	}
 	ID3D11ComputeShader *shader(const std::string &s, const char *entry, const Defines &v)
 	{
@@ -38,9 +38,9 @@ struct Gpu
 		ID3D11ShaderResourceView *sv[8] = {}, *ns[8] = {}; ID3D11UnorderedAccessView *uv[6] = {}, *nu[6] = {}; for (size_t i = 0; i < in.size(); ++i) sv[i] = in[i].s; for (size_t i = 0; i < out.size(); ++i) uv[i] = out[i].u; uv[5] = past;
 		x->CSSetShader(c, nullptr, 0); x->CSSetUnorderedAccessViews(0, 6, uv, nullptr); x->CSSetShaderResources(0, 8, sv); x->Dispatch((w + 15) / 16, (h + 15) / 16, 1); x->CSSetUnorderedAccessViews(0, 6, nu, nullptr); x->CSSetShaderResources(0, 8, ns);
 	}
-	void read(const Tex &t, std::vector<uint16_t> &to)
+	template <class V> void read(const Tex &t, std::vector<V> &to)
 	{
 		D3D11_TEXTURE2D_DESC td; t.t->GetDesc(&td); if (!back) { D3D11_TEXTURE2D_DESC b = td; b.BindFlags = 0; b.Usage = D3D11_USAGE_STAGING; b.CPUAccessFlags = D3D11_CPU_ACCESS_READ; d->CreateTexture2D(&b, nullptr, &back); }
-		to.resize((size_t)td.Width * td.Height * 4); x->CopyResource(back, t.t); D3D11_MAPPED_SUBRESOURCE mp; x->Map(back, 0, D3D11_MAP_READ, 0, &mp); for (UINT y = 0; y < td.Height; ++y) memcpy(&to[(size_t)y * td.Width * 4], (char *)mp.pData + (size_t)y * mp.RowPitch, td.Width * 8); x->Unmap(back, 0);
+		to.resize((size_t)td.Width * td.Height * 4); x->CopyResource(back, t.t); D3D11_MAPPED_SUBRESOURCE mp; x->Map(back, 0, D3D11_MAP_READ, 0, &mp); for (UINT y = 0; y < td.Height; ++y) memcpy(&to[(size_t)y * td.Width * 4], (char *)mp.pData + (size_t)y * mp.RowPitch, td.Width * 4 * sizeof(V)); x->Unmap(back, 0);
 	}
 };
