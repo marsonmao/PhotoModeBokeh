@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.3
+- The mod now builds its shaders after the game has finished preparing its own, so it no longer slows down that part of the start.
+
 ## 1.3.2
 - New default look, close to a real fast lens: Strength 1.5 and no Highlight boost. Lights keep their colour, a person close to the camera
   stays recognisable, and the photo is closer to the live view. Your saved settings stay as they are: click "Default" to get the new look.
