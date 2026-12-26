@@ -637,7 +637,7 @@ void Gather(uint2 px)
 #endif
     PutImag(px, float4(lone ? 2.0 : 0.0, 0.0, 0.0, wsum / (float)RING_TAPS));
 #else
-    PutImag(px, float4(0.0, 0.0, 0.0, tile));
+    PutImag(px, float4(0.0, 0.0, 0.0, wsum / (float)SAMPLE_COUNT));
 #endif
 #endif
 }
@@ -709,7 +709,7 @@ void Fill(uint2 px)
     return;
 #endif
     float3 col = f_real.SampleLevel(g_smp, uv, 0.0).rgb;
-    float known = 0.0;
+    float known = FILL ? 0.0 : max(f_imag.SampleLevel(g_smp, uv, 0.0).a, 1e-3);
 #if FILL
 #if FAR_OWN && FIELD
     const float tile = f_real.Load(int3(px, 0)).a;

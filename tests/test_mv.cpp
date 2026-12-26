@@ -104,6 +104,12 @@ int main(int argc, char **argv)
 		g_mv.on = false; F(kOffJitter)[0] = F(kOffJitter)[1] = 0; g_liveCam = {}; stub_check(v.data()); CHECK(!memcmp(pos, home, 12) && !photo_running() && g_liveCam.at && !memcmp(g_liveCam.pos, home, 12), "switched off: photo frames untouched, camera known for the focus"); 
 		F(kOffJitter)[0] = -0.8f; F(kOffJitter)[1] = 0.8f; stub_check(v.data()); g_mv.on = true; F(kOffJitter)[0] = F(kOffJitter)[1] = 0; g_dofAt = GetTickCount64(); stub_check(v.data()); CHECK(photo_running() && memcmp(pos, home, 12), "on again right after a photo without it");
 		F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); CHECK(!memcmp(pos, home, 12), "camera restored again");
+		{
+			const uint64_t stamp = g_readStamp; const MvSettings keep = g_mv; g_mv.gap = 0.5f; g_readStamp = file_stamp(g_settingsPath); g_workerOn = g_canPhoto = true; g_photoSet = false; g_nearOver = 0.81f; g_nearAt = g_dofAt = GetTickCount64(); g_runAt = 0;
+			std::thread slow([] { Sleep(3300); g_photoSet = true; }); F(kOffJitter)[0] = F(kOffJitter)[1] = 0; stub_check(v.data()); slow.join();
+			CHECK(photo_running() && g_mv.move < 0.2f, "something near is remembered when a photo waits 3.3 s for its shaders: camera moves %.0f %%", g_mv.move * 100);
+			F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); g_workerOn = g_canPhoto = false; g_readStamp = stamp; g_nearAt = 0; g_nearOver = 0; g_mv = keep;
+		}
 	}
 	{
 		Settings set; const bool ready = g_mvReady, gate = g_gate, on = g_enabled; const int had = g_shaders; auto now = [&](bool g, bool code, int found) { g_gate = g; g_mvReady = code; g_shaders = found; return std::string(state_text(set)); }; g_enabled = true;

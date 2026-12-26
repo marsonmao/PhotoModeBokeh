@@ -290,6 +290,7 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 	if (idle && !active()) return;
 	std::lock_guard<std::mutex> lk(g_mvMx);
 	if (g_dofAt) g_dofAt += waited;
+	if (g_nearAt) g_nearAt += waited;
 	int *pos = reinterpret_cast<int *>(v + kOffPos);
 	if (idle) { store_live_cam(v); return; }
 	float *shift = reinterpret_cast<float *>(v + kOffShift);

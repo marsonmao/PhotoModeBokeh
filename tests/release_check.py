@@ -7,7 +7,7 @@ known = set(re.findall(r"^- \*\*([\w-]+):\*\*", text, re.M)); sha = hashlib.sha2
 tests = "".join(open(f, encoding="utf-8").read() for f in glob.glob("tests/*.cpp") + glob.glob("tests/*.py") + glob.glob("tests/*.sh")); accepted = set(sys.argv[2:]); path = sys.argv[1]; done = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {}
 check(done.get("build") == sha, "in-game results are for this DLL, shader and panel (%s)" % sha)
 for need in ("req-1-same", "req-2-simple", "req-3-lens"):
-    r = done.get(need, {}); check(r.get("pass") is True and bool(r.get("note")) and os.path.exists(r.get("picture", "")), "requirement proven in game: " + need)
+    r = done.get(need, {}); check(r.get("pass") is True and bool(r.get("note")) and os.path.exists(r.get("picture", "")), "requirement seen in game, no worse than the last release: " + need)
 for id, bug, offline, game, status in rows:
     check(status == "fixed" or id in accepted, "%s: %s%s" % (id, status, ", accepted for this release" if status != "fixed" and id in accepted else ""))
     check(offline.split(": ")[-1] in tests if offline else status != "fixed", "%s: offline test %s" % (id, offline or "still missing"))

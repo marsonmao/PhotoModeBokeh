@@ -10,6 +10,8 @@ for name, live, photo in (('dim', 'fg_live', 'fg_light'), ('bright', 'fg_live10'
     check(dc < 4 and dr < 8 and b[c][:, 0].std() < 4, f'{name} light disc: centre off by {dc:.1f} of 255, rim {dr:.1f}, unevenness {b[c][:, 0].std():.1f} (live {a[c][:, 0].std():.1f})')
 a, b = R('fg_live'), R('fg_light'); e = b[60:200, 260:920] - a[60:200, 260:920]
 check(np.sqrt((e ** 2).mean()) < 5 and abs(e.mean()) < 2, f'large lights behind an object: off by {np.sqrt((e ** 2).mean()):.1f} rms (v1.2.5: 11.7), mean {e.mean():+.1f}')
+a, b = R('fg_rough_live'), R('fg_rough'); e = b[10:200] - a[10:200]
+check(np.sqrt((e ** 2).mean()) < 12 and abs(e.mean()) < 3, f'Solid discs off, lights far behind: photo off by {np.sqrt((e ** 2).mean()):.1f} rms, mean {e.mean():+.1f} (v1.3.1: black)')
 a, b = R('fg_near_live')[..., 0], R('fg_near')[..., 0]; la, lb = (np.maximum(q[150:250, 80:180] - 48, 0).sum() for q in (a, b)); f = b[60:120, 170:231].max()
 check(0.8 < lb / la < 1.2 and f < 120, f'just outside the sharp zone: light {100 * lb / la:.0f} % of the live view, one-frame spark at {f:.0f} (base 48)')
 a, b = (R(n)[315:445, 495:625, 0] for n in ('fg_near_live', 'fg_near')); la, lb = (np.maximum(q - 48, 0).sum() for q in (a, b))

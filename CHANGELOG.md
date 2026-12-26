@@ -17,6 +17,7 @@
   without the mod. The new slider "Dreamy glow" brings the haze back, from 0 (none) to 1 (as in 1.3.1).
 - Fixed: photos with something very near the camera and out of focus look like the live view. Its light discs were twice as wide and patterned,
   and the background showed through it. Photos without such a thing are made as before.
+- Fixed: with Solid discs off, the background of a photo came out black when nothing in front was strongly blurred.
 - Fixed: short green flashes in the live view with the upscaler off.
 - Live view with an upscaler: hair in front of bright lights no longer breaks into blocks and holes.
 
