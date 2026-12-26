@@ -15,9 +15,8 @@ every frame. Blurred light was painted over strands between the dots: blocks and
   nearby, in stops, so dark hair and a dark street still differ. Depth is jittered and colour is not, so one sample may be wrong: a perfect
   match counts only up to a limit, and a pixel is not its own neighbour. Otherwise sharp dark dots stay along a shoulder.
 - **Light next to hair** is kept for the blur only if it is clearly brighter than the brightest hair nearby (0.5 to 1.5 stops) and the average
-  agrees, or 4 to 5 stops brighter. Otherwise it is left out and filled from around, never blurred as little as the hair: that
-  drew square outlines. Without this rule light hair spreads as grey haze. After 8 frames the average alone decides, so a lamp as bright
-  as the hair stays whole.
+  agrees, or 4 to 5 stops brighter. Otherwise light hair spreads as grey haze. Left out light is filled from around; blurred as little as
+  hair under 1.5 pixels, it drew square outlines. After 8 frames the average alone decides, so a lamp as bright as the hair stays whole.
 - Hair and light are mixed with the light compressed, as in a photo. Otherwise 5 % of a bright lamp is already white.
 - Photos keep their own mask and are the same as before, bit by bit.
 
