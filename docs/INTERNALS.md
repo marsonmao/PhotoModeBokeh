@@ -42,9 +42,9 @@ Each pass gets 256 bytes, of which the game uses 14 floats:
 - **Hair mask** (`HISTORY`, `History.h`; why: [hair over lights](decisions/20261225-hair-over-lights.md)): one word per colour pixel, packed and read
   only by `HAIR_WORD` and the `HAIR_` names. Edge 0 = no edge here, soft is then the pixel's own blur / 80. The far layer's alpha carries four codes
   (`FarOfCodes`): 0 = no edge, use the pixel's own depth; 1 = stays sharp.
-- **Slightly blurred hair** is in the near layer, only while depth is coarser than colour. The low 5 bits of its CoC are its share, 31 = really in
-  front of the focus. That makes the radius up to 3 % wrong, so radii within 3 % of the largest nearby count as equal (`RadiusOf`), or the near
-  layer never covers fully. Negative near alpha = may not cover sharp pixels.
+- **Slightly blurred hair** is in the near layer, only while depth is coarser than colour. `HairCoc` packs its share into the CoC; `NearCoc` =
+  really in front of the focus. The radius is then up to 3 % wrong, so radii that close to the largest nearby count as equal (`RadiusOf`), or the
+  near layer never covers fully. `HairCover` = may not cover sharp pixels.
 - **Hidden background** under a near object: live, the far layer searches up to 2.2 times the near radius + 3 texels, but not much further than
   the nearest it finds. Anything blurred at most half as much counts, also in front of the focus, or a sign behind it shines onto the person.
   Photos: radius + 3, only behind the focus.
