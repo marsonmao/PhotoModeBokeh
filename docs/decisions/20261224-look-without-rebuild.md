@@ -6,3 +6,4 @@
 
 **Trade-off:** the values travel behind the game's own constants and in five hidden pixels, which is harder to follow than a
 compiled setting. The three compiled ones still take a few seconds the first time.
+A photo in that time may have the quality chosen before: better than a photo without the mod.

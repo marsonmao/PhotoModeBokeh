@@ -41,7 +41,7 @@ static void logf(const char *fmt, ...)
 	va_end(ap);
 }
 
-static std::atomic<bool> g_photoSet{ false };
+static std::atomic<bool> g_photoSet{ false }, g_photoWhole{ false };
 enum Kind { GATHER = 0, FILL = 1, PREP = 2, COMPOSITE = 3 };
 constexpr int kNumTargets = 9;
 constexpr int kNumShaders = 6;
@@ -106,7 +106,7 @@ static void register_pipeline(int t, ID3D12Device *dev, ID3D12PipelineState *pso
 	Slot &s = g_slots[t];
 	pso->AddRef(); rs->AddRef();
 	ID3D12PipelineState *oldOrig = s.orig.exchange(pso);
-	s.builtKey[0].clear(); s.builtKey[1].clear(); g_complete = false; g_photoSet = false;
+	s.builtKey[0].clear(); s.builtKey[1].clear(); g_complete = false; g_photoSet = false; g_photoWhole = false;
 	if (s.rootSig) s.rootSig->Release();
 	s.rootSig = rs; s.nodeMask = nodeMask;
 	if (oldOrig) oldOrig->Release();
@@ -136,7 +136,7 @@ static void register_graphics(int t, ID3D12Device *dev, ID3D12PipelineState *pso
 	Slot &s = g_slots[t];
 	pso->AddRef(); d.pRootSignature->AddRef();
 	ID3D12PipelineState *oldOrig = s.orig.exchange(pso);
-	s.builtKey[0].clear(); s.builtKey[1].clear(); g_complete = false; g_photoSet = false;
+	s.builtKey[0].clear(); s.builtKey[1].clear(); g_complete = false; g_photoSet = false; g_photoWhole = false;
 	if (s.rootSig) s.rootSig->Release();
 	s.rootSig = d.pRootSignature; s.nodeMask = d.NodeMask;
 	s.graphics = true;
@@ -812,7 +812,8 @@ static void worker()
 				d.CS = { blobs[t]->GetBufferPointer(), blobs[t]->GetBufferSize() }; hrs[t] = dev->CreateComputePipelineState(&d, __uuidof(ID3D12PipelineState), (void **)&made[t]); });
 		}
 		run_jobs(jobs);
-		std::lock_guard<std::mutex> lk(g_slotMx); const auto now = std::chrono::steady_clock::now();
+		std::unique_lock<std::mutex> lk(g_slotMx); while (photo_held() && !g_stop) { lk.unlock(); Sleep(20); lk.lock(); }
+		if (v) g_photoWhole = false; const auto now = std::chrono::steady_clock::now();
 		auto put = [&](std::atomic<ID3D12PipelineState *> &at, ID3D12PipelineState *p) { if (ID3D12PipelineState *old = at.exchange(p, std::memory_order_acq_rel)) g_retired.push_back({ old, now }); };
 		for (int t = 0; t < kNumTargets; ++t)
 		{
@@ -837,7 +838,7 @@ static void worker()
 			if (first) ++shaders;
 		}
 		if (v) { bool parts4 = light; for (int t = 0; t < kNumTargets; ++t) if (kTargets[t].kind == COMPOSITE && g_slots[t].orig.load()) for (auto &p : g_slots[t].part) parts4 &= p.load() != nullptr; g_lightReady = parts4 && all; if (light && all && !parts4) g_lightBroken = true; }
-		(v ? g_photoSet : g_complete) = all && shaders == kNumShaders;
+		(v ? g_photoSet : g_complete) = all && shaders == kNumShaders; if (v) g_photoWhole = g_photoSet.load();
 	}
 	g_shaders = shaders;
 	if (!fail && (v || !g_mvReady || !cur.movingCamera)) srcChanged = false;
@@ -881,7 +882,7 @@ static void worker()
 		}
 
 		g_canPhoto = g_mvReady && cur.movingCamera && g_enabled && g_gate && !g_incompatible && g_shaders == kNumShaders && !(failed && !changed);
-		if (changed && (!haveBuilt || !same_shader_settings(cur, built) || photoKey != photo_key(cur))) g_photoSet = false;
+		if (changed && (!haveBuilt || !same_shader_settings(cur, built) || photoKey != photo_key(cur))) photo_unset();
 		g_readStamp = (uint64_t)lastSettings.dwHighDateTime << 32 | lastSettings.dwLowDateTime;
 		const uint32_t gen = g_rebuildGen.load();
 		ID3D12Device *dev = g_device.load();
@@ -892,7 +893,7 @@ static void worker()
 		}
 		if (dev && !src.empty() && g_compile && (gen != builtGen || !haveBuilt || !same_shader_settings(cur, built)))
 		{
-			g_photoSet = false; photoBuilt = false; lastLiveBuild = std::chrono::steady_clock::now();
+			photo_unset(); photoBuilt = false; lastLiveBuild = std::chrono::steady_clock::now();
 			if (g_gate) write_status("building");
 			build(dev, cur, 0);
 			built = cur; haveBuilt = true; builtGen = gen;
@@ -900,7 +901,7 @@ static void worker()
 		else if (dev && haveBuilt && g_complete && g_mvReady && cur.movingCamera && !photo_running() && (!photoBuilt || photoKey != photo_key(cur)) &&
 			(g_photoWait || std::chrono::steady_clock::now() - lastLiveBuild > std::chrono::milliseconds(400)))
 		{
-			g_photoSet = false;
+			photo_unset();
 			build(dev, photo_settings(cur), 1);
 			photoBuilt = true; photoKey = photo_key(cur);
 			if (gen != g_rebuildGen.load()) photoBuilt = false;

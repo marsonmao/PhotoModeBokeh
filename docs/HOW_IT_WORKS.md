@@ -8,7 +8,8 @@ Mode's blur runs. Nothing on disk is changed. If a hash is not found (another ga
 shape ...) is not compiled into the shader: the plugin writes it behind the game's own constants of the first and last pass (`set_look`),
 and the first pass hands it to the passes in between in five hidden pixels. So a change shows in the next frame, and a photo right
 after it does not wait. Quality, Clean edges and Solid discs do need other shaders: they are compiled with the system's
-`d3dcompiler_47.dll` and kept. A photo waits for them (6 s at most, `photo_wait` in `src/MultiView.h`). Settings stay as they are
+`d3dcompiler_47.dll` and kept. A photo waits for them (6 s at most, `photo_wait` in `src/MultiView.h`), then
+it takes the shaders of the choice before; new ones are put in after the photo. Settings stay as they are
 while a photo is taken. The plugin reports its state in `status.json` for the panel.
 
 **Lens.** Focus distance and aperture are read from the constants the game passes to its blur, and replaced by one lens

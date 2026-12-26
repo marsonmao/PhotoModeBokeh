@@ -20,7 +20,7 @@ check is missing. Anything never looked at in the game is listed too, as `unchec
 | hair-light | Live view with an upscaler: thin hair in front of bright lights breaks into blocks and holes (vanilla: fine dots) | strands: hair over lights | live-hair, live-motion | fixed |
 | green-flash | Live view with the upscaler off: short green flashes over the picture, vanilla has none; also in 1.3.1. The mod wrote its blur into the lens flare's constants | run: constants of another pass | upscaler-off | fixed |
 | slow-quality | After a change of the quality it took 6 s until live view and photo were ready (1.3.1: 1.5 s); a photo taken at once came without the moving camera. Shaders that don't depend on the quality were compiled again | hlsl: a new quality compiles only the shaders that use it | quality-photo | fixed |
-| first-quality | The first time a quality is chosen after an install, the graphics driver needs about 12 s for the photo's shaders. A photo taken in that time gives up waiting after 6 s and comes out without the mod | | | open |
+| first-quality | The first time a quality is chosen after an install, the graphics driver needs up to 13 s for the photo's shaders (1.3.1: up to 5.6 s). A photo waits 6 s, then came out without the mod | wait: shaders not ready in time: the photo takes the set before | first-quality | fixed |
 | hair-squares | Live view with an upscaler, camera moving: tiny square outlines at the thinnest hair tips | | | open |
 | live-sparkle | Live view with path tracing: a one-frame spark flashes as a light disc (1 in 24 frames) | | | open |
 | rim-glint | Tiny glint, about 30 px at 4K, where a rim light meets the edge of a slightly blurred object | | | open |
@@ -44,6 +44,8 @@ check is missing. Anything never looked at in the game is listed too, as `unchec
   strong as the live view.
 - **upscaler-off:** upscaler off, a dark part of the view watched for 90 s with glow at 1: no green flash.
 - **quality-photo:** a quality not used since the start, then Space at once: log says "photo starts, on", waited less than 3 s.
+- **first-quality:** a shader file the driver has never seen (one constant changed a little), a quality not used before, then Space at once: log says "the set
+  before is used" and "photo starts, on"; the photo looks like the live view, the next one has the new quality.
 - **with-reshade:** ReShade installed as `dxgi.dll`: the game starts, the log says "working on the device beneath it", live view and photo
   look the same as without ReShade.
 - **photo-vanilla:** the same place with the mod off. Every preset has to differ clearly from it.
