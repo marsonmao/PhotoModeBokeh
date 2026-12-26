@@ -1373,7 +1373,7 @@ void PrepLive(uint2 tid, float2 uv, float2 st, float2 dsz, float2 fsz)
                 sure = smoothstep(0.6, 0.9, acc.x / acc.y) * smoothstep(0.6, 0.98, dot(keep, 0.25)) * smoothstep(2.0, 5.0, (own - nearest) * Strength);
             }
             const float e = saturate((own - nearest) * Strength - 1.0) * (1.0 - smoothstep(0.35, 0.7, nearest / max(own, 1e-4)));
-            farA = max(lerp(own * open * (1.0 - e), lerp(own, nearest, e), smoothstep(1.0, 3.0, nearest * Strength)), own * sure);
+            farA = own * max((1.0 - e) * lerp(open, 1.0, smoothstep(1.0, 3.0, nearest * Strength)), sure);
         }
     }
     [branch] if (farA <= 0.0 && farMax > 0.0 && room && all(HairSize() == full))
