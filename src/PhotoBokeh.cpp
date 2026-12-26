@@ -686,6 +686,7 @@ static bool same_shader_settings(const Settings &a, const Settings &b)
 {
 	return a.quality == b.quality && a.smooth == b.smooth && a.cleanEdges == b.cleanEdges && a.debugView == b.debugView && a.edgeFix == b.edgeFix && a.prepSplit == b.prepSplit;
 }
+static bool hair_memory(const Settings &s) { return s.smooth && s.debugView == 0 && (s.edgeFix >= 0 ? s.edgeFix : s.cleanEdges); }
 
 static Settings photo_settings(Settings s) { s.cells = cells_on(s.mv); s.lensCoc = true; return s; }
 
@@ -893,7 +894,7 @@ static void worker()
 		}
 		if (dev && !src.empty() && g_compile && (gen != builtGen || !haveBuilt || !same_shader_settings(cur, built)))
 		{
-			photo_unset(); photoBuilt = false; lastLiveBuild = std::chrono::steady_clock::now();
+			photo_unset(); g_past.on = photoBuilt = false; lastLiveBuild = std::chrono::steady_clock::now();
 			if (g_gate) write_status("building");
 			build(dev, cur, 0);
 			built = cur; haveBuilt = true; builtGen = gen;
@@ -912,7 +913,7 @@ static void worker()
 		light_idle(); bloom_idle();
 		if (dev && g_compile && g_complete) { meter_build(dev, g_compile); bloom_build(dev, g_compile); }
 		if (dev && g_compile && g_complete && haveBuilt && !failed && (g_photoSet || !g_mvReady || !cur.movingCamera))
-			past_build(dev, cur.hair && g_mvReady && g_gate && built.debugView == 0 && (built.edgeFix >= 0 ? built.edgeFix : built.cleanEdges), shader_key(built) + std::to_string(pastGen),
+			past_build(dev, cur.hair && g_mvReady && g_gate && hair_memory(built), shader_key(built) + std::to_string(pastGen),
 				[&](int field, Kind kind, std::string &e) { return compile_variant(src, built, field, kind, e, false, 0, true); }, [&](IUnknown *o) { if (o) g_retired.push_back({ o, now }); });
 		if (dev && g_compile && g_complete) near_build(dev, g_mvReady && g_gate && cur.movingCamera, g_compile);
 		g_noteArgs = meter_wanted() || past_wanted() || g_nearPass.ready;

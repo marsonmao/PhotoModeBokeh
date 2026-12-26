@@ -22,7 +22,9 @@ check is missing. Anything never looked at in the game is listed too, as `unchec
 | slow-quality | After a change of the quality it took 6 s until live view and photo were ready (1.3.1: 1.5 s); a photo taken at once came without the moving camera. Shaders that don't depend on the quality were compiled again | hlsl: a new quality compiles only the shaders that use it | quality-photo | fixed |
 | first-quality | The first time a quality is chosen after an install, the graphics driver needs up to 13 s for the photo's shaders (1.3.1: up to 5.6 s). A photo waits 6 s, then came out without the mod | wait: shaders not ready in time: the photo takes the set before | first-quality | fixed |
 | solid-off-black | Solid discs off and nothing strongly blurred in front: the photo's far background is black, live is fine; also in 1.3.1. The far layer said "nothing known here" everywhere, so the light average left it out | foreground: Solid discs off, lights far behind | solid-off | fixed |
-| near-after-wait | A photo that waits more than 3 s for its shaders forgets that something is near: its camera moves fully and the patterned discs are back (never released) | run: something near is remembered when a photo waits | near-after-wait | fixed |
+| solid-off-live | Solid discs off, upscaler on: near objects stay sharp in the live view, with small holes. The hair memory stored "sharp" for them and the last pass left the near layer out (never released) | history: Solid discs off: nothing is stored | solid-off | fixed |
+| mixed-shaders | After a change of Quality, Clean edges or Solid discs the live view used the old hair passes with the new ones until the photo's shaders were ready, up to 23 s (never released) | wait: the old hair passes are off until the new ones fit | quality-photo | fixed |
+| near-after-wait | A photo that waits more than 3 s for its shaders forgets that something is near, the same when the game renders the photo twice: its camera moves fully and the patterned discs are back (never released) | run: something near is remembered when a photo waits | near-after-wait | fixed |
 | hair-squares | Live view with an upscaler, camera moving: tiny square outlines at the thinnest hair tips | | | open |
 | live-sparkle | Live view with path tracing: a one-frame spark flashes as a light disc (1 in 24 frames) | | | open |
 | rim-glint | Tiny glint, about 30 px at 4K, where a rim light meets the edge of a slightly blurred object | | | open |
@@ -48,7 +50,7 @@ check is missing. Anything never looked at in the game is listed too, as `unchec
 - **quality-photo:** a quality not used since the start, then Space at once: log says "photo starts, on", waited less than 3 s.
 - **first-quality:** a shader file the driver has never seen (one constant changed a little), a quality not used before, then Space at once: log says "the set
   before is used" and "photo starts, on"; the photo looks like the live view, the next one has the new quality.
-- **solid-off:** Solid discs off, V in focus, nothing near: live view and photo have the same background, twice; the same with V blurred in front.
+- **solid-off:** Solid discs off, V in focus, nothing near: live view and photo have the same background, twice; the same with V blurred in front, upscaler on: V as blurred live as in the photo.
 - **near-after-wait:** V blurred at about 1 m, a quality never used before, Space at once: the log says "waited" more than 3000 ms and "something near";
   no patterned discs.
 - **with-reshade:** ReShade installed as `dxgi.dll`: the game starts, the log says "working on the device beneath it", live view and photo

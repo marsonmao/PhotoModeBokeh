@@ -29,7 +29,7 @@ Each pass gets 256 bytes, of which the game uses 14 floats:
   Later, floats 2 and 3 must be 0: the lens flare and the glow have a second texel size there. Its block of ones made photos weak, and our lens
   in it gave green flashes, most without an upscaler.
 - The buffers are found by their mapped address. An object attached to each buffer removes the entry when the game frees it.
-- Look settings reach only the first and last pass. The passes in between read them from 5 texels of the layers, divided by 1024 and with
+- Look settings reach only the first and last pass. The passes in between read them from 6 texels of the layers, divided by 1024 and with
   alpha -1, so that they never count as a colour.
 
 ## Passes

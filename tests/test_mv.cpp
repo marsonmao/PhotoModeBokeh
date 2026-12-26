@@ -104,10 +104,11 @@ int main(int argc, char **argv)
 		g_mv.on = false; F(kOffJitter)[0] = F(kOffJitter)[1] = 0; g_liveCam = {}; stub_check(v.data()); CHECK(!memcmp(pos, home, 12) && !photo_running() && g_liveCam.at && !memcmp(g_liveCam.pos, home, 12), "switched off: photo frames untouched, camera known for the focus"); 
 		F(kOffJitter)[0] = -0.8f; F(kOffJitter)[1] = 0.8f; stub_check(v.data()); g_mv.on = true; F(kOffJitter)[0] = F(kOffJitter)[1] = 0; g_dofAt = GetTickCount64(); stub_check(v.data()); CHECK(photo_running() && memcmp(pos, home, 12), "on again right after a photo without it");
 		F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); CHECK(!memcmp(pos, home, 12), "camera restored again");
+		for (const bool during : { false, true })
 		{
 			const uint64_t stamp = g_readStamp; const MvSettings keep = g_mv; g_mv.gap = 0.5f; g_readStamp = file_stamp(g_settingsPath); g_workerOn = g_canPhoto = true; g_photoSet = false; g_nearOver = 0.81f; g_nearAt = g_dofAt = GetTickCount64(); g_runAt = 0;
-			std::thread slow([] { Sleep(3300); g_photoSet = true; }); F(kOffJitter)[0] = F(kOffJitter)[1] = 0; stub_check(v.data()); slow.join();
-			CHECK(photo_running() && g_mv.move < 0.2f, "something near is remembered when a photo waits 3.3 s for its shaders: camera moves %.0f %%", g_mv.move * 100);
+			std::thread slow([&] { Sleep(3300); if (during) { std::lock_guard<std::mutex> lk(g_mvMx); g_nearAt = g_dofAt = GetTickCount64(); } g_photoSet = true; }); F(kOffJitter)[0] = F(kOffJitter)[1] = 0; stub_check(v.data()); slow.join();
+			CHECK(photo_running() && g_mv.move < 0.2f, "something near is remembered when a photo waits 3.3 s for its shaders%s: camera moves %.0f %%", during ? ", measured again meanwhile" : "", g_mv.move * 100);
 			F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); g_workerOn = g_canPhoto = false; g_readStamp = stamp; g_nearAt = 0; g_nearOver = 0; g_mv = keep;
 		}
 	}
@@ -143,11 +144,12 @@ int main(int argc, char **argv)
 		for (auto &t : twice)
 		{
 			auto sample = [&](int n) { F(kOffJitter)[0] = -0.2f * (n % 5); F(kOffJitter)[1] = 0.2f * (n / 5); stub_check(v.data()); return hypotf((pos[0] - home[0]) / 131072.f, (pos[2] - home[2]) / 131072.f); };
-			g_mv.on = true; memcpy(pos, home, 12); F(kOffShift)[0] = F(kOffShift)[1] = 0; F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); g_dofAt = GetTickCount64();
+			g_mv.on = true; memcpy(pos, home, 12); F(kOffShift)[0] = F(kOffShift)[1] = 0; F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); g_nearOver = 0.81f; g_nearAt = g_dofAt = GetTickCount64();
 			for (int i = 0; i < 33; ++i) sample(i < 8 ? 0 : i - 8);
-			const bool gaveUp = !g_lit; { g_dofAt -= t.took; g_runAt -= 100; } g_mv.on = t.still; g_lightFrames = 0;
+			const bool gaveUp = !g_lit; const float slowed = g_mv.move; { g_nearAt -= t.took; g_dofAt -= t.took; g_runAt -= 100; } g_mv.on = t.still; g_lightFrames = 0;
 			int moved = 0; for (int n = 0; n < 25; ++n) { moved += sample(n) > 0.001f; g_lightFrames = n + 1; }
-			const bool twin = photo_twin(), lit = g_lit; F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data());
+			if (t.still) CHECK(slowed < 0.2f && g_mv.move == slowed, "photo rendered twice, %s: something near slows the camera down in both, %.0f and %.0f %%", t.what, slowed * 100, g_mv.move * 100);
+			g_nearAt = 0; const bool twin = photo_twin(), lit = g_lit; F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data());
 			CHECK(gaveUp && (t.still ? moved > 15 && twin && lit : !moved && !twin) && !memcmp(pos, home, 12) && !photo_running(), "photo rendered twice (ray reconstruction), %s: %d lens points moved, photo look %d, light %d", t.what, moved, twin, lit);
 		}
 		{

@@ -40,7 +40,7 @@ int main(int argc, char **argv)
 		D3D12_TEXTURE_COPY_LOCATION a = {}, b = {}; a.pResource = s.col; a.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; b.pResource = s.up; b.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT; b.PlacedFootprint.Footprint = { F4, (UINT)w, (UINT)h, 1, cp }; cl->CopyTextureRegion(&a, 0, 0, 0, &b, nullptr); turn(s.col, DST, SRV); turn(s.dep, DST, SRV); run(); return s; };
 	int count = 0; ULONGLONG shift = 0; (void)shift;
 	auto frame = [&](Set &s, std::vector<float> *mask, bool fresh = true) {
-		past_build(d, true, "k", [&](int field, Kind kind, std::string &e) { return compile_variant(src, st, field, kind, e, false, 0, true); }, [&](IUnknown *o) { (void)o; });
+		past_build(d, hair_memory(st), "k", [&](int field, Kind kind, std::string &e) { return compile_variant(src, st, field, kind, e, false, 0, true); }, [&](IUnknown *o) { (void)o; });
 		g_noteArgs = past_wanted(); if (fresh) run(); g_liveCam.at = GetTickCount64(); ++count;
 		{ float c[14] = { 2.f / s.w, 2.f / s.h, 0, 0, 1 / 1.9f, 1.9f, 0.4f, 1.9f * 1.05f, 1.6f, 8.64f, 0, 0, 1, 1 }; c[4] = fmaxf(1 / c[5], c[6]); float *m; cb->Map(0, nullptr, (void **)&m); memset(m, 0, 256); memcpy(m, c, sizeof c); }
 		const D3D12_CPU_DESCRIPTOR_HANDLE c0 = s.heap->GetCPUDescriptorHandleForHeapStart(); auto at = [&](int i) { return D3D12_CPU_DESCRIPTOR_HANDLE{ c0.ptr + i * step }; }; const D3D12_CONSTANT_BUFFER_VIEW_DESC cv = { cb->GetGPUVirtualAddress(), 256 };
@@ -83,6 +83,7 @@ int main(int argc, char **argv)
 	g_photoAt = GetTickCount64(); frame(s, &m); test(look(s, m).packed == 0, "never in a photo"); g_photoAt = 0; again(s, one.noise, "after a photo it starts again");
 	settle(s, one.noise, "it settles after a photo"); g_enabled = false; frame(s, &m); g_enabled = true; again(s, one.noise, "switched off and on it starts again");
 	Set big = make(640, 384, 2); again(big, one.noise, "a larger picture gets a larger buffer"); settle(big, one.noise, "which settles"); again(s, one.noise, "a smaller picture starts again");
+	{ st.smooth = false; bool none = true; for (int i = 0; i < 8; ++i) { frame(s, &m); none = none && (i < 2 || look(s, m).packed == 0); } test(none, "Solid discs off: nothing is stored, the final pass would leave out the near layer"); st.smooth = true; again(s, one.noise, "Solid discs on again"); }
 	Set crisp = make(384, 256, 1); { double most = 0; for (int i = 0; i < 8; ++i) { frame(crisp, &m); most = fmax(most, look(crisp, m).packed); } test(most == 0, "without an upscaler nothing is stored"); }
 	{ Set s = make(384, 256, 2); frame(s, &m); const Look l = say("back", look(s, m)); test(l.packed == 1 && l.noise > 0.8 * one.noise, "back with an upscaler it starts again"); }
 	{ ID3D12RootSignature *odd = signature(false); ID3D12PipelineState *o0 = pipeline(0, PREP, odd); auto *was = g_slots[4].orig.load(); g_slots[4].orig = o0; ID3D12PipelineState *keep = orig[0]; orig[0] = o0; g_slots[4].rootSig = odd; g_slots[4].twin[0] = pipeline(0, PREP, odd); frame(s, &m); frame(s, &m); test(g_past.broken && look(s, m).packed == 0, "an unknown root signature: every frame alone"); orig[0] = keep; g_slots[4].orig = was; }

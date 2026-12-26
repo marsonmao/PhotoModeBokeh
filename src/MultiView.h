@@ -27,7 +27,7 @@ struct MvSettings
 };
 static std::mutex g_mvMx;
 static MvSettings g_mv;
-static std::atomic<float> g_nearOver{ 0 }; static std::atomic<ULONGLONG> g_nearAt{ 0 };
+static float g_photoOver = 0; static std::atomic<float> g_nearOver{ 0 }; static std::atomic<ULONGLONG> g_nearAt{ 0 };
 constexpr float kNearWider = 0.04f, kNearFrom = 0.2f, kNearTo = 0.8f, kNearMove = 0.15f;
 static float near_move(float over)
 {
@@ -289,8 +289,8 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 	if (n >= 0) g_photoSeen = GetTickCount64();
 	if (idle && !active()) return;
 	std::lock_guard<std::mutex> lk(g_mvMx);
-	if (g_dofAt) g_dofAt += waited;
-	if (g_nearAt) g_nearAt += waited;
+	const ULONGLONG now = GetTickCount64(); auto later = [&](ULONGLONG at) { return at && now - at > waited ? at + waited : at ? now : 0; };
+	if (waited) { g_dofAt = later(g_dofAt); g_nearAt = later(g_nearAt); }
 	int *pos = reinterpret_cast<int *>(v + kOffPos);
 	if (idle) { store_live_cam(v); return; }
 	float *shift = reinterpret_cast<float *>(v + kOffShift);
@@ -302,7 +302,6 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 		if (!memcmp(shift, s->lastShift, 8)) memcpy(shift, s->orgShift, 8);
 		if (!memcmp(jit, s->lastJit, 8)) { memcpy(jit, s->orgJit, 8); n = photo_sample(jit[0], jit[1]); }
 	}
-	const ULONGLONG now = GetTickCount64();
 	if (n < 0)
 	{
 		if (s) s->view = nullptr;
@@ -326,6 +325,7 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 		g_photoFocus = 0; g_frames.num = g_frames.passes = 0; g_frames.at = 0; g_frames.log[0] = 0;
 		const bool secondPass = newPhoto && g_run, fresh = g_dofAt && (secondPass || now - g_dofAt < 3000);
 		g_run = g_mv.on && active() && g_photoSet.load(std::memory_order_acquire) && fresh;
+		if (!secondPass) g_photoOver = now - g_nearAt < 3000 ? g_nearOver.load() : 0;
 		if (!g_run) { g_photoAt = 0; photo_step(0); }
 		if (g_mv.on) logf("moving camera: photo starts%s, %s (mod active %d, photo shaders %d, focus known %d)", secondPass ? " again (second pass)" : "", g_run ? "on" : "off", (int)active(), (int)g_photoSet.load(), (int)fresh);
 	}
@@ -347,8 +347,8 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 	memcpy(s->lastJit, jit, 8);
 	if (!g_photoFocus)
 	{
-		const float over = now - g_nearAt.load() < 3000 ? g_nearOver.load() : 0; photo_move(g_mv, over);
-		if (g_mv.move < 1) logf("moving camera: something near blurs %.2f of the limit, camera moves %.0f %%", over, g_mv.move * 100);
+		photo_move(g_mv, g_photoOver);
+		if (g_mv.move < 1) logf("moving camera: something near blurs %.2f of the limit, camera moves %.0f %%", g_photoOver, g_mv.move * 100);
 	}
 	const LensPoint p = m < kFrames ? lens_point(g_mv, m) : LensPoint{};
 	if (!g_photoFocus)

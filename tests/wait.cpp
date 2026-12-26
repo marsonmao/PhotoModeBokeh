@@ -1,6 +1,6 @@
 #include "../src/PhotoBokeh.cpp"
 #include <dxgi1_4.h>
-static std::atomic<int> g_slow{ 0 }; static ID3D12PipelineState *g_liveWas; static PFN_Compile g_fast;
+static std::atomic<int> g_slow{ 0 }; static ID3D12PipelineState *g_liveWas, *g_photoWas; static PFN_Compile g_fast;
 static HRESULT WINAPI slow_compile(LPCVOID a, SIZE_T b, LPCSTR c, const D3D_SHADER_MACRO *d, ID3DInclude *e, LPCSTR f, LPCSTR g, UINT h, UINT i, ID3DBlob **j, ID3DBlob **k) { while (g_slow == 1 || (g_slow == 2 && g_slots[0].twin[0] != g_liveWas)) Sleep(5); return g_fast(a, b, c, d, e, f, g, h, i, j, k); }
 static int g_quality = 128; static bool g_open = true;
 static void write_settings(float strength, bool on = true) { FILE *f = _wfopen((g_cetDir + L"settings.json").c_str(), L"wb"); fprintf(f, "{\"strength\":%.3f,\"max_radius\":80,\"quality\":%d,\"highlight_gain\":8,\"highlight_threshold\":0.2,\"photo_mode\":%s,\"enabled\":%s}", strength, g_quality, g_open ? "true" : "false", on ? "true" : "false"); fclose(f); }
@@ -44,14 +44,16 @@ int main(int, char **argv)
 	for (const char *part : { "", "{\"strength\":1.2" }) { FILE *q = _wfopen(g_settingsPath.c_str(), L"wb"); fputs(part, q); fclose(q); Sleep(300); test(strength() == 4 && g_photoSet && g_enabled, *part ? "half a settings file changes nothing" : "an empty settings file changes nothing"); }
 	HANDLE lock = CreateFileW(g_settingsPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); Sleep(200); const bool kept = strength() == 4; CloseHandle(lock); write_settings(4.25f); photo_wait(); test(kept && strength() == 4.25f, "a locked settings file is read when it is free"); photo_step(0);
 	{ FILE *q = _wfopen(g_settingsPath.c_str(), L"wb"); fclose(q); t = GetTickCount64(); photo_wait(); test(ms(t) < 2500 && strength() == 4.25f, "a file that stays broken does not hold a photo up for long"); photo_step(0); }
+	{ std::lock_guard<std::mutex> lk(g_sigMx); g_sigs[sig].assign((const uint8_t *)sb->GetBufferPointer(), (const uint8_t *)sb->GetBufferPointer() + sb->GetBufferSize()); } g_past.broken = false; until([] { return g_past.prep.twin.load() && g_past.fill.orig.load(); }, 30000);
 	g_fast = g_compile; g_compile = slow_compile;
 	for (int k = 1; k <= 2; ++k)
 	{
-		const char *what = k == 1 ? "live" : "photo"; char n[120]; ID3D12PipelineState *was = g_slots[0].twin[1]; g_liveWas = g_slots[0].twin[0]; g_slow = k; g_quality = k == 1 ? 72 : 104; write_settings(1.75f); t = GetTickCount64(); photo_wait();
+		const char *what = k == 1 ? "live" : "photo"; char n[120]; ID3D12PipelineState *was = g_slots[0].twin[1]; g_liveWas = g_slots[0].twin[0]; g_slow = k; const bool hairWas = g_past.on; g_quality = k == 1 ? 72 : 104; write_settings(1.75f); t = GetTickCount64(); photo_wait();
 		snprintf(n, sizeof n, "%s shaders not ready in time: the photo takes the set before", what); test(ms(t) < 7000 && g_photoSet && g_complete && g_slots[0].twin[1] == was && shader_look(1) == 0.875f, n);
+		if (k == 2) test(hairWas && !g_past.on, "the old hair passes are off until the new ones fit");
 		Sleep(100); g_photoSeen = GetTickCount64(); g_photoAt = GetTickCount64(); photo_step(0); g_slow = 0; Sleep(3500);
 		snprintf(n, sizeof n, "%s shaders ready during that photo: they wait for its end", what); test(g_photoSet && g_slots[0].twin[1] == was && g_slots[0].twin[0] == (k == 1 ? g_liveWas : g_slots[0].twin[0].load()), n);
-		g_photoAt = 0; g_photoSeen = 0; test(until([] { return g_photoSet.load() && status() == "ready"; }, 30000) && g_slots[0].twin[1] != was, "and are used after it");
+		g_photoAt = 0; g_photoSeen = 0; g_photoWas = was; test(until([] { return g_photoSet.load() && status() == "ready" && g_slots[0].twin[1] != g_photoWas; }, 30000), "and are used after it"); until([] { return g_past.on.load(); }, 30000);
 	}
 	write_settings(4); photo_wait(); photo_step(0);
 	auto *tw = g_slots[0].twin[1].load(); g_photoSeen = GetTickCount64(); g_photoAt = GetTickCount64(); Sleep(150); write_settings(2, false); Sleep(700); test(g_enabled && strength() == 4 && g_photoSet && g_slots[0].twin[1] == tw, "a change during a photo is held back"); g_photoAt = 0; g_photoSeen = 0; test(until([] { return !g_enabled.load(); }, 3000), "and used after it");
