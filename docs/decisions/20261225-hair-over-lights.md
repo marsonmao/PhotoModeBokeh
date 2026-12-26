@@ -27,7 +27,7 @@ stays positive and one frame decides.
 **When it starts again**
 
 - Plugin: camera, focus, look or size changed, a photo, Photo Mode left. The picture counts as still from the fourth equal frame on; until then
-  every frame stands alone (`g_look[3].y` is 0).
+  every frame stands alone (`HAIR_STILL` is false).
 - Shader, in the same frame: a pixel whose brightness changed by half a stop, or a 32x32 block with 20 such pixels (poses, swinging hair, lights).
 - 5 % per frame towards this frame's depth, for changes that the colour does not show.
 

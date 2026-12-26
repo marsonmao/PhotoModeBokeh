@@ -144,6 +144,26 @@ cbuffer COM : register(b6, space0)
     float2 g_c3;
     float4 g_look[4];
 };
+#define TEXEL           g_c0.xy
+#define HALF_TEXEL      g_c0.zw
+#define MAX_COC         g_c2.x
+#define COC_TEXELS      g_c2.y
+#define USED_PART       g_c3.xy
+#define GAME_NEAR_SLOPE g_c1.x
+#define GAME_NEAR_LIMIT g_c1.y
+#define GAME_FAR_SLOPE  g_c1.z
+#define GAME_FAR_LIMIT  g_c1.w
+#define OWN_LENS        (g_c2.w < 0.0)
+#define SHIFT           float2(g_c1.x, g_c1.w)
+#define LENS_FOCUS      g_c1.y
+#define LENS_BLUR       g_c1.z
+#define ZONE            g_c2.z
+#define LENS_FRAME      max(-g_c2.w - 1.0, 0.0)
+#define LOOK_FOCUS_VIEW (g_look[3].x > 0.5)
+#define PHOTO_HELD      g_look[3].y
+#define HAIR_STILL      (g_look[3].y > 0.0)
+#define HAIR_ROOM       g_look[3].z
+#define LOOK_VALID      (g_look[3].w == 1.0)
 
 static float  Strength = RADIUS_SCALE, MaxRadius = MAX_RADIUS, HlGain = HL_GAIN, HlFrom = HL_THRESHOLD;
 static int    Blades = BLADES;
@@ -161,17 +181,17 @@ static float2 Squash = 1.0;
 static float  Shares = 0.0;
 void LookFromPlugin()
 {
-    if (g_look[3].w == 1.0)
+    if (LOOK_VALID)
     {
         Strength = g_look[0].x; MaxRadius = g_look[0].y; HlGain = g_look[0].z; HlFrom = g_look[0].w;
         Blades = (int)g_look[1].x; BladeRot = g_look[1].y; Anamorphic = g_look[1].z; CatEye = g_look[1].w;
         DiscEdge = g_look[2].x; Fringe = g_look[2].y; LookEdge = g_look[2].z; Gap = g_look[2].w;
-        FocusView = g_look[3].x > 0.5;
+        FocusView = LOOK_FOCUS_VIEW;
 #if LENS_COC
-        Move = 1.0 - g_look[3].y;
+        Move = 1.0 - PHOTO_HELD;
 #endif
     }
-    Frame = max(-g_c2.w - 1.0, 0.0);
+    Frame = LENS_FRAME;
     Squash = float2(1.0 - 0.5 * Anamorphic, 1.0);
 }
 bool Shaped() { return Blades >= 3 || Anamorphic != 0.0 || CatEye != 0.0 || DiscEdge != 0.0 || Fringe != 0.0 || LookEdge != 0.0; }
@@ -217,10 +237,15 @@ float Ign(uint2 p)
 
 float Luma(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 
-float PackShare(float a, float share) { const uint h = f32tof16(a); return a > 0.0 ? f16tof32((h & ~31u) | uint(share > 1.0 ? 31.0 : saturate(share) * 30.0 + 0.5)) : 0.0; }
-float ShareOf(float a) { return Shares > 0.5 && a > 0.0 ? min(float(f32tof16(a) & 31u) / 30.0, 1.0) : 1.0; }
+#define IN_FRONT    31u
+#define SHARE_STEPS 30.0
+uint  NearBits(float a) { return f32tof16(a) & IN_FRONT; }
+float PackShare(float a, float share) { const uint h = f32tof16(a); return a > 0.0 ? f16tof32((h & ~IN_FRONT) | uint(share > 1.0 ? float(IN_FRONT) : saturate(share) * SHARE_STEPS + 0.5)) : 0.0; }
+float NearCoc(float a) { return PackShare(a, 2.0); }
+float HairCoc(float a, float share, bool front) { return PackShare(a, front ? 2.0 * (share > 0.98) + share : share); }
+float ShareOf(float a) { return Shares > 0.5 && a > 0.0 ? min(float(NearBits(a)) / SHARE_STEPS, 1.0) : 1.0; }
 float RadiusOf(float a, float most) { const float r = clamp(a * Strength, 1.0, MaxRadius); return HAIR && Shares > 0.5 && r > 0.969 * most ? most : r; }
-bool  IsBehind(float a) { return Shares > 0.5 && a > 0.0 && (f32tof16(a) & 31u) < 31u; }
+bool  IsBehind(float a) { return Shares > 0.5 && a > 0.0 && NearBits(a) < IN_FRONT; }
 float OwnMask(float ownCoc)
 {
 #if EDGE_FIX
@@ -343,10 +368,14 @@ void PutImag(uint2 px, float4 v)
     if (IsLookTexel(px)) v.rgb = LookTexel(px.x);
     g_outImag[px] = v;
 }
+#define ONLY_BEHIND (-1.0 / BEHIND_UNIT)
+void PutKnown(uint2 px, float known, bool lone = false) { PutImag(px, float4(lone ? 2.0 : 0.0, 0.0, 0.0, known)); }
+bool IsLone(float4 im) { return im.r > 1.0; }
+bool IsHairLayer(float4 im) { return im.r > 0.5; }
 
 void GatherNearSpread(uint2 px)
 {
-    const float2 texel  = g_c0.xy;
+    const float2 texel  = TEXEL;
     const float2 uv     = (float2(px) + 0.5) * texel;
     const float4 centre = g_colorCoc.Load(int3(px, 0));
     const float  tileR  = min(g_tileCoc.SampleLevel(g_smp, uv, 0.0).x * Strength, MaxRadius);
@@ -448,16 +477,16 @@ void Gather(uint2 px)
 #if SPREAD && !FIELD
     GatherNearSpread(px);
 #else
-    const float2 texel = g_c0.xy;
+    const float2 texel = TEXEL;
     const float2 uv    = (float2(px) + 0.5) * texel;
     float        tile   = FieldCoc(g_tileCoc.SampleLevel(g_smp, uv, 0.0));
     const float4 centre = g_colorCoc.SampleLevel(g_smp, uv, 0.0);
 #if DEBUG_VIEW
     {
-        if (DEBUG_VIEW == 3) { g_outReal[px] = float4(centre.rgb, tile); PutImag(px, float4(0.0, 0.0, 0.0, tile)); return; }
+        if (DEBUG_VIEW == 3) { g_outReal[px] = float4(centre.rgb, tile); PutKnown(px, tile); return; }
         const float v = DEBUG_VIEW == 1 ? centre.a : tile;
         g_outReal[px] = float4(saturate(v * 0.05), 0.0, 1.0, tile);
-        PutImag(px, float4(0.0, 0.0, 0.0, tile));
+        PutKnown(px, tile);
         return;
     }
 #endif
@@ -499,11 +528,11 @@ void Gather(uint2 px)
     if (!(tile > 0.0))
     {
 #if SMOOTH_BEHIND && FIELD
-        if (LikeLive() && hidden <= 0.0 && nearR > 0.5 && centre.a < 0.0) { g_outReal[px] = float4(centre.rgb, 0.0); PutImag(px, float4(2.0, 0.0, 0.0, -1.0 / BEHIND_UNIT)); return; }
+        if (LikeLive() && hidden <= 0.0 && nearR > 0.5 && centre.a < 0.0) { g_outReal[px] = float4(centre.rgb, 0.0); PutKnown(px, ONLY_BEHIND, true); return; }
 #endif
 #if SPREAD && FIELD
 #if SMOOTH_BEHIND
-        if (bW > 0.0) { g_outReal[px] = float4(bCol / bW, 0.0); PutImag(px, float4(0.0, 0.0, 0.0, LikeLive() ? -1.0 / BEHIND_UNIT : 0.0)); return; }
+        if (bW > 0.0) { g_outReal[px] = float4(bCol / bW, 0.0); PutKnown(px, LikeLive() ? ONLY_BEHIND : 0.0); return; }
 #else
         if (bW > 0.0) { g_outReal[px] = float4(bCol / bW, 0.0); PutImag(px, 0.0); return; }
 #endif
@@ -635,13 +664,13 @@ void Gather(uint2 px)
 #if SMOOTH_BEHIND && FIELD
     if (LikeLive() && hidden > 0.0 && wsum < BEHIND_FEW * (float)RING_TAPS) wsum = (wsum / (BEHIND_FEW * (float)RING_TAPS) - 1.0) * (float)RING_TAPS / BEHIND_UNIT;
     const bool lone = LikeLive() && centre.a < 0.0 && hidden <= 0.0 && wsum <= 1e-3;
-    if (lone) wsum = -(float)RING_TAPS / BEHIND_UNIT;
+    if (lone) wsum = ONLY_BEHIND * (float)RING_TAPS;
 #else
     const bool lone = false;
 #endif
-    PutImag(px, float4(lone ? 2.0 : 0.0, 0.0, 0.0, wsum / (float)RING_TAPS));
+    PutKnown(px, wsum / (float)RING_TAPS, lone);
 #else
-    PutImag(px, float4(0.0, 0.0, 0.0, wsum / (float)SAMPLE_COUNT));
+    PutKnown(px, wsum / (float)SAMPLE_COUNT);
 #endif
 #endif
 }
@@ -694,6 +723,9 @@ Texture2D<float4>   f_real : register(t0, space0);
 Texture2D<float4>   f_imag : register(t1, space0);
 Texture2D<float2>   f_tile : register(t2, space0);
 RWTexture2D<float4> f_out  : register(u0, space0);
+float  HairCover(float cover) { return -cover; }
+float4 CoverOf(float4 a)      { return max(a, 0.0); }
+float4 HairCoverOf(float4 a)  { return max(-a, 0.0); }
 static float4 Filled = 0.0;
 static float  Pack = 0.0;
 
@@ -706,7 +738,7 @@ float Share(float a) { return a; }
 
 void Fill(uint2 px)
 {
-    const float2 texel = g_c0.xy;
+    const float2 texel = TEXEL;
     const float2 uv    = (float2(px) + 0.5) * texel;
 #if SPREAD && !FIELD
     float4 fg = f_real.Load(int3(px, 0));
@@ -733,7 +765,7 @@ void Fill(uint2 px)
         }
         fg = fa / ws;
     }
-    if (Shares > 0.5 && f_imag.Load(int3(px, 0)).r > 0.5 && reach > 0.0) fg.a = -fg.a;
+    if (Shares > 0.5 && IsHairLayer(f_imag.Load(int3(px, 0))) && reach > 0.0) fg.a = HairCover(fg.a);
     f_out[px] = fg;
     return;
 #endif
@@ -788,7 +820,7 @@ void Fill(uint2 px)
     if (behind > 0.0)
     {
         const float2 cell = FILL_CELL * (min(f_tile.SampleLevel(g_smp, uv, 0.0).x * Strength, MaxRadius) + 3.0) / 6.0 * texel;
-        const float own = f_imag.Load(int3(px, 0)).r > 1.0 ? 1e-3 : 1.0; float3 acc = f_real.Load(int3(px, 0)).rgb * own; float ws = own;
+        const float own = IsLone(f_imag.Load(int3(px, 0))) ? 1e-3 : 1.0; float3 acc = f_real.Load(int3(px, 0)).rgb * own; float ws = own;
         uint ring = 1, slot = 0;
         [loop]
         for (uint i = 1; i < 1 + 3 * BEHIND_RINGS * (BEHIND_RINGS + 1); ++i)
@@ -856,28 +888,26 @@ RWTexture2D<float4>  p_near   : register(u0, space0);
 RWTexture2D<float4>  p_far    : register(u1, space0);
 RWTexture2D<float2>  p_coc    : register(u2, space0);
 
-#define OWN_LENS (g_c2.w < 0.0)
-#define ZONE     g_c2.z
 float2 NearFar(float z)
 {
     float2 nf;
     [branch] if (OWN_LENS)
     {
-        const float c = 1.0 - g_c1.y / max(z, 0.02);
-        nf = float2(-c - ZONE, (c - ZONE) / (1.0 - ZONE)) * g_c1.z;
+        const float c = 1.0 - LENS_FOCUS / max(z, 0.02);
+        nf = float2(-c - ZONE, (c - ZONE) / (1.0 - ZONE)) * LENS_BLUR;
     }
     else
     {
-    const float F = 0.5 * (g_c1.y + g_c1.w);
+    const float F = 0.5 * (GAME_NEAR_LIMIT + GAME_FAR_LIMIT);
     const float n0 = F * (1.0 - FOCUS_SHARP), f0 = F * (1.0 + FOCUS_SHARP);
-    const float lens = (z - f0) * 5.0 * g_c1.z / max(z, 0.02);
-    const float farC = lerp(lens, (z - f0) * g_c1.z, saturate(F - 1.0));
-    nf = float2((n0 - z) * g_c1.x, farC);
+    const float lens = (z - f0) * 5.0 * GAME_FAR_SLOPE / max(z, 0.02);
+    const float farC = lerp(lens, (z - f0) * GAME_FAR_SLOPE, saturate(F - 1.0));
+    nf = float2((n0 - z) * GAME_NEAR_SLOPE, farC);
     }
-    return clamp(nf, 0.0, float2(OWN_LENS ? max(g_c2.x, MaxRadius / max(Strength * g_c2.y, 1e-3)) : g_c2.x, g_c2.x));
+    return clamp(nf, 0.0, float2(OWN_LENS ? max(MAX_COC, MaxRadius / max(Strength * COC_TEXELS, 1e-3)) : MAX_COC, MAX_COC));
 }
-float4 NearC4(float4 z) { return float4(NearFar(z.x).x, NearFar(z.y).x, NearFar(z.z).x, NearFar(z.w).x) * g_c2.y; }
-float4 FarC4(float4 z)  { return float4(NearFar(z.x).y, NearFar(z.y).y, NearFar(z.z).y, NearFar(z.w).y) * g_c2.y; }
+float4 NearC4(float4 z) { return float4(NearFar(z.x).x, NearFar(z.y).x, NearFar(z.z).x, NearFar(z.w).x) * COC_TEXELS; }
+float4 FarC4(float4 z)  { return float4(NearFar(z.x).y, NearFar(z.y).y, NearFar(z.z).y, NearFar(z.w).y) * COC_TEXELS; }
 
 float3 FitGuide(float3 c) { return log2(max(c, 0.0) + 0.004); }
 float FitWeight(float3 a, float3 b)
@@ -895,10 +925,9 @@ float4 ViewZ(float4 d)
 #ifndef PART
 #define PART 0
 #endif
-#define SHIFT float2(g_c1.x, g_c1.w)
 float ZoneMove(float z)
 {
-    const float c = 1.0 - g_c1.y / max(z, 0.02);
+    const float c = 1.0 - LENS_FOCUS / max(z, 0.02);
     return c > ZONE ? c - (c - ZONE) / (1.0 - ZONE) : c < -ZONE ? -ZONE : c;
 }
 #ifndef ZONE_RIM
@@ -931,12 +960,12 @@ float2 ZoneUv(Texture2D<float> depth, float2 uv)
     [loop] for (int i = -n; i <= n; ++i)
     {
         const float t = i * dt, z = NearZ(depth, uv + SHIFT * t, 1.0 / sz), m = ZoneMove(z);
-        const float c = 1.0 - g_c1.y / max(z, 0.02), off = abs(m - t);
+        const float c = 1.0 - LENS_FOCUS / max(z, 0.02), off = abs(m - t);
         if (c > farC + 0.05 || (c > farC - 0.05 && off < farOff)) { farC = max(farC, c); farOff = off; far = t; }
         [branch] if (abs(m - t) * len <= tol && z < bestZ)
         {
             const float z2 = NearZ(depth, uv + SHIFT * m, 1.0 / sz);
-            if (abs(g_c1.y / max(z2, 0.02) - g_c1.y / max(z, 0.02)) * len < 1.0) { bestZ = z; best = m; }
+            if (abs(LENS_FOCUS / max(z2, 0.02) - LENS_FOCUS / max(z, 0.02)) * len < 1.0) { bestZ = z; best = m; }
         }
     }
     o = uv + SHIFT * (bestZ < 1e8 ? best : far);
@@ -960,7 +989,7 @@ float3 SampleCrisp(Texture2D<float4> tex, Texture2D<float> depth, float2 uv)
     }
     const float4 z = ViewZ(depth.GatherRed(p_pt, uv));
     const float zn = min(min(z.x, z.y), min(z.z, z.w)), zf = max(max(z.x, z.y), max(z.z, z.w));
-    const bool edge = abs(g_c1.y / max(zn, 0.02) - g_c1.y / max(zf, 0.02)) * length(SHIFT * sz) > 1.5;
+    const bool edge = abs(LENS_FOCUS / max(zn, 0.02) - LENS_FOCUS / max(zf, 0.02)) * length(SHIFT * sz) > 1.5;
     return edge && !ZONE_RIM ? tex.SampleLevel(p_pt, uv, 0.0).rgb : clamp(s, lo, hi);
 }
 
@@ -983,10 +1012,10 @@ float2 CompMask(float z, float wide = 0.0)
     const float nearC = nf.x, farC = nf.y;
     float2 m = float2(pow(abs(farC), 0.0625), pow(abs(nearC), 0.0625));
 #if SOLID_DISC
-    m = max(m, pow(saturate(float2(farC, nearC) / max(g_c2.x * LEAK_FULL, 1e-6)), 0.0625));
+    m = max(m, pow(saturate(float2(farC, nearC) / max(MAX_COC * LEAK_FULL, 1e-6)), 0.0625));
 #endif
 #if FAR_OWN
-    m.x = smoothstep(lerp(0.4, 2.0, wide), lerp(1.5, 6.0, wide), farC * g_c2.y * Strength);
+    m.x = smoothstep(lerp(0.4, 2.0, wide), lerp(1.5, 6.0, wide), farC * COC_TEXELS * Strength);
 #endif
     return m;
 }
@@ -1004,9 +1033,9 @@ float4 Blur4(float4 z) { return (FarC4(z) - NearC4(z)) * Strength; }
 float4 BlurD(float4 d)
 {
     [branch] if (!OWN_LENS) return Blur4(ViewZ(d));
-    const float4 c = 1.0 - g_c1.y * clamp((d * g12[26].x + g12[26].y) * g12[25].x + g12[25].y, 1e-7, 50.0);
-    const float  top = max(g_c2.x, MaxRadius / max(Strength * g_c2.y, 1e-3));
-    return (clamp((c - ZONE) / (1.0 - ZONE) * g_c1.z, 0.0, g_c2.x) - clamp((-c - ZONE) * g_c1.z, 0.0, top)) * (g_c2.y * Strength);
+    const float4 c = 1.0 - LENS_FOCUS * clamp((d * g12[26].x + g12[26].y) * g12[25].x + g12[25].y, 1e-7, 50.0);
+    const float  top = max(MAX_COC, MaxRadius / max(Strength * COC_TEXELS, 1e-3));
+    return (clamp((c - ZONE) / (1.0 - ZONE) * LENS_BLUR, 0.0, MAX_COC) - clamp((-c - ZONE) * LENS_BLUR, 0.0, top)) * (COC_TEXELS * Strength);
 }
 float2 WideBlur(Texture2D<float> depth, float2 uv, float reach)
 {
@@ -1014,13 +1043,13 @@ float2 WideBlur(Texture2D<float> depth, float2 uv, float reach)
     [loop] for (int i = 0; i < 8; ++i)
     {
         float s, c; sincos((float)i * TWO_PI / 8.0, s, c);
-        const float4 b = BlurD(depth.GatherRed(p_pt, uv + float2(c, s) * (reach * ((i & 1) ? 1.0 : 0.55)) * g_c0.xy));
+        const float4 b = BlurD(depth.GatherRed(p_pt, uv + float2(c, s) * (reach * ((i & 1) ? 1.0 : 0.55)) * TEXEL));
         w = float2(min(w.x, min(min(b.x, b.y), min(b.z, b.w))), max(w.y, max(max(b.x, b.y), max(b.z, b.w))));
     }
     return w;
 }
 float Gulf(float front) { return max(2.0, min(abs(front) * 0.8 + 1.0, abs(front) * 0.25 + 4.0)); }
-float Deep() { return 0.5 * min(NearFar(1e6).y * g_c2.y * Strength, MaxRadius); }
+float Deep() { return 0.5 * min(NearFar(1e6).y * COC_TEXELS * Strength, MaxRadius); }
 bool  Lone(float front, float wideMax) { return wideMax - front > 2.0 * Gulf(front) + 1.0 && wideMax > Deep(); }
 float Behind(float4 b) { const float4 q = b >= FRONT_FROM ? b : 1e6; return min(min(q.x, q.y), min(q.z, q.w)); }
 float3 Firm(float3 share, float lo, float hi)
@@ -1043,8 +1072,8 @@ Hair HairMask(Texture2D<float> depth, Texture2D<float4> colour, float2 uv, float
     {
         const int x = i & 3, y = i >> 2, q = (x >> 1) + (y & 2); const float4 g = za[q];
         const float z = (y & 1) ? ((x & 1) ? g.y : g.x) : ((x & 1) ? g.z : g.w);
-        const float2 nf = NearFar(z); bl[i] = (nf.y - nf.x) * g_c2.y * Strength;
-        mt[i] = CompMask(z, smoothstep(2.0, 4.0, farMax / max(nf.y * g_c2.y, 1e-4)));
+        const float2 nf = NearFar(z); bl[i] = (nf.y - nf.x) * COC_TEXELS * Strength;
+        mt[i] = CompMask(z, smoothstep(2.0, 4.0, farMax / max(nf.y * COC_TEXELS, 1e-4)));
         const float2 d = abs(float2(x - 1, y - 1) - f);
         sp[i] = saturate(1.0 - d.x * 0.5) * saturate(1.0 - d.y * 0.5);
         flat += sp[i] * mt[i]; all += sp[i]; range = float2(min(range.x, mt[i].x), max(range.y, mt[i].x));
@@ -1183,7 +1212,7 @@ uint  PastRound(float v, uint top, float noise) { return min(uint(saturate(v) * 
 void HairHistory(uint2 tid, uint2 group, uint index)
 {
     uint2 half_, full, dsz; p_far.GetDimensions(half_.x, half_.y); p_colour.GetDimensions(full.x, full.y); p_depth.GetDimensions(dsz.x, dsz.y);
-    const bool fits = g_look[3].w == 1.0 && all(full == half_ * 2) && float(full.x) * float(full.y) <= g_look[3].z && all(g_c3.xy == 1.0) && dsz.x < full.x * 0.9 && all(tid < half_);
+    const bool fits = LOOK_VALID && all(full == half_ * 2) && float(full.x) * float(full.y) <= HAIR_ROOM && all(USED_PART == 1.0) && dsz.x < full.x * 0.9 && all(tid < half_);
     if (all(tid == 0)) SetHairSize(fits ? full : 0);
     if (index == 0) gs_moved = gs_young = 0;
     GroupMemoryBarrierWithGroupSync();
@@ -1202,7 +1231,7 @@ void HairHistory(uint2 tid, uint2 group, uint index)
     }
     GroupMemoryBarrierWithGroupSync();
     const uint2 was = HairTurn();
-    const bool  still = g_look[3].y > 0.0 && was.x == HairSizeKey(full) && gs_moved < 20;
+    const bool  still = HAIR_STILL && was.x == HairSizeKey(full) && gs_moved < 20;
     [branch] if (fits && !(still && gs_young == 0 && (group.x + 2 * group.y + was.y) % PAST_TURNS != 0))
     {
         const float2 centre = (float2(tid) + 0.5) / float2(half_); s_base = floor(centre * dsz - 0.5);
@@ -1267,7 +1296,7 @@ void PrepLive(uint2 tid, float2 uv, float2 st, float2 dsz, float2 fsz)
     const float farMax = max(max(farC.x, farC.y), max(farC.z, farC.w)); float nearMax = max(-lo, 0.0) / Strength;
     const float4 r = p_colour.GatherRed(p_pt, uv), g = p_colour.GatherGreen(p_pt, uv), b = p_colour.GatherBlue(p_pt, uv), wn = saturate(nearC / EDGE_SOFT);
     const float  sn = dot(wn, 1.0); float3 nearCol = sn > 1e-4 ? float3(dot(wn, r), dot(wn, g), dot(wn, b)) / sn : float3(dot(r, 0.25), dot(g, 0.25), dot(b, 0.25)), farCol = float3(dot(r, 0.25), dot(g, 0.25), dot(b, 0.25));
-    float nearA = PackShare(sn > 1e-4 ? max(max(nearC.x, nearC.y), max(nearC.z, nearC.w)) : 0.0, 2.0), farA = 0.0; bool lit = false, on = false; Shares = 1.0;
+    float nearA = NearCoc(sn > 1e-4 ? max(max(nearC.x, nearC.y), max(nearC.z, nearC.w)) : 0.0), farA = 0.0; bool lit = false, on = false; Shares = 1.0;
 
     float4 wf = saturate(farC / EDGE_SOFT);
     const float4 f4 = wf > 0.0 ? farC : 1e6; const float least = min(min(f4.x, f4.y), min(f4.z, f4.w));
@@ -1275,8 +1304,8 @@ void PrepLive(uint2 tid, float2 uv, float2 st, float2 dsz, float2 fsz)
     const float sf = dot(wf, 1.0);
     if (sf > 1e-4) farCol = float3(dot(wf, r), dot(wf, g), dot(wf, b)) / sf;
 
-    const uint2 full = uint2(fsz), q = tid * 2; const uint2 h0 = g_past.Load2(HairAt(q, full)), h1 = g_past.Load2(HairAt(uint2(q.x, q.y + 1), full)); const uint4 had = uint4(h1, h0.yx); const bool room = fsz.x * fsz.y <= g_look[3].z;
-    [branch] if (g_look[3].y > 0.0 && room && any(v >= FRONT_FROM && v < 0.5 * Deep()))
+    const uint2 full = uint2(fsz), q = tid * 2; const uint2 h0 = g_past.Load2(HairAt(q, full)), h1 = g_past.Load2(HairAt(uint2(q.x, q.y + 1), full)); const uint4 had = uint4(h1, h0.yx); const bool room = fsz.x * fsz.y <= HAIR_ROOM;
+    [branch] if (HAIR_STILL && room && any(v >= FRONT_FROM && v < 0.5 * Deep()))
         [loop] for (int j = 0; j < 8 && !lit; ++j)
         {
             const int2 o = int2(j & 1 ? 1 : -1, j & 2 ? 1 : -1) * 6, at = clamp(int2(q) + (j < 4 ? o : j & 1 ? int2(o.x, 0) : int2(0, o.y)), 0, int2(full) - 1);
@@ -1319,7 +1348,7 @@ void PrepLive(uint2 tid, float2 uv, float2 st, float2 dsz, float2 fsz)
             fore += float4(dot(wa, r), dot(wa, g), dot(wa, b), dot(wa, 1.0)); back += float4(dot(wb, r), dot(wb, g), dot(wb, b), dot(wb, 1.0));
             seen = 0.1 * seen + float2(dot(mid, 0.25), dot(open, 0.25)); const float s = seen.x / max(seen.x + seen.y, 1e-4), blur = abs(front) / Strength;
             if (fore.w > 1e-6) nearCol = fore.rgb / fore.w;
-            nearA = PackShare(blur, blurMin <= -FRONT_FROM ? 2.0 * (s > 0.98) + s : s); nearMax = max(nearMax, blur);
+            nearA = HairCoc(blur, s, blurMin <= -FRONT_FROM); nearMax = max(nearMax, blur);
             const float rest = dot(open, 0.25), dense = dot(mid, 0.25);
             [flatten] if (rest < 0.25 * dense && fore.w > 1e-6 && front >= FRONT_FROM) { farA = blur; farCol = nearCol; }
             else if (rest < 0.5 || back.w < 1e-6) farA = 0.0; else { farA = blurMax / Strength; farCol = back.rgb / back.w; }
@@ -1339,7 +1368,7 @@ void PrepLive(uint2 tid, float2 uv, float2 st, float2 dsz, float2 fsz)
                     const int2 at = int2(i & 3, i >> 2) - 1; const float3 c = p_colour.SampleLevel(p_lin, (b0 + float2(at) + 0.5) / dsz, 0).rgb; const float w = FitWeight(FitGuide(c), gc), f = saturate(Pick(at.x + 2, at.y + 2) / (Strength * EDGE_SOFT));
                     acc += w * float2(f, 1.0); if (f < 0.5) high = max(high, Luma(c));
                 }
-                const float4 settled = g_look[3].y > 0.0 && HAIR_EDGE(had) > 0 && HAIR_SEEN(had) >= PAST_YOUNG ? smoothstep(0.8, 0.95, saturate(1.0 - float4(HAIR_COVER(had)) / float(SHARE_TOP))) : 0.0, keep = max(settled, max(Unlike(r * 0.2126 + g * 0.7152 + b * 0.0722, high, 4.0, 5.0), Unlike(r * 0.2126 + g * 0.7152 + b * 0.0722, high, 0.5, 1.5) * (HAIR_EDGE(had) > 0 ? smoothstep(0.5, 0.9, saturate(1.0 - float4(HAIR_COVER(had)) / float(SHARE_TOP))) : 1.0))), wk = wf * keep;
+                const float4 settled = HAIR_STILL && HAIR_EDGE(had) > 0 && HAIR_SEEN(had) >= PAST_YOUNG ? smoothstep(0.8, 0.95, saturate(1.0 - float4(HAIR_COVER(had)) / float(SHARE_TOP))) : 0.0, keep = max(settled, max(Unlike(r * 0.2126 + g * 0.7152 + b * 0.0722, high, 4.0, 5.0), Unlike(r * 0.2126 + g * 0.7152 + b * 0.0722, high, 0.5, 1.5) * (HAIR_EDGE(had) > 0 ? smoothstep(0.5, 0.9, saturate(1.0 - float4(HAIR_COVER(had)) / float(SHARE_TOP))) : 1.0))), wk = wf * keep;
                 if (dot(wk, 1.0) > 1e-3) farCol = float3(dot(wk, r), dot(wk, g), dot(wk, b)) / dot(wk, 1.0);
                 sure = smoothstep(0.6, 0.9, acc.x / acc.y) * smoothstep(0.6, 0.98, dot(keep, 0.25)) * smoothstep(2.0, 5.0, (own - nearest) * Strength);
             }
@@ -1367,7 +1396,7 @@ void main_prep(uint3 tid : SV_DispatchThreadID, uint3 group : SV_GroupID, uint i
 #if HISTORY
     HairHistory(tid.xy, group.xy, index);
 #endif
-    const float2 st = g_c0.xy / g_c3.xy;
+    const float2 st = TEXEL / USED_PART;
     float2 p = float2(tid.xy);
 #if LENS_COC
     {
@@ -1488,7 +1517,7 @@ void main_prep(uint3 tid : SV_DispatchThreadID, uint3 group : SV_GroupID, uint i
         float2 dsz, fsz; p_depth.GetDimensions(dsz.x, dsz.y); p_colour.GetDimensions(fsz.x, fsz.y);
         [branch] if (dsz.x < fsz.x * 0.9)
         {
-            Shares = 1.0; nearA = PackShare(nearA, 2.0); bool lit = false;
+            Shares = 1.0; nearA = NearCoc(nearA); bool lit = false;
             {
             const float2 b0 = floor(uv * dsz - 0.5); float blurMin = 1e6, blurMax = -1e6, front = 1e6;
             float4 d9[9];
@@ -1527,7 +1556,7 @@ void main_prep(uint3 tid : SV_DispatchThreadID, uint3 group : SV_GroupID, uint i
                 fore += float4(dot(wa, r), dot(wa, g), dot(wa, b), dot(wa, 1.0)); back += float4(dot(wb, r), dot(wb, g), dot(wb, b), dot(wb, 1.0));
                 seen = 0.1 * seen + float2(dot(mid, 0.25), dot(open, 0.25)); const float s = seen.x / max(seen.x + seen.y, 1e-4), blur = abs(front) / Strength;
                 if (fore.w > 1e-6) nearCol = fore.rgb / fore.w;
-                nearA = PackShare(blur, blurMin <= -FRONT_FROM ? 2.0 * (s > 0.98) + s : s); nearMax = max(nearMax, blur);
+                nearA = HairCoc(blur, s, blurMin <= -FRONT_FROM); nearMax = max(nearMax, blur);
                 const float rest = dot(open, 0.25), dense = dot(mid, 0.25);
                 [flatten] if (rest < 0.25 * dense && fore.w > 1e-6 && front >= FRONT_FROM) { farA = blur; farCol = nearCol; }
                 else if (rest < 0.5 || back.w < 1e-6) farA = 0.0; else { farA = blurMax / Strength; farCol = back.rgb / back.w; }
@@ -1569,8 +1598,8 @@ CompVSOut main_composite_vs(uint id : SV_VertexID)
     CompVSOut o;
     o.pos = float4(pos[k], 0.5, 1.0);
     const float2 uv = tex[k];
-    o.t1 = float4(uv - g_c0.zw, uv + g_c0.zw);
-    o.t2 = float4(uv.x + g_c0.z, uv.y - g_c0.w, uv.x - g_c0.z, uv.y + g_c0.w);
+    o.t1 = float4(uv - HALF_TEXEL, uv + HALF_TEXEL);
+    o.t2 = float4(uv.x + HALF_TEXEL.x, uv.y - HALF_TEXEL.y, uv.x - HALF_TEXEL.x, uv.y + HALF_TEXEL.y);
     o.uv = uv;
     return o;
 }
@@ -1587,9 +1616,9 @@ float4 main_composite(CompVSOut i) : SV_Target
     const float2 suv = uv;
     const float3 scene = c_scene.Sample(p_pt, uv).rgb;
 #endif
-    const float4 farA  = c_far.Sample(p_lin, uv * g_c3.xy);
+    const float4 farA  = c_far.Sample(p_lin, uv * USED_PART);
     const float3 farL  = farA.rgb;
-    float4 nearL = c_near.Sample(p_lin, uv * g_c3.xy);
+    float4 nearL = c_near.Sample(p_lin, uv * USED_PART);
 
     float2 m = CompMask(ViewZ1(c_depth.SampleLevel(p_pt, suv, 0.0).x));
 #if EDGE_FIX
@@ -1612,7 +1641,7 @@ float4 main_composite(CompVSOut i) : SV_Target
     }
 #endif
 #if PART
-    float big = smoothstep(SMALL_BLUR, 2.5 * SMALL_BLUR, NearFar(ViewZ1(c_depth.SampleLevel(p_pt, suv, 0.0).x)).y * g_c2.y * Strength);
+    float big = smoothstep(SMALL_BLUR, 2.5 * SMALL_BLUR, NearFar(ViewZ1(c_depth.SampleLevel(p_pt, suv, 0.0).x)).y * COC_TEXELS * Strength);
 #endif
 #if SPREAD
     {
@@ -1622,12 +1651,12 @@ float4 main_composite(CompVSOut i) : SV_Target
             [unroll] for (int k = 0; k < 4; ++k)
             {
                 const float4 q = NearC4(ViewZ(c_depth.GatherRed(p_pt, uv + float2((k & 1) ? 1.0 : -1.0, (k & 2) ? 1.0 : -1.0) / dsz)));
-                n = max(n, max(max(q.x, q.y), max(q.z, q.w)) / g_c2.y);
+                n = max(n, max(max(q.x, q.y), max(q.z, q.w)) / COC_TEXELS);
             }
 #endif
-        m.x = max(m.x, saturate(n * g_c2.y * Strength - 0.5));
+        m.x = max(m.x, saturate(n * COC_TEXELS * Strength - 0.5));
 #if PART
-        big = max(big, saturate(n * g_c2.y * Strength - 0.5));
+        big = max(big, saturate(n * COC_TEXELS * Strength - 0.5));
 #endif
     }
 #endif
@@ -1652,9 +1681,9 @@ float4 main_composite(CompVSOut i) : SV_Target
     [branch] if (dsz.x < ssz.x * 0.9 && (step > 0.0 || SPREAD && any(nearL != 0.0)))
     {
         float2 nsz; c_near.GetDimensions(nsz.x, nsz.y);
-        const float2 at_ = uv * g_c3.xy * nsz - 0.5, f = frac(at_);
+        const float2 at_ = uv * USED_PART * nsz - 0.5, f = frac(at_);
         const float4 g = SPREAD ? c_near.GatherAlpha(p_lin, (floor(at_) + 1.0) / nsz) : 0.0, w = float4((1.0 - f.x) * f.y, f.x * f.y, f.x * (1.0 - f.y), (1.0 - f.x) * (1.0 - f.y));
-        const float  over = saturate(dot(w, max(g, 0.0))), under = saturate(dot(w, max(-g, 0.0))), a = min(over + under, 1.0), hair = under / max(1.0 - over, 1e-3);
+        const float  over = saturate(dot(w, CoverOf(g))), under = saturate(dot(w, HairCoverOf(g))), a = min(over + under, 1.0), hair = under / max(1.0 - over, 1e-3);
         const float3 near = nearL.rgb / max(a, 1e-3), front = near / (1.0 + max(near.r, max(near.g, near.b)));
         const float3 mixed = o / (1.0 + max(o.r, max(o.g, o.b))), s = scene / (1.0 + max(scene.r, max(scene.g, scene.b))), b = farL / (1.0 + max(farL.r, max(farL.g, farL.b)));
         const float  shown = saturate(hair) * m.x;
@@ -1672,7 +1701,7 @@ float4 main_composite(CompVSOut i) : SV_Target
 #endif
     [branch] if (FocusView)
     {
-        const float2 nf = NearFar(ViewZ1(c_depth.Sample(p_pt, uv).x)) / max(g_c2.x, 1e-6);
+        const float2 nf = NearFar(ViewZ1(c_depth.Sample(p_pt, uv).x)) / max(MAX_COC, 1e-6);
         const float  sharp = saturate(1.0 - max(nf.x, nf.y) * 25.0);
         const float  l = dot(o, float3(0.2126, 0.7152, 0.0722));
         o = lerp(o, l * float3(0.35, 1.6, 0.5) + float3(0.0, 0.03, 0.005), 0.65 * sharp);

@@ -616,10 +616,10 @@ template <typename T> static T clampv(T v, T lo, T hi) { return v < lo ? lo : v 
 static void set_look(Settings &st)
 {
 	const float deg = 3.14159265f / 180.0f;
-	const float live[16] = { st.strength, st.maxRadius, st.highlightGain, st.highlightThreshold, (float)st.blades, st.bladeRotation * deg, st.anamorphic, st.catEye,
+	const float live[LOOK_SIZE] = { st.strength, st.maxRadius, st.highlightGain, st.highlightThreshold, (float)st.blades, st.bladeRotation * deg, st.anamorphic, st.catEye,
 		st.discEdge, st.fringe, 0, st.gapFill, st.focusView ? 1.0f : 0.0f, 0, 0, 1  };
 	memcpy(st.mv.look[0], live, sizeof live); memcpy(st.mv.look[1], live, sizeof live);
-	float *p = st.mv.look[1]; p[0] *= st.gapFill; p[2] = st.mv.boost; p[8] = st.gapEdge; p[10] = st.discEdge; p[12] = 0;
+	float *p = st.mv.look[1]; p[LOOK_STRENGTH] *= st.gapFill; p[LOOK_GAIN] = st.mv.boost; p[LOOK_DISC_EDGE] = st.gapEdge; p[LOOK_EDGE] = st.discEdge; p[LOOK_FOCUS_VIEW] = 0;
 }
 
 static bool load_settings(const std::wstring &path, Settings &out, std::string &s)

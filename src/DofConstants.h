@@ -127,7 +127,7 @@ static void read_dof_constants()
 				set_lens(c, seen ? photo_focus(s, d, cam.pos, cam.q, cam.fov, cam.aspect, on) : d.focus, lens_coc(s, d), sharp_zone(s, d), 0, 0);
 			}
 			uint8_t *to = const_cast<uint8_t *>(it->second.cpu) + off;
-			memcpy(to + 16, c + 4, 32); float look[16]; memcpy(look, s.look[photo_twin()], sizeof look); if (want <= 0) look[13] = g_pastStill, look[14] = g_pastRoom; memcpy(to + kLookAt * 4, look, sizeof look); g_focusSet.fetch_add(want > 0, std::memory_order_relaxed);
+			memcpy(to + 16, c + 4, 32); float look[LOOK_SIZE]; memcpy(look, s.look[photo_twin()], sizeof look); if (want <= 0) look[LOOK_HELD] = g_pastStill, look[LOOK_ROOM] = g_pastRoom; memcpy(to + kLookAt * 4, look, sizeof look); g_focusSet.fetch_add(want > 0, std::memory_order_relaxed);
 		}
 	}
 	if (want > 0) return;

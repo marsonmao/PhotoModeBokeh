@@ -222,7 +222,7 @@ int main(int argc, char **argv)
 		int other = 0; bool slower = true, back = true; float last = 2;
 		for (float gap : { 0.f, 0.35f, 0.5f, 0.8f, 1.f }) for (int blades : { 0, 6 })
 		{
-			MvSettings a; a.gap = gap; a.blades = blades; a.hdr = true; for (int i = 0; i < 16; ++i) a.look[1][i] = 0.37f * (i + 1); a.look[1][11] = gap; a.look[1][13] = 0; MvSettings b = a;
+			MvSettings a; a.gap = gap; a.blades = blades; a.hdr = true; for (int i = 0; i < LOOK_SIZE; ++i) a.look[1][i] = 0.37f * (i + 1); a.look[1][LOOK_GAP] = gap; a.look[1][LOOK_HELD] = 0; MvSettings b = a;
 			for (float over : { 0.f, 0.1f, 0.2f }) { photo_move(b, over); other += b.gap != a.gap || b.move != 1 || memcmp(b.look[1], a.look[1], sizeof a.look[1]); for (int n = 0; n < kLens; ++n) { const LensPoint x = lens_point(a, n), y = lens_point(b, n); other += memcmp(&x, &y, sizeof x) != 0; } }
 			photo_move(b, 3); photo_move(b, 0); back &= b.gap == a.gap && b.move == 1 && !memcmp(b.look[1], a.look[1], sizeof a.look[1]);
 		}
