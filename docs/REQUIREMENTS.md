@@ -8,3 +8,7 @@
    is crisp, no artifacts.
 
 Every change names the requirement it serves. If it makes one of them worse, even a little, the maintainer decides before it is built.
+
+**We get there step by step.** A release does not have to meet all three in full. It can go out when, next to the last release, it is no worse in
+any of them and better in at least one, and its major bugs are fixed and tested. What is still missing goes on the list of known bugs and does
+not hold it up.
