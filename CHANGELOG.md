@@ -1,6 +1,9 @@
 # Changelog
 
 ## 1.3.2
+- New default look, close to a real fast lens: Strength 1.5 and no Highlight boost. Lights keep their colour, a person close to the camera
+  stays recognisable, and the photo is closer to the live view. Your saved settings stay as they are: click "Default" to get the new look.
+- New presets: the old default is now "Big discs". Portrait and Cinema are calmer, "Subtle" is gone because the new default is close to it.
 - Fixed: the game crashed on start with most versions of ReShade. If another program changes the
   graphics in a way the mod can't follow, the mod changes nothing and the panel says so.
 - Fixed: a saved photo could have about half the blur seen live. It happens when the game renders the photo twice, for example with DLSS

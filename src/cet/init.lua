@@ -1,10 +1,10 @@
 local DEFAULTS = {
     enabled = true,
-    strength = 4.0,
+    strength = 1.5,
     max_radius = 80,
     blades = 0,
     blade_rotation = 0,
-    highlight_gain = 8.0,
+    highlight_gain = 0.0,
     highlight_threshold = 0.2,
     glow = 0.0,
     quality = 128,
@@ -37,15 +37,15 @@ local STATES = {
 local LOOK_KEYS = { "strength", "max_radius", "blades", "blade_rotation", "highlight_gain", "highlight_threshold", "glow",
                     "cat_eye", "anamorphic", "disc_edge", "fringe" }
 local PRESETS = {
-    { name = "Default",      hint = "Big, bright, round discs.", v = {} },
-    { name = "Subtle",       hint = "Close to the game's own look, only cleaner and rounder.",
-      v = { strength = 1.5, highlight_gain = 1.0, highlight_threshold = 1.0 } },
-    { name = "Portrait",     hint = "Creamy background, slight cat-eye, lights stay calm.",
-      v = { strength = 3.0, highlight_gain = 2.0, highlight_threshold = 0.6, cat_eye = 0.4, disc_edge = -0.5 } },
+    { name = "Default",      hint = "Like a fast real lens: soft background, lights keep their colour.", v = {} },
+    { name = "Portrait",     hint = "Creamier background, slight cat-eye, lights stay calm.",
+      v = { strength = 2.5, cat_eye = 0.4, disc_edge = -0.5 } },
+    { name = "Big discs",    hint = "Big, bright, round discs, more than a real lens can do.\nThe default look up to 1.3.1.",
+      v = { strength = 4.0, highlight_gain = 8.0 } },
     { name = "Night lights", hint = "Maximum discs for neon and city lights.",
-      v = { strength = 5.0, max_radius = 96, cat_eye = 0.5 } },
+      v = { strength = 5.0, max_radius = 96, highlight_gain = 8.0, cat_eye = 0.5 } },
     { name = "Cinema",       hint = "Tall oval discs, like an anamorphic film lens.",
-      v = { anamorphic = 1.0, cat_eye = 0.3 } },
+      v = { strength = 2.5, anamorphic = 1.0, cat_eye = 0.3 } },
 }
 
 local S = {}
@@ -291,13 +291,13 @@ end
 
 local HINTS = {
     enabled     = "Off = the game's own depth of field.\nHandy for quick before/after comparisons.",
-    strength    = "Blur size compared with vanilla: x1 = vanilla amount, x4 = default.\nPhoto Mode's aperture still sets the base (lowest = most blur).",
+    strength    = "Blur size compared with vanilla: x1 = vanilla amount, x1.5 = default, above x2 = more than a real lens.\nPhoto Mode's aperture still sets the base (lowest = most blur).",
     limit       = "Caps the biggest discs; only matters when blur would exceed it.\nLower it if far lights look too big or grainy.",
     shape       = "Shape of the light discs.\nRound = modern lens; blades give polygon discs like a stopped-down lens.",
     rotation    = "Turns the polygon discs. Only for shapes with blades.",
     hl_gain     = "Makes bright lights stay crisp, punchy discs instead of fading into the blur.\n0 = plain average.",
     hl_thresh   = "How bright a light must be to get the boost.\nLower = more lights turn into bright discs.",
-    glow        = "Lets the light discs spread a soft haze over the picture, hair and face too.\n0 = clean, 1 = full haze.",
+    glow        = "Lets the light discs spread a soft haze over the picture, hair and face too.\n0 = clean, 1 = full haze. Needs some Highlight boost.",
     cat_eye     = "Squashes the discs towards the corners of the picture, like a fast lens wide open.",
     anamorphic  = "Tall oval discs, the look of anamorphic film lenses. 1 = half as wide as tall.",
     disc_edge   = "How each disc is filled.\nBelow 0: fades towards the rim (creamy). Above 0: bright rim (soap bubbles).",
