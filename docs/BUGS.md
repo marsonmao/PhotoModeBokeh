@@ -35,6 +35,7 @@ exact files of a release. `unchecked`: never looked at in the game. `tests/relea
 | lamp-discs | Photo only: small lamps on a blurred person become bright white discs; gone with Highlight boost 0. Also in 1.3.1 | | | open |
 | cyan-patch | A person dissolved by very strong blur in front of a bright sign: a cyan patch with a hard lower edge, live and in the photo (1.3.1: only live) | | | open |
 | sign-over-face | A bright sign right behind the head of a strongly blurred person shines over the face, much more in the photo than live. Seen in one view, upscaler off. Also in 1.3.1 | | | open |
+| rail-edge | Photo at Big discs and Night lights: a slightly blurred railing in front of a bright sign has a hard, jagged edge. Fine at Highlight boost 0; live and 1.3.1 not checked | | | open |
 | people | Other characters and male V: autofocus only tested offline | | | unchecked |
 | close-up | Autofocus very close to the face aimed behind the eyes | run: close-up at 12 cm | close-up | fixed |
 | hotkeys | The three hotkeys: only tested offline | | | unchecked |
