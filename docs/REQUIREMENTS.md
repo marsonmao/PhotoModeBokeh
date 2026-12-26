@@ -8,5 +8,3 @@
    is crisp, no artifacts.
 
 Every change names the requirement it serves. If it makes one of them worse, even a little, the maintainer decides before it is built.
-A test compares the live view with the photo of the same build, and both with the unmodified game. "Same as the last version" is not enough.
-`tests/release_check.py` refuses a release without proof from the game for all three: `req-1-same`, `req-2-simple`, `req-3-lens`.
