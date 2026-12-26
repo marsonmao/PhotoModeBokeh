@@ -47,7 +47,8 @@ Each pass gets 256 bytes, of which the game uses 14 floats:
   near layer never covers fully. `HairCover` = may not cover sharp pixels.
 - **Hidden background** under a near object: live, the far layer searches up to 2.2 times the near radius + 3 texels, but not much further than
   the nearest it finds. Anything blurred at most half as much counts, also in front of the focus, or a sign behind it shines onto the person.
-  Photos: radius + 3, only behind the focus. At the outline itself the background gets the blur found right beside it.
+  Photos: radius + 3, only behind the focus. Of what it finds, the less blurred counts
+  more: a wall hides a sign further away. At the outline itself the background gets the blur right beside it.
 - Background has more than half of the largest blur (`Deep`): twice the focus distance or further.
 - `RUN` writes a pass out twice; the compiler removes all disc shaping from the copy for plain round discs.
 - Clean edges off = `EDGE_FIX 0` and `PREP_SPLIT 0`: the game's own rules.

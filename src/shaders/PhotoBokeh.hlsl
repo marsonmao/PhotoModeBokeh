@@ -517,8 +517,8 @@ void Gather(uint2 px)
             if (tap.a < 0.0 && !(HAIR && over > 0.0)) continue;
             if (first < 0.0) first = r01;
             const float  w   = exp2(-BEHIND_NEAR * (r01 - first));
-            const float  calm = w / (1.0 + BEHIND_CALM * Luma(tap.rgb));
-            if (tap.a > 0.0) { fCol += tap.rgb * calm; fCoc += tap.a * calm; fW += calm; } else { bCol += tap.rgb * calm; bW += w; }
+            if (tap.a > 0.0) { const float f = w / (1.0 + tap.a * Strength); fCol += tap.rgb * f; fCoc += tap.a * f; fW += f; }
+            else { bCol += tap.rgb * (w / (1.0 + BEHIND_CALM * Luma(tap.rgb))); bW += w; }
         }
         if (fW > 0.0) tile = max(tile, fCoc / fW);
     }
