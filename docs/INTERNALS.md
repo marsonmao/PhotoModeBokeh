@@ -58,6 +58,8 @@ Each pass gets 256 bytes, of which the game uses 14 floats:
 - Must match: `lens_order` in `MultiView.h` and `LENS_ORDER` in the shader; `cell_samples` and `CellProfile`.
 - Every frame fills its own share of the disc, or 22 soft spots add up to a soft rim.
 - A frame's sharp zone is moved back into place (`ZoneUv`), or the moving camera blurs it.
+- The blur inside a frame has already boosted the lamps in front of the focus, so the average boosts only discs that are still about as bright
+  as a lamp. The exact weight is known only in the blur pass.
 - A spark seen by one lens point counts at most twice the next brightest frame. Sharp things are averaged as seen on screen, so one odd frame
   changes a pixel by at most 1/22 of white.
 - The cover is a click-through window with its own thread, because the game's UI and CET stand still during a photo. Its darkness and fade are

@@ -16,6 +16,10 @@ a, b = R('fg_near_live')[..., 0], R('fg_near')[..., 0]; la, lb = (np.maximum(q[1
 check(0.8 < lb / la < 1.2 and f < 120, f'just outside the sharp zone: light {100 * lb / la:.0f} % of the live view, one-frame spark at {f:.0f} (base 48)')
 a, b = (R(n)[315:445, 495:625, 0] for n in ('fg_near_live', 'fg_near')); la, lb = (np.maximum(q - 48, 0).sum() for q in (a, b))
 check(0.94 < lb / la < 1.06, f'light on a blurred object in front: {100 * lb / la:.0f} % of the live view')
+def disc_light(n, r):
+    v = R(n) / 255; v = np.where(v <= 0.04045, v / 12.92, ((v + 0.055) / 1.055) ** 2.4).mean(2); d = np.hypot(xx - 560, yy - 380); return np.maximum(v - np.median(v[(d > r + 6) & (d < r + 16)]), 0)[d < r].sum()
+for n, r, want, t in (('fg_lamp', 139, 14000, 'strong'), ('fg_lamp_mid', 62, 1952, 'medium')):
+    v = disc_light(n, r) / want; check(0.85 < v < 1.2, f'photo, small lamp on an object with {t} blur: {100 * v:.0f} % of the light of a calculated lens')
 m = np.hypot(xx - 560, yy - 380) < 112; a, b = (np.percentile(R(n)[..., 0][m], 1) for n in ('fg_close_live', 'fg_close'))
 check(min(a, b) > 250, f'light much nearer than the focus: a full round disc, darkest part {a:.0f} live, {b:.0f} photo (of 255)')
 def disc(g): m = g > 0.25 * np.percentile(g, 99.5); return np.sqrt(m.sum() / np.pi), np.hypot(xx - 560, yy - 380)[m].max()

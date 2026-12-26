@@ -23,7 +23,7 @@ struct LightSum
 	void add(const float *b, const float *s, const float *f, const float *m, float w)
 	{
 		const float o = 1 - m[1], q = o * (1 - m[0]) / (1 + top(s)), i = 1 / fmaxf(m[1], 1e-3f);
-		const float h = 1 + gain * fmaxf(fminf((0.2126f * f[0] + 0.7152f * f[1] + 0.0722f * f[2]) * i, cap) - from, 0), c1[3] = { f[0] * i, f[1] * i, f[2] * i };
+		const float l = fminf((0.2126f * f[0] + 0.7152f * f[1] + 0.0722f * f[2]) * i, cap), full = fminf(l / 3, 1), h = 1 + gain * fmaxf(l - from, 0) * full * full, c1[3] = { f[0] * i, f[1] * i, f[2] * i };
 		back.add(b, w * o * m[2]); front.add(c1, w * h * m[1]); for (int c = 0; c < 3; ++c) sharp[c] += s[c] * q;
 		frontA += m[1] * w; openW += w * o; open += o; share += o * m[0]; all += w;
 	}
@@ -90,7 +90,7 @@ float Part(float4 most, float next) { return Reach > 0 ? clamp(2 * next / max(To
 	if (Mode == 2) { const float w = Weight(p); const float3 c = Get(p); sum.Store2(a + 8, Half2(Un(sum.Load2(a + 8)) + float4(c * (o * (1 - m.x) / (1 + Top(c))), w * o) * n)); return; }
 	if (Mode == 3)
 	{
-		const float w = Weight(p); const float3 c = Get(p) / max(m.y, 1e-3); const float h = 1 + Gain * max(min(dot(c, float3(0.2126, 0.7152, 0.0722)), 4) - From, 0);
+		const float w = Weight(p); const float3 c = Get(p) / max(m.y, 1e-3); const float l = min(dot(c, float3(0.2126, 0.7152, 0.0722)), 4), full = min(l / 3, 1), h = 1 + Gain * max(l - From, 0) * full * full;
 		sum.Store(a + 52, Half2(float4(next.x, Add(a + 16, a + 44, c, w * h * m.y, next.y, true), 0, 0)).x);
 		const uint3 v = sum.Load3(a + 16); const uint b = sum.Load(a + 32); sum.Store(a + 20, Half2(float4(f16tof32(v.y), f16tof32(v.y >> 16) + o * n, 0, 0)).x);
 		sum.Store(a + 32, Half2(float4(f16tof32(b), f16tof32(b >> 16) + m.y * w * n, 0, 0)).x); sum.Store(a + 24, Half2(float4(f16tof32(v.z) + o * m.x * n, f16tof32(v.z >> 16) + w * n, 0, 0)).x); return;

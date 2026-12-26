@@ -46,6 +46,7 @@ finished pictures are averaged instead. The rules, and what the tests in `tests/
 | A light that gets brighter during the photo gives no ring | centre 0.9 to 1.1 of the rim | 1.05 |
 | Edge of a blurred object in front of a light | 0.25 px off a straight line | 0.08 px |
 | Light on a blurred object in front | 94 to 106 % of the live view | 98 % |
+| Small lamp on a blurred object in front | 85 to 120 % of the light of a calculated lens | 98 to 116 % |
 | Light much nearer than the focus: full round disc | 250 everywhere in it | 255 |
 | Glow over a person in front of lights, against the game's own | 0.8 to 1.1 times | 0.99 to 1.02 (without the correction 6 to 12) |
 | Glow around the lamps, against the game's own | 0.8 to 1.2 times | 0.98 to 1.01 |

@@ -32,7 +32,7 @@ exact files of a release. `unchecked`: never looked at in the game. `tests/relea
 | grey-smear | One photo had soft grey smears in the bangs, cause unknown | | | open |
 | two-people | With two characters the autofocus takes V, also when the game focuses on the other one. Also in 1.3.1 | | | open |
 | gold-sparkle | Photo only: golden sparkles on light, blurred hair tips. Also in 1.3.1 | | | open |
-| lamp-discs | Photo only: small lamps on a blurred person become bright white discs; gone with Highlight boost 0. Also in 1.3.1 | | | open |
+| lamp-discs | Photo only: small lamps on a blurred person become bright white discs; gone with Highlight boost 0. Also in 1.3.1 | foreground: photo, small lamp on an object | near-photo | fixed |
 | cyan-patch | A person dissolved by very strong blur in front of a bright sign: a cyan patch with a hard lower edge, live and in the photo (1.3.1: only live) | | | open |
 | sign-over-face | A bright sign right behind the head of a strongly blurred person shines over the face, much more in the photo than live. Seen in one view, upscaler off. Also in 1.3.1 | | | open |
 | rail-edge | Photo at Big discs and Night lights: a slightly blurred railing in front of a bright sign has a hard, jagged edge. Fine at Highlight boost 0; live and 1.3.1 not checked | | | open |
@@ -62,7 +62,7 @@ exact files of a release. `unchecked`: never looked at in the game. `tests/relea
 - **photo-vanilla:** the same place with the mod off: every preset differs clearly from it.
 - **close-up:** face at about 20 cm, autofocus on: eyes sharp in the photo. Log: "on an eye".
 - **near-photo:** focus 8 m, V at 1, 2 and 3 m, lights behind: photo like live, no petals, no signs through V. V sharp with a wall near the camera:
-  hair edge as without the wall.
+  hair edge as without the wall. Lamps on a blurred V at 4 / 8: discs dimmer than in 1.3.2, no scratches or steps in them.
 - **live-hair:** thin hair in front of a bright light, upscaler at its lowest quality and off, face and full body: not worse than vanilla or the last
   release.
 - **live-motion:** the same view while V changes the pose, while the camera moves, and one second after: no traces of old hair.
