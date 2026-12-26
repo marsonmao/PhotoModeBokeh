@@ -42,7 +42,7 @@ if len(sys.argv) > 2:
     live, part = [{}, {'HISTORY': '1'}], [{**PHOTO, 'PART': str(i)} for i in (1, 2, 3, 4)]
     kinds = [('main_gather', 'cs_5_1', live[:1] + [PHOTO], '01'), ('main_fill', 'cs_5_1', live + [PHOTO], '01'), ('main_prep', 'cs_5_1', live + [PHOTO], '0'), ('main_composite', 'ps_5_1', live[:1] + [PHOTO] + part, '0'), ('main_composite_vs', 'vs_5_1', live[:1], '0')]
     jobs = [(e, p, {**x, **o, 'FIELD': f}, c) for e, p, xs, fs in kinds for x in xs for f in fs for o in on for c in (('128', '96', '48') if e in ('main_gather', 'main_fill') else ('128',))]
-    with ThreadPoolExecutor(10) as pool: new, was = [list(m) for m in [pool.map(lambda j: bytecode(*j, t), jobs) for t in (src, old)]]
+    with ThreadPoolExecutor(10) as pool: new, was = [list(m) for m in [pool.map(lambda j, t=t: bytecode(*j, t), jobs) for t in (src, old)]]
     other = [j for j, a, b in zip(jobs, new, was) if a is None or a != b]; ok &= not other
     print(f"{'FAIL' if other else 'OK  '} {len(jobs) - len(other)} of {len(jobs)} variants are the same code as {sys.argv[2]}", *other[:6], sep='\n')
 sys.exit(0 if ok else 1)
