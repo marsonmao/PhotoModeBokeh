@@ -22,8 +22,8 @@ struct R4PluginInfo { R4SemVer sdk; const wchar_t *name; const wchar_t *author; 
 
 static const wchar_t *kName = L"Photo Mode Bokeh";
 #define PB_VERSION_MAJOR 1
-#define PB_VERSION_MINOR 3
-#define PB_VERSION_PATCH 1
+#define PB_VERSION_MINOR 4
+#define PB_VERSION_PATCH 0
 
 static std::wstring g_dir;
 static std::wstring g_cetDir;
@@ -45,17 +45,17 @@ static std::atomic<bool> g_photoSet{ false };
 enum Kind { GATHER = 0, FILL = 1, PREP = 2, COMPOSITE = 3 };
 constexpr int kNumTargets = 9;
 constexpr int kNumShaders = 6;
-struct Target { const char *hashPrefix; int field; Kind kind; const char *label; };
+struct Target { const char *hashPrefix; int field; Kind kind; const char *label; const char *hash251 = ""; };
 static const Target kTargets[kNumTargets] = {
 	{ "fa7e56eb5182", 1, GATHER, "far blur (h)" },
 	{ "186bf9fef815", 0, GATHER, "near blur (h)" },
 	{ "abe57525e34b", 1, FILL,   "far combine (v)" },
 	{ "7243773b51b6", 0, FILL,   "near combine (v)" },
-	{ "0fe0b2d65057", 0, PREP,   "downsample + CoC" },
-	{ "91c33fe72e0c", 0, COMPOSITE, "composite A" },
-	{ "91c33fe72e0c", 0, COMPOSITE, "composite B" },
-	{ "91c33fe72e0c", 0, COMPOSITE, "composite C" },
-	{ "91c33fe72e0c", 0, COMPOSITE, "composite D" },
+	{ "0fe0b2d65057", 0, PREP,   "downsample + CoC", "5212efc37333" },
+	{ "91c33fe72e0c", 0, COMPOSITE, "composite A", "c171c6de65eb" },
+	{ "91c33fe72e0c", 0, COMPOSITE, "composite B", "c171c6de65eb" },
+	{ "91c33fe72e0c", 0, COMPOSITE, "composite C", "c171c6de65eb" },
+	{ "91c33fe72e0c", 0, COMPOSITE, "composite D", "c171c6de65eb" },
 };
 
 struct Slot
@@ -93,7 +93,7 @@ static int match_target(const void *code, size_t size)
 	const uint8_t *p = static_cast<const uint8_t *>(code) + 4;
 	for (int i = 0; i < 6; ++i) { h[2 * i] = hx[p[i] >> 4]; h[2 * i + 1] = hx[p[i] & 15]; }
 	h[12] = 0;
-	for (int t = 0; t < kNumTargets; ++t) if (memcmp(h, kTargets[t].hashPrefix, 12) == 0) return t;
+	for (int t = 0; t < kNumTargets; ++t) if (!strcmp(h, kTargets[t].hashPrefix) || !strcmp(h, kTargets[t].hash251)) return t;
 	return -1;
 }
 
@@ -722,7 +722,7 @@ static const char *state_text(const Settings &s)
 	if (g_incompatible) return "unsupported";
 	if (!g_enabled) return "off";
 	if (!g_gate) return "closed";
-	if (g_shaders < kNumShaders) return "waiting";
+	if (g_shaders < kNumShaders) return g_mvReady ? "waiting" : "unsupported";
 	if (!g_complete || (g_mvReady && s.movingCamera && !g_photoSet)) return "building";
 	{ std::lock_guard<std::mutex> lk(g_mvMx); if (GetTickCount64() - g_dofAt > 1000 && !photo_frozen()) return "no_dof"; }
 	return "ready";
