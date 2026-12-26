@@ -1,11 +1,12 @@
 local DEFAULTS = {
     enabled = true,
-    strength = 4.0,
+    strength = 1.5,
     max_radius = 80,
     blades = 0,
     blade_rotation = 0,
-    highlight_gain = 8.0,
+    highlight_gain = 0.0,
     highlight_threshold = 0.2,
+    glow = 0.0,
     quality = 128,
     smooth = true,
     clean_edges = true,
@@ -22,34 +23,36 @@ local GOOD, BUSY, NOTE = { 0.55, 0.85, 0.55 }, { 1.0, 0.85, 0.35 }, { 1.0, 0.65,
 local STATES = {
     ready       = { "Ready", GOOD },
     building    = { "Getting ready, a few seconds...", BUSY },
+    asked       = { "Waiting for the plugin...", BUSY },
     off         = { "Off: this is the game's own blur", NOTE },
     closed      = { "Open Photo Mode to see changes", NOTE },
     waiting     = { "Open Photo Mode to see changes", NOTE },
     no_dof      = { "Turn on depth of field in Photo Mode", NOTE },
     unsupported = { "Not made for this version of the game", NOTE },
+    blocked     = { "Can't work with this graphics setup", NOTE },
     error       = { "Error, using the game's own blur", NOTE },
     stopped     = { "Plugin not running: is RED4ext installed?", NOTE },
 }
 
-local LOOK_KEYS = { "strength", "max_radius", "blades", "blade_rotation", "highlight_gain", "highlight_threshold",
+local LOOK_KEYS = { "strength", "max_radius", "blades", "blade_rotation", "highlight_gain", "highlight_threshold", "glow",
                     "cat_eye", "anamorphic", "disc_edge", "fringe" }
 local PRESETS = {
-    { name = "Default",      hint = "Big, bright, round discs.", v = {} },
-    { name = "Subtle",       hint = "Close to the game's own look, only cleaner and rounder.",
-      v = { strength = 1.5, highlight_gain = 1.0, highlight_threshold = 1.0 } },
-    { name = "Portrait",     hint = "Creamy background, slight cat-eye, lights stay calm.",
-      v = { strength = 3.0, highlight_gain = 2.0, highlight_threshold = 0.6, cat_eye = 0.4, disc_edge = -0.5 } },
+    { name = "Default",      hint = "Like a fast real lens: soft background, lights keep their colour.", v = {} },
+    { name = "Portrait",     hint = "Creamier background, slight cat-eye, lights stay calm.",
+      v = { strength = 2.5, cat_eye = 0.4, disc_edge = -0.5 } },
+    { name = "Big discs",    hint = "Big, bright, round discs, more than a real lens can do.\nThe default look up to 1.3.1.",
+      v = { strength = 4.0, highlight_gain = 8.0 } },
     { name = "Night lights", hint = "Maximum discs for neon and city lights.",
-      v = { strength = 5.0, max_radius = 96, cat_eye = 0.5 } },
+      v = { strength = 5.0, max_radius = 96, highlight_gain = 8.0, cat_eye = 0.5 } },
     { name = "Cinema",       hint = "Tall oval discs, like an anamorphic film lens.",
-      v = { anamorphic = 1.0, cat_eye = 0.3 } },
+      v = { strength = 2.5, anamorphic = 1.0, cat_eye = 0.3 } },
 }
 
 local S = {}
 local overlayOpen = false
 local dirty, lastSave = false, 0
 local before = nil
-local status, lastStatusRead = {}, -10
+local status, lastStatusRead, statusAsked = {}, -10, 0
 local focusView = false
 local photoMode = false
 local lastModeCheck = -10
@@ -108,6 +111,13 @@ local function readStatus()
     local ok, data = pcall(function() return json.decode(f:read("*a")) end)
     f:close()
     if ok and type(data) == "table" then status = data end
+    if status.state == "asked" and os.clock() - statusAsked > 20 then status = { state = "stopped" } end
+end
+
+local function askStatus()
+    local f = io.open("status.json", "w")
+    if f then f:write(json.encode({ state = "asked" })); f:close() end
+    statusAsked = os.clock()
 end
 
 local function presetValue(p, k) if p.v[k] ~= nil then return p.v[k] end return DEFAULTS[k] end
@@ -179,6 +189,7 @@ end
 registerForEvent("onInit", function()
     load()
     save()
+    askStatus()
 
     ObserveAfter("PhotoModePlayerEntityComponent", "SetupInventory", function(component)
         for _, c in ipairs(characters) do if c == component then return end end
@@ -280,17 +291,18 @@ end
 
 local HINTS = {
     enabled     = "Off = the game's own depth of field.\nHandy for quick before/after comparisons.",
-    strength    = "Blur size compared with vanilla: x1 = vanilla amount, x4 = default.\nPhoto Mode's aperture still sets the base (1.0 = most blur).",
+    strength    = "Blur size compared with vanilla: x1 = vanilla amount, x1.5 = default, above x2 = more than a real lens.\nPhoto Mode's aperture still sets the base (lowest = most blur).",
     limit       = "Caps the biggest discs; only matters when blur would exceed it.\nLower it if far lights look too big or grainy.",
     shape       = "Shape of the light discs.\nRound = modern lens; blades give polygon discs like a stopped-down lens.",
     rotation    = "Turns the polygon discs. Only for shapes with blades.",
     hl_gain     = "Makes bright lights stay crisp, punchy discs instead of fading into the blur.\n0 = plain average.",
     hl_thresh   = "How bright a light must be to get the boost.\nLower = more lights turn into bright discs.",
+    glow        = "Lets the light discs spread a soft haze over the picture, hair and face too.\n0 = clean, 1 = full haze. Needs some Highlight boost.",
     cat_eye     = "Squashes the discs towards the corners of the picture, like a fast lens wide open.",
     anamorphic  = "Tall oval discs, the look of anamorphic film lenses. 1 = half as wide as tall.",
     disc_edge   = "How each disc is filled.\nBelow 0: fades towards the rim (creamy). Above 0: bright rim (soap bubbles).",
     fringe      = "Warm rim and bluish centre on the light discs, like an old lens.\nSubtle; pairs well with a bright disc edge. 0 = off.",
-    sharp_depth = "Makes the sharp range around the focus wider or thinner, in the live view and in photos.\nPhoto Mode's aperture sets the range itself: 1 = razor thin with the biggest blur, higher = more in focus,\n100 = everything sharp. Raise this if the nose or hair goes soft; 0 = a pure lens at every aperture.",
+    sharp_depth = "Makes the sharp range around the focus wider or thinner, in the live view and in photos.\nPhoto Mode's aperture sets the range itself: lowest = razor thin with the biggest blur, higher = more in focus,\nslider at its maximum = everything sharp. Raise this if the nose or hair goes soft; 0 = a pure lens at every aperture.",
     focus_view  = "Shows in green what is in focus.\nOnly visible while this overlay is open, so it never ends up in a photo.",
     quality     = "Samples per pixel. Higher = smoother discs, slightly slower.\nA new choice takes a few seconds the first time.",
     moving_camera = "Space photos only: the camera moves a few centimetres between the frames of a photo, like light\nthrough a real lens. Cleaner hair and edges, no extra photo time. The live view stays the same.",
@@ -343,6 +355,7 @@ registerForEvent("onDraw", function()
         S.highlight_gain = stepper("Highlight boost", S.highlight_gain, 0.0, 8.0, 0.5, "%.1f", false, HINTS.hl_gain)
         ImGui.BeginDisabled(S.highlight_gain == 0)
         S.highlight_threshold = stepper("Highlight threshold", S.highlight_threshold, 0.2, 4.0, 0.1, "%.2f", false, HINTS.hl_thresh)
+        S.glow = stepper("Dreamy glow", S.glow, 0.0, 1.0, 0.05, "%.2f", false, HINTS.glow)
         ImGui.EndDisabled()
         S.blades = combo("Aperture shape", S.blades, SHAPES, SHAPE_VALUE, HINTS.shape)
         ImGui.BeginDisabled(S.blades == 0)
@@ -372,7 +385,7 @@ registerForEvent("onDraw", function()
 
         ImGui.Separator()
         if status.state == "building" then ImGui.TextColored(state[2][1], state[2][2], state[2][3], 1.0, state[1])
-        else ImGui.TextDisabled("Photo Mode's aperture still sets the blur: 1.0 = most.") end
+        else ImGui.TextDisabled("Photo Mode's aperture still sets the blur: lowest = most.") end
         ImGui.TextDisabled("For a photo, close this overlay and press Space.")
     end
     ImGui.End()

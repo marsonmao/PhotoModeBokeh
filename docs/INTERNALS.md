@@ -20,12 +20,16 @@ Each pass gets 256 bytes, of which the game uses 14 floats:
 | 10 | not needed by us | sharp zone, part of the focus distance |
 | 11 | 0 | -1 = live view, -2 - n = photo frame n |
 | 12, 13 | used part of the buffer | same |
-| 16 to 31 | unused | look settings, `g_look`, last one 1 = valid |
+| 16 to 31 | unused | look settings, `g_look`, last one 1 = valid. Live: 29 = the last frame's hair mask still counts, 30 = pixels in its buffer |
 
 - The limits are 20 % before and behind the focus. Their ratio is then 1.5. When the autofocus has lost its target they are equal.
 - `parse_dof` rejects changed constants, so they are changed once. The game writes fresh ones for every frame.
+- Other passes have 256 bytes that start with a texel size too, one of them only ones after it. The blur's own have float 9 times float 1,
+  divided by float 13, equal to 0.008. While those are around (3 s), nothing else is read or changed.
+  Later, floats 2 and 3 must be 0: the lens flare and the glow have a second texel size there. Its block of ones made photos weak, and our lens
+  in it gave green flashes, most without an upscaler.
 - The buffers are found by their mapped address. An object attached to each buffer removes the entry when the game frees it.
-- Look settings reach only the first and last pass. The passes in between read them from 5 texels of the layers, divided by 1024 and with
+- Look settings reach only the first and last pass. The passes in between read them from 6 texels of the layers, divided by 1024 and with
   alpha -1, so that they never count as a colour.
 
 ## Passes
@@ -36,7 +40,17 @@ Each pass gets 256 bytes, of which the game uses 14 floats:
   per tap, because a filtered tap mixes sharp and blurred across an edge. Behind the focus every pixel blurs with its own size.
 - **Fill:** a small disc of one lattice cell closes the gaps between the taps, weighted by how much light each neighbour collected.
 - **Composite:** in the live view depth is coarser than colour and jittered. Its mask is scaled up along the edges of the colour
-  picture (joint bilateral filter), or hair gets crawling dots. Photo frames have full-resolution depth.
+  picture (hair coverage around the pixel, then the closest colour), or hair in front of lights breaks up. Photo frames have full-resolution depth.
+- **Hair mask:** averaged over frames while the picture stands still, one frame each while it moves (`HISTORY`, `History.h`). Every
+  colour pixel has three shares: sharp, slightly blurred, background. Buffer: 16 bytes with the picture size and a frame counter, then per colour pixel 9 bits sharp, 9 bits slightly
+  blurred, 2 bits edge, 7 bits brightness, 5 bits age. Edge 0 = no edge here, the second field then holds the pixel's own blur / 80. The far
+  layer's alpha carries four codes of 0 to 12, base 13, as a negative half float. Code 0 = no edge, the composite uses the pixel's own depth.
+  Code 1 = stays sharp. See `docs/decisions/20261225-hair-over-lights.md`.
+- **Slightly blurred hair** goes into the near layer, over the blurred background. The low 5 bits of its CoC are its share there, 31 = really in
+  front of the focus. The near layer's alpha is negative where this hair lies: it may not cover sharp pixels. Only while depth is coarser than colour.
+  They make the radius up to 3 % wrong, so radii within 3 % of the largest nearby count as equal to it (`RadiusOf`), or the near layer never covers fully.
+- **Hidden background:** under a near object the live far layer looks for background up to 2.2 times the near radius + 3 texels away, but not much further than the nearest it finds. Whatever is blurred at most half as much counts as background too, also in front of the focus; skipping it lets a sign behind it shine onto the person. Photos: radius + 3, and nothing in front of the focus counts.
+- Background is only what has more than half of the largest blur (`Deep`), so twice the focus distance or further.
 - `RUN` writes a pass out twice. The compiler removes all disc shaping from the copy for plain round discs.
 - Clean edges off = `EDGE_FIX 0` and `PREP_SPLIT 0`: the game's own rules.
 
@@ -60,6 +74,12 @@ Each pass gets 256 bytes, of which the game uses 14 floats:
 - Replaced pipelines are released with a delay, the graphics card may still use them.
 - File times move in steps of up to 16 ms. A settings file younger than that is read again, or the second of two fast clicks is lost.
 - The averaging and the exposure pass run between the game's own compute passes. They put its root arguments back afterwards.
+- **Glow** (`Bloom.h`): the game makes smaller and smaller copies of the picture, 9 samples each, and limits the brightest channel (`kBloomHash`).
+  `bloom_take` reads the picture after the composite and compares it with a sharp copy (`Meter.h`), both under the game's own limit: a small lamp loses much of
+  its light there, a large disc does not. In cells of 15x15 it adds up the light the discs gained and the
+  lamps lost, in a window as wide as the blur, and keeps only that share of the gain. `bloom_put` scales the largest of the game's copies. Pixels that the
+  blur did not change stay exactly the same. In photos the sharp copy is averaged over the lens points. If the game's shader is not found, the glow stays as it is and
+  the log says so once; the blur does not depend on it.
 - If the averaging in real light fails once, photos use the game's averaging until the next start.
 
 ## Panel
@@ -81,7 +101,8 @@ For tests, added by hand to `settings.json`:
 | `mv_light_gpu` | 0 = average the finished pictures |
 | `mv_calm` | 0 = keep sparks |
 | `mv_lag` | frames that drawing runs behind the camera update |
-| `meter` | 0 = the game's exposure |
+| `meter` | 0 = the game's exposure, and the glow is not corrected either |
+| `hair` | 0 = the hair mask comes from one frame |
 | `log_frame_time` | 1 = log the mean frame time |
 
 `METER_SHADER` in `local.env` can point to the game's own exposure shader, then `tests/meter.sh` checks against that one too.

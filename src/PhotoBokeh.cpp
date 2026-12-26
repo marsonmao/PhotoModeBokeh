@@ -23,7 +23,7 @@ struct R4PluginInfo { R4SemVer sdk; const wchar_t *name; const wchar_t *author; 
 static const wchar_t *kName = L"Photo Mode Bokeh";
 #define PB_VERSION_MAJOR 1
 #define PB_VERSION_MINOR 3
-#define PB_VERSION_PATCH 1
+#define PB_VERSION_PATCH 2
 
 static std::wstring g_dir;
 static std::wstring g_cetDir;
@@ -41,12 +41,12 @@ static void logf(const char *fmt, ...)
 	va_end(ap);
 }
 
-static std::atomic<bool> g_photoSet{ false };
+static std::atomic<bool> g_photoSet{ false }, g_photoWhole{ false };
 enum Kind { GATHER = 0, FILL = 1, PREP = 2, COMPOSITE = 3 };
 constexpr int kNumTargets = 9;
 constexpr int kNumShaders = 6;
 struct Target { const char *hashPrefix; int field; Kind kind; const char *label; };
-static const Target kTargets[kNumTargets] = {
+static Target kTargets[kNumTargets] = {
 	{ "fa7e56eb5182", 1, GATHER, "far blur (h)" },
 	{ "186bf9fef815", 0, GATHER, "near blur (h)" },
 	{ "abe57525e34b", 1, FILL,   "far combine (v)" },
@@ -78,9 +78,11 @@ static std::atomic<bool> g_enabled{ true };
 static std::atomic<bool> g_gate{ true };
 static std::atomic<bool> g_complete{ false };
 static std::atomic<bool> g_incompatible{ false };
-static bool active() { return g_enabled.load(std::memory_order_relaxed) && g_gate.load(std::memory_order_relaxed) && g_complete.load(std::memory_order_acquire); }
+static std::atomic<bool> g_mvReady{ false };
+static bool active() { return g_mvReady.load(std::memory_order_relaxed) && g_enabled.load(std::memory_order_relaxed) && g_gate.load(std::memory_order_relaxed) && g_complete.load(std::memory_order_acquire); }
 static std::atomic<uint32_t> g_rebuildGen{ 1 };
 
+#include "Wrapped.h"
 #include "Cover.h"
 #include "MultiView.h"
 #include "DofConstants.h"
@@ -99,23 +101,22 @@ static int match_target(const void *code, size_t size)
 
 static void register_pipeline(int t, ID3D12Device *dev, ID3D12PipelineState *pso, ID3D12RootSignature *rs, UINT nodeMask, const char *via)
 {
-	if (!pso || !rs) return;
+	if (!pso || !rs || !take_device(dev)) return;
 	std::lock_guard<std::mutex> lk(g_slotMx);
 	Slot &s = g_slots[t];
 	pso->AddRef(); rs->AddRef();
 	ID3D12PipelineState *oldOrig = s.orig.exchange(pso);
-	s.builtKey[0].clear(); s.builtKey[1].clear(); g_complete = false; g_photoSet = false;
+	s.builtKey[0].clear(); s.builtKey[1].clear(); g_complete = false; g_photoSet = false; g_photoWhole = false;
 	if (s.rootSig) s.rootSig->Release();
 	s.rootSig = rs; s.nodeMask = nodeMask;
 	if (oldOrig) oldOrig->Release();
-	if (!g_device.load()) { dev->AddRef(); g_device = dev; }
 	g_rebuildGen++;
 	logf("found %s (%s) via %s: pipeline %p", kTargets[t].label, kTargets[t].hashPrefix, via, (void *)pso);
 }
 
 static void register_graphics(int t, ID3D12Device *dev, ID3D12PipelineState *pso, const D3D12_GRAPHICS_PIPELINE_STATE_DESC &d, const char *via)
 {
-	if (!pso || !d.pRootSignature) return;
+	if (!pso || !d.pRootSignature || !take_device(dev)) return;
 	{
 		std::lock_guard<std::mutex> lk(g_slotMx);
 		int pick = -1;
@@ -135,7 +136,7 @@ static void register_graphics(int t, ID3D12Device *dev, ID3D12PipelineState *pso
 	Slot &s = g_slots[t];
 	pso->AddRef(); d.pRootSignature->AddRef();
 	ID3D12PipelineState *oldOrig = s.orig.exchange(pso);
-	s.builtKey[0].clear(); s.builtKey[1].clear(); g_complete = false; g_photoSet = false;
+	s.builtKey[0].clear(); s.builtKey[1].clear(); g_complete = false; g_photoSet = false; g_photoWhole = false;
 	if (s.rootSig) s.rootSig->Release();
 	s.rootSig = d.pRootSignature; s.nodeMask = d.NodeMask;
 	s.graphics = true;
@@ -147,7 +148,6 @@ static void register_graphics(int t, ID3D12Device *dev, ID3D12PipelineState *pso
 	for (size_t i = 0; i < s.il.size(); ++i) s.il[i].SemanticName = s.ilNames[i].c_str();
 	s.g.InputLayout = { s.il.empty() ? nullptr : s.il.data(), (UINT)s.il.size() };
 	if (oldOrig) oldOrig->Release();
-	if (!g_device.load()) { dev->AddRef(); g_device = dev; }
 	g_rebuildGen++;
 	logf("found %s (%s) via %s: pipeline %p, RT0 format %d, %u RTs, input elements %u", kTargets[t].label, kTargets[t].hashPrefix, via,
 		(void *)pso, (int)d.RTVFormats[0], d.NumRenderTargets, d.InputLayout.NumElements);
@@ -179,6 +179,7 @@ static ID3D12PipelineState *as_pso(REFIID riid, void *p)
 }
 
 static void meter_see(const D3D12_SHADER_BYTECODE &cs, ID3D12PipelineState *pso, ID3D12RootSignature *rs, UINT nodeMask);
+static void bloom_see(const D3D12_SHADER_BYTECODE &ps, ID3D12PipelineState *pso);
 static HRESULT STDMETHODCALLTYPE h_CreateCompute(ID3D12Device *dev, const D3D12_COMPUTE_PIPELINE_STATE_DESC *d, REFIID riid, void **pp)
 {
 	const HRESULT hr = o_CreateCompute(dev, d, riid, pp);
@@ -196,6 +197,7 @@ static HRESULT STDMETHODCALLTYPE h_CreateGraphics(ID3D12Device *dev, const D3D12
 	const HRESULT hr = o_CreateGraphics(dev, d, riid, pp);
 	if (SUCCEEDED(hr) && d && pp && *pp)
 	{
+		bloom_see(d->PS, as_pso(riid, *pp));
 		const int t = match_target(d->PS.pShaderBytecode, d->PS.BytecodeLength);
 		if (t >= 0 && kTargets[t].kind == COMPOSITE) register_graphics(t, dev, as_pso(riid, *pp), *d, "CreateGraphicsPipelineState");
 	}
@@ -207,6 +209,7 @@ static HRESULT STDMETHODCALLTYPE h_LoadGraphics(ID3D12PipelineLibrary *lib, LPCW
 	const HRESULT hr = o_LoadGraphics(lib, name, d, riid, pp);
 	if (SUCCEEDED(hr) && d && pp && *pp)
 	{
+		bloom_see(d->PS, as_pso(riid, *pp));
 		const int t = match_target(d->PS.pShaderBytecode, d->PS.BytecodeLength);
 		if (t >= 0 && kTargets[t].kind == COMPOSITE)
 		{
@@ -340,6 +343,7 @@ static void check_stream(ID3D12Device *dev, const D3D12_PIPELINE_STATE_STREAM_DE
 	}
 	else if (g.PS.BytecodeLength)
 	{
+		bloom_see(g.PS, as_pso(riid, pso));
 		const int t = match_target(g.PS.pShaderBytecode, g.PS.BytecodeLength);
 		if (t >= 0 && kTargets[t].kind == COMPOSITE) register_graphics(t, dev, as_pso(riid, pso), g, via);
 	}
@@ -389,29 +393,36 @@ static HRESULT STDMETHODCALLTYPE h_LoadStream(ID3D12PipelineLibrary1 *lib, LPCWS
 
 #include "Light.h"
 #include "Meter.h"
+#include "Bloom.h"
+#include "History.h"
+#include "Near.h"
 static thread_local int tl_meter = -1;
 static thread_local ID3D12PipelineState *tl_meterPso = nullptr;
-static thread_local bool tl_expo = false;
+static thread_local bool tl_expo = false, tl_bloom = false;
 static thread_local int tl_light = -1;
 static thread_local ID3D12PipelineState *tl_lightPso = nullptr;
+static thread_local ID3D12PipelineState *tl_orig = nullptr, *tl_twin = nullptr;
 
 static void STDMETHODCALLTYPE h_Draw(ID3D12GraphicsCommandList *cl, UINT vc, UINT ic, UINT sv, UINT si)
 {
-	if (tl_meter >= 0 && meter_wanted()) meter_draw(cl, tl_meter, tl_meterPso, vc, ic, sv, si);
+	if (tl_meter >= 0 && meter_wanted()) meter_draw(cl, tl_meter, tl_meterPso, vc, ic, sv, si, bloom_wanted());
 	if (tl_light >= 0)
 	{
 		const Slot &s = g_slots[tl_light]; ID3D12PipelineState *p[4]; bool all = true; for (int i = 0; i < 4; ++i) all &= (p[i] = s.part[i].load(std::memory_order_acquire)) != nullptr;
-		if (all && light_draw(cl, p, tl_lightPso, s.g.RTVFormats[0], o_SetPSO, vc, ic, sv, si)) return;
+		if (all && light_draw(cl, p, tl_lightPso, s.g.RTVFormats[0], o_SetPSO, vc, ic, sv, si)) { bloom_take(cl, tl_lightPso); return; }
 	}
 	o_Draw(cl, vc, ic, sv, si);
+	if (tl_meter >= 0) bloom_take(cl, tl_meterPso);
+	else if (tl_bloom) bloom_put(cl, tl_orig);
 }
 
 static void STDMETHODCALLTYPE h_SetPSO(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *pso)
 {
-	tl_target = -1; tl_light = -1; tl_meter = -1; tl_expo = pso && pso == g_meter.orig.load(std::memory_order_relaxed);
+	tl_target = -1; tl_light = -1; tl_meter = -1; tl_orig = pso; tl_twin = nullptr; tl_expo = pso && pso == g_meter.orig.load(std::memory_order_relaxed); tl_bloom = bloom_is(pso);
 	if (pso)
 		for (int t = 0; t < kNumTargets; ++t)
 			if (g_slots[t].orig.load(std::memory_order_relaxed) == pso) { tl_target = t; break; }
+	if (tl_target >= 0 && kTargets[tl_target].kind == PREP) past_frame();
 	if (tl_target >= 0) read_dof_constants();
 	if (pso && active())
 	{
@@ -422,7 +433,7 @@ static void STDMETHODCALLTYPE h_SetPSO(ID3D12GraphicsCommandList *cl, ID3D12Pipe
 				ID3D12PipelineState *tw = g_slots[t].twin[photo_twin()].load(std::memory_order_acquire);
 				if (tw && kTargets[t].kind == COMPOSITE && tw == g_slots[t].twin[1].load(std::memory_order_relaxed) && g_light.cs.load(std::memory_order_acquire)) { tl_light = t; tl_lightPso = tw; }
 				if (tw && kTargets[t].kind == COMPOSITE) { tl_meter = t; tl_meterPso = tw; }
-				if (tw) pso = tw;
+				if (tw) pso = tl_twin = tw;
 				break;
 			}
 		}
@@ -453,6 +464,9 @@ static void STDMETHODCALLTYPE h_Dispatch(ID3D12GraphicsCommandList *cl, UINT x, 
 		if (g_lastGrid[t].exchange(key, std::memory_order_relaxed) != key)
 			logf("dispatch %s: %ux%u groups (= %ux%u px at 16x16)%s", kTargets[t].label, x, y, x * 16, y * 16,
 				active() ? "" : " [vanilla]");
+		if (kTargets[t].kind == PREP && z == 1) near_prep(cl, tl_orig, tl_twin, x, y);
+		if (kTargets[t].kind == PREP && past_prep(cl, tl_orig, tl_twin, x, y, z)) return;
+		if (kTargets[t].kind == FILL && kTargets[t].field && past_fill(cl, tl_orig, tl_twin, x, y, z)) return;
 	}
 	o_Dispatch(cl, x, y, z);
 }
@@ -468,7 +482,7 @@ static bool hook(void *target, void *detour, void **orig, const char *what)
 	return s == MH_OK;
 }
 
-static bool install_d3d12_hooks()
+static bool place_hooks()
 {
 	HMODULE d3d12 = LoadLibraryW(L"d3d12.dll");
 	auto create = d3d12 ? reinterpret_cast<PFN_D3D12_CREATE_DEVICE>(GetProcAddress(d3d12, "D3D12CreateDevice")) : nullptr;
@@ -476,6 +490,8 @@ static bool install_d3d12_hooks()
 	ID3D12Device *dev = nullptr;
 	HRESULT hr = create(nullptr, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), (void **)&dev);
 	if (FAILED(hr) || !dev) { logf("temp device failed: %08lx", (unsigned long)hr); return false; }
+	{ ID3D12Device *low = lowest(dev); dev->Release(); if (!low) { logf("no end to the wrapped devices"); return false; } dev = low; }
+	memcpy(g_deviceFns, table_of(dev), sizeof g_deviceFns);
 
 	bool ok = hook(vfunc(dev, 11), (void *)h_CreateCompute, (void **)&o_CreateCompute, "ID3D12Device::CreateComputePipelineState");
 	hook(vfunc(dev, 16), (void *)h_CreateSig, (void **)&o_CreateSig, "CreateRootSignature");
@@ -512,16 +528,17 @@ static bool install_d3d12_hooks()
 	if (SUCCEEDED(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, __uuidof(ID3D12CommandAllocator), (void **)&alloc)) &&
 		SUCCEEDED(dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc, nullptr, __uuidof(ID3D12GraphicsCommandList), (void **)&cl)))
 	{
+		if (ID3D12Device *d = device_of(cl)) { if (d != dev) { logf("command lists belong to another device"); ok = false; } d->Release(); }
 		ok &= hook(vfunc(cl, 25), (void *)h_SetPSO, (void **)&o_SetPSO, "ID3D12GraphicsCommandList::SetPipelineState");
-		hook(vfunc(cl, 14), (void *)h_Dispatch, (void **)&o_Dispatch, "ID3D12GraphicsCommandList::Dispatch");
+		ok &= hook(vfunc(cl, 14), (void *)h_Dispatch, (void **)&o_Dispatch, "ID3D12GraphicsCommandList::Dispatch");
 		if (g_mvReady)
 		{
 			install_constant_hooks(dev);
-			hook(vfunc(cl, 12), (void *)h_Draw, (void **)&o_Draw, "ID3D12GraphicsCommandList::DrawInstanced");
-			hook(vfunc(cl, 10), (void *)h_Reset, (void **)&o_Reset, "Reset"); hook(vfunc(cl, 46), (void *)h_SetRts, (void **)&o_SetRts, "OMSetRenderTargets");
-			hook(vfunc(cl, 29), (void *)h_RootSig, (void **)&o_RootSig, "SetComputeRootSignature"); hook(vfunc(cl, 31), (void *)h_Table, (void **)&o_Table, "SetComputeRootDescriptorTable");
-			hook(vfunc(cl, 33), (void *)h_Const, (void **)&o_Const, "SetComputeRoot32BitConstant"); hook(vfunc(cl, 35), (void *)h_Consts, (void **)&o_Consts, "SetComputeRoot32BitConstants");
-			hook(vfunc(cl, 37), (void *)h_RootBuf<0>, (void **)&o_RootBuf[0], "SetComputeRootConstantBufferView"); hook(vfunc(cl, 39), (void *)h_RootBuf<1>, (void **)&o_RootBuf[1], "SetComputeRootShaderResourceView"); hook(vfunc(cl, 41), (void *)h_RootBuf<2>, (void **)&o_RootBuf[2], "SetComputeRootUnorderedAccessView");
+			ok &= hook(vfunc(cl, 12), (void *)h_Draw, (void **)&o_Draw, "ID3D12GraphicsCommandList::DrawInstanced");
+			hook(vfunc(cl, 10), (void *)h_Reset, (void **)&o_Reset, "Reset"); ok &= hook(vfunc(cl, 46), (void *)h_SetRts, (void **)&o_SetRts, "OMSetRenderTargets");
+			ok &= hook(vfunc(cl, 29), (void *)h_RootSig, (void **)&o_RootSig, "SetComputeRootSignature"); ok &= hook(vfunc(cl, 31), (void *)h_Table, (void **)&o_Table, "SetComputeRootDescriptorTable");
+			ok &= hook(vfunc(cl, 33), (void *)h_Const, (void **)&o_Const, "SetComputeRoot32BitConstant"); ok &= hook(vfunc(cl, 35), (void *)h_Consts, (void **)&o_Consts, "SetComputeRoot32BitConstants");
+			ok &= hook(vfunc(cl, 37), (void *)h_RootBuf<0>, (void **)&o_RootBuf[0], "SetComputeRootConstantBufferView"); ok &= hook(vfunc(cl, 39), (void *)h_RootBuf<1>, (void **)&o_RootBuf[1], "SetComputeRootShaderResourceView"); ok &= hook(vfunc(cl, 41), (void *)h_RootBuf<2>, (void **)&o_RootBuf[2], "SetComputeRootUnorderedAccessView");
 			hook(vfunc(dev, 20), (void *)h_CreateRtv, (void **)&o_CreateRtv, "CreateRenderTargetView"); hook(vfunc(dev, 23), (void *)h_Copy, (void **)&o_Copy, "CopyDescriptors"); hook(vfunc(dev, 24), (void *)h_CopySimple, (void **)&o_CopySimple, "CopyDescriptorsSimple");
 			ID3D12GraphicsCommandList4 *c4 = nullptr; if (SUCCEEDED(cl->QueryInterface(__uuidof(ID3D12GraphicsCommandList4), (void **)&c4)) && c4) { hook(vfunc(c4, 68), (void *)h_BeginPass, (void **)&o_BeginPass, "BeginRenderPass"); c4->Release(); }
 		}
@@ -540,6 +557,12 @@ static bool install_d3d12_hooks()
 	if (alloc) alloc->Release();
 	dev->Release();
 	return ok;
+}
+static bool install_d3d12_hooks()
+{
+	if (place_hooks()) return true;
+	MH_DisableHook(MH_ALL_HOOKS); g_mvReady = false; stay_out("the graphics functions of the game can't be reached");
+	return false;
 }
 
 struct Settings
@@ -572,7 +595,7 @@ struct Settings
 	float gapEdge = -1.0f;
 	MvSettings mv;
 	bool lensCoc = false;
-	bool meter = true;
+	bool meter = true, hair = true; float glow = 0;
 	bool logFrameTime = false;
 };
 
@@ -638,6 +661,8 @@ static bool load_settings(const std::wstring &path, Settings &out, std::string &
 	if (json_num(s, "gap_cells", v)) st.gapCells = v != 0;
 	if (json_num(s, "gap_edge", v)) st.gapEdge = clampv((float)v, -1.0f, 1.0f);
 	if (json_num(s, "meter", v)) st.meter = v != 0;
+	if (json_num(s, "glow", v)) st.glow = clampv((float)v, 0.0f, 1.0f);
+	if (json_num(s, "hair", v)) st.hair = v != 0;
 	if (json_num(s, "mv_light", v)) st.mv.light = v != 0;
 	if (json_num(s, "mv_light_gpu", v)) st.mv.hdr = v != 0;
 	if (json_num(s, "mv_calm", v)) st.mv.calm = v != 0;
@@ -661,6 +686,7 @@ static bool same_shader_settings(const Settings &a, const Settings &b)
 {
 	return a.quality == b.quality && a.smooth == b.smooth && a.cleanEdges == b.cleanEdges && a.debugView == b.debugView && a.edgeFix == b.edgeFix && a.prepSplit == b.prepSplit;
 }
+static bool hair_memory(const Settings &s) { return s.smooth && s.debugView == 0 && (s.edgeFix >= 0 ? s.edgeFix : s.cleanEdges); }
 
 static Settings photo_settings(Settings s) { s.cells = cells_on(s.mv); s.lensCoc = true; return s; }
 
@@ -681,11 +707,12 @@ static void run_jobs(const std::vector<std::function<void()>> &jobs)
 	for (size_t i = 0; i < n; ++i) th.emplace_back([&] { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); for (size_t k; (k = next++) < jobs.size();) jobs[k](); });
 	for (auto &t : th) t.join();
 }
-static ID3DBlob *compile_variant(const std::string &src, const Settings &st, int field, Kind kind, std::string &err, bool vertex = false, int part = 0)
+static ID3DBlob *compile_variant(const std::string &src, const Settings &st, int field, Kind kind, std::string &err, bool vertex = false, int part = 0, bool past = false)
 {
 	auto num = [](int v) { return std::to_string(v); };
-	const std::string pa = num(part), f = num(field), sc = num(st.quality), fi = num(st.smooth && st.debugView != 3), ef = num(st.edgeFix >= 0 ? st.edgeFix : st.cleanEdges), ps = num(st.prepSplit >= 0 ? st.prepSplit : st.cleanEdges), dv = num(st.debugView);
+	const std::string pa = num(part), f = num(field), sc = num(kind == GATHER || kind == FILL ? st.quality : 128), fi = num(st.smooth && st.debugView != 3), ef = num(st.edgeFix >= 0 ? st.edgeFix : st.cleanEdges), ps = num(st.prepSplit >= 0 ? st.prepSplit : st.cleanEdges), dv = num(st.debugView);
 	const D3D_SHADER_MACRO macros[] = {
+		{ "HISTORY", past ? "1" : "0" },
 		{ "PART", pa.c_str() }, { "LIGHT", light_on(st) ? "1" : "0" }, { "POINTS", lens_points(st.mv) == kLens ? "22" : "25" }, { "CELLS", st.cells ? "1" : "0" }, { "LENS_COC", st.lensCoc ? "1" : "0" },
 		{ "FIELD", f.c_str() }, { "SAMPLE_COUNT", sc.c_str() }, { "FILL", fi.c_str() }, { "EDGE_FIX", ef.c_str() }, { "PREP_SPLIT", ps.c_str() }, { "DEBUG_VIEW", dv.c_str() }, { nullptr, nullptr } };
 	std::string key = std::string(kind == GATHER ? "g" : kind == FILL ? "f" : kind == PREP ? "p" : vertex ? "v" : "c"); for (const auto *m = macros; m->Name; ++m) { key += m->Definition; key += ' '; }
@@ -701,29 +728,30 @@ static ID3DBlob *compile_variant(const std::string &src, const Settings &st, int
 	return code;
 }
 
-struct Retired { ID3D12PipelineState *pso; std::chrono::steady_clock::time_point at; };
+struct Retired { IUnknown *pso; std::chrono::steady_clock::time_point at; };
 static std::deque<Retired> g_retired;
 
 static void write_status(const std::string &state, const std::string &err = "")
 {
-	static std::string last;
-	if (g_cetDir.empty() || last == state + err) return;
-	FILE *f = _wfopen((g_cetDir + L"status.json").c_str(), L"wb");
-	if (!f) return;
+	if (g_cetDir.empty()) return;
 	std::string e;
 	for (char c : err.substr(0, 300)) { if (c == '"' || c == '\\') e += '\\'; if (c == '\n' || c == '\r') c = ' '; e += c; }
-	fprintf(f, "{\"version\":\"%d.%d.%d\",\"state\":\"%s\",\"error\":\"%s\"}\n", PB_VERSION_MAJOR, PB_VERSION_MINOR, PB_VERSION_PATCH, state.c_str(), e.c_str());
-	fclose(f); last = state + err;
+	char text[1024], old[1024]; const std::wstring path = g_cetDir + L"status.json";
+	const size_t n = snprintf(text, sizeof text, "{\"version\":\"%d.%d.%d\",\"state\":\"%s\",\"error\":\"%s\"}\n", PB_VERSION_MAJOR, PB_VERSION_MINOR, PB_VERSION_PATCH, state.c_str(), e.c_str());
+	if (FILE *f = _wfopen(path.c_str(), L"rb")) { const size_t had = fread(old, 1, sizeof old, f); fclose(f); if (had == n && !memcmp(old, text, n)) return; }
+	if (FILE *f = _wfopen(path.c_str(), L"wb")) { fwrite(text, 1, n, f); fclose(f); }
 }
 
 static int g_shaders = 0;
 static const char *state_text(const Settings &s)
 {
+	if (g_blocked) return "blocked";
 	if (g_incompatible) return "unsupported";
 	if (!g_enabled) return "off";
 	if (!g_gate) return "closed";
+	if (!g_mvReady) return "unsupported";
 	if (g_shaders < kNumShaders) return "waiting";
-	if (!g_complete || (g_mvReady && s.movingCamera && !g_photoSet)) return "building";
+	if (!g_complete || (s.movingCamera && !g_photoSet)) return "building";
 	{ std::lock_guard<std::mutex> lk(g_mvMx); if (GetTickCount64() - g_dofAt > 1000 && !photo_frozen()) return "no_dof"; }
 	return "ready";
 }
@@ -736,7 +764,7 @@ static void worker()
 	const std::wstring shaderPath = g_dir + L"PhotoBokeh.hlsl";
 	FILETIME lastSettings = {}, lastShader = {};
 	Settings cur; bool haveBuilt = false; Settings built;
-	uint32_t builtGen = 0; int unread = 0;
+	uint32_t builtGen = 0, pastGen = 0; int unread = 0;
 	std::string src, text, lastText; bool srcChanged = false;
 
 	bool photoBuilt = false, failed = false; std::string photoKey, buildErr;
@@ -776,16 +804,17 @@ static void worker()
 				auto graphics = [&, t, c](ID3DBlob *ps, ID3D12PipelineState **to) {
 					D3D12_GRAPHICS_PIPELINE_STATE_DESC d; { std::lock_guard<std::mutex> lk(g_slotMx); d = g_slots[t].g; d.pRootSignature = g_slots[t].rootSig; }
 					d.VS = { vsBlobs[c]->GetBufferPointer(), vsBlobs[c]->GetBufferSize() }; d.PS = { ps->GetBufferPointer(), ps->GetBufferSize() };
-					return o_CreateGraphics ? o_CreateGraphics(dev, &d, __uuidof(ID3D12PipelineState), (void **)to) : dev->CreateGraphicsPipelineState(&d, __uuidof(ID3D12PipelineState), (void **)to); };
+					return dev->CreateGraphicsPipelineState(&d, __uuidof(ID3D12PipelineState), (void **)to); };
 				jobs.push_back([&, graphics, t, c] { hrs[t] = graphics(blobs[c], &made[t]); });
 				if (light) for (int i = 0; i < 4; ++i) jobs.push_back([&, graphics, t, i] { const HRESULT h = graphics(parts[i], &madePart[t][i]); if (FAILED(h)) { madePart[t][i] = nullptr; logf("light: pipeline %d failed: %08lx", i, (unsigned long)h); } });
 			}
 			else jobs.push_back([&, t] {
 				D3D12_COMPUTE_PIPELINE_STATE_DESC d = {}; { std::lock_guard<std::mutex> lk(g_slotMx); d.pRootSignature = g_slots[t].rootSig; d.NodeMask = g_slots[t].nodeMask; }
-				d.CS = { blobs[t]->GetBufferPointer(), blobs[t]->GetBufferSize() }; hrs[t] = o_CreateCompute(dev, &d, __uuidof(ID3D12PipelineState), (void **)&made[t]); });
+				d.CS = { blobs[t]->GetBufferPointer(), blobs[t]->GetBufferSize() }; hrs[t] = dev->CreateComputePipelineState(&d, __uuidof(ID3D12PipelineState), (void **)&made[t]); });
 		}
 		run_jobs(jobs);
-		std::lock_guard<std::mutex> lk(g_slotMx); const auto now = std::chrono::steady_clock::now();
+		std::unique_lock<std::mutex> lk(g_slotMx); while (photo_held() && !g_stop) { lk.unlock(); Sleep(20); lk.lock(); }
+		if (v) g_photoWhole = false; const auto now = std::chrono::steady_clock::now();
 		auto put = [&](std::atomic<ID3D12PipelineState *> &at, ID3D12PipelineState *p) { if (ID3D12PipelineState *old = at.exchange(p, std::memory_order_acq_rel)) g_retired.push_back({ old, now }); };
 		for (int t = 0; t < kNumTargets; ++t)
 		{
@@ -810,7 +839,7 @@ static void worker()
 			if (first) ++shaders;
 		}
 		if (v) { bool parts4 = light; for (int t = 0; t < kNumTargets; ++t) if (kTargets[t].kind == COMPOSITE && g_slots[t].orig.load()) for (auto &p : g_slots[t].part) parts4 &= p.load() != nullptr; g_lightReady = parts4 && all; if (light && all && !parts4) g_lightBroken = true; }
-		(v ? g_photoSet : g_complete) = all && shaders == kNumShaders;
+		(v ? g_photoSet : g_complete) = all && shaders == kNumShaders; if (v) g_photoWhole = g_photoSet.load();
 	}
 	g_shaders = shaders;
 	if (!fail && (v || !g_mvReady || !cur.movingCamera)) srcChanged = false;
@@ -838,7 +867,7 @@ static void worker()
 			unread = 0; lastSettings = fa.ftLastWriteTime;
 			g_enabled = cur.enabled;
 			g_gate = cur.photoMode != 0;
-			g_logFrameTime = cur.logFrameTime; g_meter.on = cur.meter;
+			g_logFrameTime = cur.logFrameTime; g_meter.on = cur.meter; g_bloom.keep = cur.glow;
 			changed = text != lastText; lastText = text;
 		}
 		if (GetFileAttributesExW(shaderPath.c_str(), GetFileExInfoStandard, &fa) && CompareFileTime(&fa.ftLastWriteTime, &lastShader) != 0)
@@ -846,7 +875,7 @@ static void worker()
 			lastShader = fa.ftLastWriteTime;
 			FILE *f = _wfopen(shaderPath.c_str(), L"rb");
 			if (f) { src.clear(); char b[8192]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0) src.append(b, n); fclose(f); }
-			haveBuilt = false;
+			haveBuilt = false; ++pastGen;
 			srcChanged = true;
 			changed = true;
 			std::lock_guard<std::mutex> lk(g_codeMx); for (auto &c : g_code) c.second->Release();
@@ -854,7 +883,7 @@ static void worker()
 		}
 
 		g_canPhoto = g_mvReady && cur.movingCamera && g_enabled && g_gate && !g_incompatible && g_shaders == kNumShaders && !(failed && !changed);
-		if (changed && (!haveBuilt || !same_shader_settings(cur, built) || photoKey != photo_key(cur))) g_photoSet = false;
+		if (changed && (!haveBuilt || !same_shader_settings(cur, built) || photoKey != photo_key(cur))) photo_unset();
 		g_readStamp = (uint64_t)lastSettings.dwHighDateTime << 32 | lastSettings.dwLowDateTime;
 		const uint32_t gen = g_rebuildGen.load();
 		ID3D12Device *dev = g_device.load();
@@ -865,7 +894,7 @@ static void worker()
 		}
 		if (dev && !src.empty() && g_compile && (gen != builtGen || !haveBuilt || !same_shader_settings(cur, built)))
 		{
-			g_photoSet = false; photoBuilt = false; lastLiveBuild = std::chrono::steady_clock::now();
+			photo_unset(); g_past.on = photoBuilt = false; lastLiveBuild = std::chrono::steady_clock::now();
 			if (g_gate) write_status("building");
 			build(dev, cur, 0);
 			built = cur; haveBuilt = true; builtGen = gen;
@@ -873,17 +902,21 @@ static void worker()
 		else if (dev && haveBuilt && g_complete && g_mvReady && cur.movingCamera && !photo_running() && (!photoBuilt || photoKey != photo_key(cur)) &&
 			(g_photoWait || std::chrono::steady_clock::now() - lastLiveBuild > std::chrono::milliseconds(400)))
 		{
-			g_photoSet = false;
+			photo_unset();
 			build(dev, photo_settings(cur), 1);
 			photoBuilt = true; photoKey = photo_key(cur);
 			if (gen != g_rebuildGen.load()) photoBuilt = false;
 		}
-		write_status(failed ? "error" : state_text(cur), buildErr);
+		write_status(failed ? "error" : state_text(cur), g_blocked ? g_blocked.load() : buildErr);
 
 		const auto now = std::chrono::steady_clock::now();
-		light_idle();
-		if (dev && g_compile && g_complete) meter_build(dev, g_compile);
-		g_noteArgs = meter_wanted();
+		light_idle(); bloom_idle();
+		if (dev && g_compile && g_complete) { meter_build(dev, g_compile); bloom_build(dev, g_compile); }
+		if (dev && g_compile && g_complete && haveBuilt && !failed && (g_photoSet || !g_mvReady || !cur.movingCamera))
+			past_build(dev, cur.hair && g_mvReady && g_gate && hair_memory(built), shader_key(built) + std::to_string(pastGen),
+				[&](int field, Kind kind, std::string &e) { return compile_variant(src, built, field, kind, e, false, 0, true); }, [&](IUnknown *o) { if (o) g_retired.push_back({ o, now }); });
+		if (dev && g_compile && g_complete) near_build(dev, g_mvReady && g_gate && cur.movingCamera, g_compile);
+		g_noteArgs = meter_wanted() || past_wanted() || g_nearPass.ready;
 		if (failed) g_canPhoto = false;
 		while (!g_retired.empty() && now - g_retired.front().at > std::chrono::seconds(5))
 		{
@@ -924,7 +957,7 @@ extern "C" __declspec(dllexport) bool Main(HMODULE self, uint8_t reason, const v
 
 		if (MH_Initialize() != MH_OK) { logf("MinHook init failed"); return true; }
 		install_multiview();
-		if (!install_d3d12_hooks()) logf("some D3D12 hooks failed; bokeh may not work");
+		install_d3d12_hooks();
 		write_status("waiting");
 		g_worker = std::thread(worker);
 		cover::start();

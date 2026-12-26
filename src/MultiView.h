@@ -13,7 +13,7 @@ struct MvSettings
 	bool on = false;
 	float strength = 3, maxRadius = 64, gain = 1, bladeRot = 0, anamorphic = 0, discEdge = 0, fringe = 0, catEye = 0;
 	int blades = 0;
-	float gap = 0;
+	float gap = 0, move = 1, whole[4] = {};
 	bool light = true;
 	float sharpDepth = 20;
 	bool hdr = true;
@@ -27,6 +27,19 @@ struct MvSettings
 };
 static std::mutex g_mvMx;
 static MvSettings g_mv;
+static float g_photoOver = 0; static std::atomic<float> g_nearOver{ 0 }; static std::atomic<ULONGLONG> g_nearAt{ 0 };
+constexpr float kNearWider = 0.04f, kNearFrom = 0.2f, kNearTo = 0.8f, kNearMove = 0.15f;
+static float near_move(float over)
+{
+	const float x = fminf(fmaxf((over - kNearFrom) / (kNearTo - kNearFrom), 0), 1), m = 1 - (1 - kNearMove) * x * x * (3 - 2 * x);
+	return over > 1 ? fminf(m, kNearWider / (over - 1)) : m;
+}
+static void photo_move(MvSettings &s, float over)
+{
+	float *p = s.look[1]; if (s.move == 1) { s.whole[0] = s.gap; s.whole[1] = p[0]; s.whole[2] = p[1]; s.whole[3] = p[13]; }
+	const float g = s.whole[0], m = g > 0.05f ? near_move(over) : 1; const float own = m < 1 ? 1 - (1 - g) * m : g;
+	s.move = m; s.gap = own; p[0] = m < 1 ? s.whole[1] * own / g : s.whole[1]; p[1] = m < 1 ? s.whole[2] * own : s.whole[2]; p[13] = 1 - m; if (g > 0) p[11] = own;
+}
 static DofInfo g_dofInfo = {};
 static ULONGLONG g_dofAt = 0;
 extern std::atomic<int> g_focusSet;
@@ -36,7 +49,6 @@ static struct { float uv[64][2]; int idx[64], num, passes; ULONGLONG at; char lo
 static struct { int pos[3]; float q[4], fov, aspect; ULONGLONG at; } g_liveCam = {};
 static float g_photoAspect = 0;
 static float g_photoFocus = 0;
-static std::atomic<bool> g_mvReady{ false };
 
 constexpr ULONGLONG kPhotoGap = 60000;
 static std::atomic<ULONGLONG> g_photoAt{ 0 };
@@ -51,6 +63,15 @@ static std::atomic<uint64_t> g_readStamp{ 0 };
 static std::wstring g_settingsPath;
 static uint64_t file_stamp(const std::wstring &p) { WIN32_FILE_ATTRIBUTE_DATA a; return GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &a) ? (uint64_t)a.ftLastWriteTime.dwHighDateTime << 32 | a.ftLastWriteTime.dwLowDateTime : 0; }
 static bool file_young(uint64_t stamp) { FILETIME f; GetSystemTimeAsFileTime(&f); const uint64_t now = (uint64_t)f.dwHighDateTime << 32 | f.dwLowDateTime; return stamp <= now && now - stamp < 400000; }
+static std::atomic<ULONGLONG> g_photoGrant{ 0 };
+static bool photo_held() { return photo_running() || GetTickCount64() - g_photoGrant.load() < 2000; }
+static void photo_unset() { std::lock_guard<std::mutex> lk(g_slotMx); if (!photo_held()) g_photoSet = false; }
+static bool photo_set_before()
+{
+	std::lock_guard<std::mutex> lk(g_slotMx);
+	if (!g_canPhoto || g_photoSet || !g_photoWhole) return false;
+	g_photoGrant = GetTickCount64(); return g_photoSet = true;
+}
 static ULONGLONG photo_wait()
 {
 	if (!g_workerOn) return 0;
@@ -63,12 +84,14 @@ static ULONGLONG photo_wait()
 		if (ready()) break;
 		if (t > 40 && g_canPhoto) photo_step(1);
 	}
-	g_photoWait = false; if (t > 60) logf("photo: waited %d ms for its shaders%s", (int)t, g_canPhoto && !g_photoSet ? ", still not ready" : "");
+	const bool before = photo_set_before(); g_photoWait = false;
+	if (t > 60) logf("photo: waited %d ms for its shaders%s", (int)t, before ? ", not ready, the set before is used" : g_canPhoto && !g_photoSet ? ", still not ready" : "");
 	return t;
 }
 
 static std::atomic<bool> g_lightReady{ false };
 static std::atomic<bool> g_lightFail{ false };
+static std::atomic<int> g_lightFails{ 0 };
 static std::atomic<int> g_lightFrames{ 0 };
 
 static int lens_points(const MvSettings &s) { return s.hdr && !g_lightBroken.load(std::memory_order_relaxed) ? kLens : kFrames; }
@@ -85,7 +108,8 @@ static LensPoint lens_point(const MvSettings &s, int n)
 		b -= seg * floor(b / seg);
 		shape = cos(3.141592653589793 / s.blades) / cos(b - seg * 0.5);
 	}
-	return { (float)(-cos(a) * l * shape * (1.0 - 0.5 * s.anamorphic)), (float)(sin(a) * l * shape), (float)l, (float)(-cos(a) * l), (float)(-sin(a) * l) };
+	const double k = l * s.move;
+	return { (float)(-cos(a) * k * shape * (1.0 - 0.5 * s.anamorphic)), (float)(sin(a) * k * shape), (float)l, (float)(-cos(a) * k), (float)(-sin(a) * k) };
 }
 static float lens_jitter(int m, int step) { return m < kLens ? (m * step % kLens + 0.5f) / kLens - 0.1f : 0.4f; }
 static double smooth01(double a, double b, double x) { x = (x - a) / (b - a); x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 * x); }
@@ -231,7 +255,7 @@ static float photo_focus(const MvSettings &s, const DofInfo &d, const int pos[3]
 
 struct ViewState { uint8_t *view; int org[3], last[3]; float orgShift[2], lastShift[2], orgJit[2], lastJit[2]; };
 static ViewState g_views[8];
-static bool g_run = false;
+static std::atomic<bool> g_run{ false };
 static bool g_lit = false;
 static ULONGLONG g_runAt = 0;
 static int g_runFrames = 0, g_lastSample = 0;
@@ -265,7 +289,8 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 	if (n >= 0) g_photoSeen = GetTickCount64();
 	if (idle && !active()) return;
 	std::lock_guard<std::mutex> lk(g_mvMx);
-	if (g_dofAt) g_dofAt += waited;
+	const ULONGLONG now = GetTickCount64(); auto later = [&](ULONGLONG at) { return at && now - at > waited ? at + waited : at ? now : 0; };
+	if (waited) { g_dofAt = later(g_dofAt); g_nearAt = later(g_nearAt); }
 	int *pos = reinterpret_cast<int *>(v + kOffPos);
 	if (idle) { store_live_cam(v); return; }
 	float *shift = reinterpret_cast<float *>(v + kOffShift);
@@ -277,7 +302,6 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 		if (!memcmp(shift, s->lastShift, 8)) memcpy(shift, s->orgShift, 8);
 		if (!memcmp(jit, s->lastJit, 8)) { memcpy(jit, s->orgJit, 8); n = photo_sample(jit[0], jit[1]); }
 	}
-	const ULONGLONG now = GetTickCount64();
 	if (n < 0)
 	{
 		if (s) s->view = nullptr;
@@ -299,10 +323,11 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 		g_runFrames = 0; g_lightFrames = 0; g_lightFail = false;
 		g_lit = g_mv.hdr && g_mv.light && cells_on(g_mv) && g_lightReady.load(std::memory_order_acquire);
 		g_photoFocus = 0; g_frames.num = g_frames.passes = 0; g_frames.at = 0; g_frames.log[0] = 0;
-		const bool fresh = g_dofAt && now - g_dofAt < 3000;
+		const bool secondPass = newPhoto && g_run, fresh = g_dofAt && (secondPass || now - g_dofAt < 3000);
 		g_run = g_mv.on && active() && g_photoSet.load(std::memory_order_acquire) && fresh;
-		if (!g_run) photo_step(0);
-		if (g_mv.on) logf("moving camera: photo starts, %s (mod active %d, photo shaders %d, focus known %d)", g_run ? "on" : "off", (int)active(), (int)g_photoSet.load(), (int)fresh);
+		if (!secondPass) g_photoOver = now - g_nearAt < 3000 ? g_nearOver.load() : 0;
+		if (!g_run) { g_photoAt = 0; photo_step(0); }
+		if (g_mv.on) logf("moving camera: photo starts%s, %s (mod active %d, photo shaders %d, focus known %d)", secondPass ? " again (second pass)" : "", g_run ? "on" : "off", (int)active(), (int)g_photoSet.load(), (int)fresh);
 	}
 	g_runAt = now;
 	if (!g_run) { if (active()) store_live_cam(v); return; }
@@ -310,8 +335,8 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 	const float *q = reinterpret_cast<const float *>(v + kOffQuat);
 	const float fov = *reinterpret_cast<const float *>(v + kOffFov), aspect = *reinterpret_cast<const float *>(v + kOffAspect);
 	memcpy(s->org, pos, 12); memcpy(s->orgShift, shift, 8); memcpy(s->orgJit, jit, 8);
-	const float norm = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
-	if (!(fov > 0.5f && fov < 170.0f && aspect > 0.2f && aspect < 8.0f && fabsf(norm - 1.0f) < 0.01f)) { s->view = nullptr; g_run = false; logf("moving camera: unexpected camera data, skipped"); return; }
+	const bool lost = !active(); const float norm = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
+	if (lost || !(fov > 0.5f && fov < 170.0f && aspect > 0.2f && aspect < 8.0f && fabsf(norm - 1.0f) < 0.01f)) { s->view = nullptr; g_run = false; g_photoAt = 0; photo_step(0); logf("moving camera: stopped, %s", lost ? "the game made a blur pass again" : "unexpected camera data"); return; }
 	int m = n;
 	if (g_lit && (g_lightFail || (g_runFrames >= 6 && !g_lightFrames))) { g_lit = false; logf("light: not running, photo averaged the old way"); }
 	if (g_lit)
@@ -320,6 +345,11 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 		jit[0] = -lens_jitter(m, 7); jit[1] = lens_jitter(m, 3);
 	}
 	memcpy(s->lastJit, jit, 8);
+	if (!g_photoFocus)
+	{
+		photo_move(g_mv, g_photoOver);
+		if (g_mv.move < 1) logf("moving camera: something near blurs %.2f of the limit, camera moves %.0f %%", g_photoOver, g_mv.move * 100);
+	}
 	const LensPoint p = m < kFrames ? lens_point(g_mv, m) : LensPoint{};
 	if (!g_photoFocus)
 	{
@@ -683,7 +713,7 @@ static void install_multiview()
 	MvSites s = {}; bool found = false;
 	for (int i = 0; i < nt->FileHeader.NumberOfSections && !found; ++i)
 		if (!memcmp(sec[i].Name, ".text", 6)) found = find_sites(base + sec[i].VirtualAddress, sec[i].Misc.VirtualSize, s);
-	if (!found) { logf("moving camera: not available for this game version, photos use the normal blur"); return; }
+	if (!found) { logf("not made for this game version: code not found, nothing is changed"); return; }
 	if (MH_CreateHook(s.view, (void *)pb_view_stub, &pb_view_tramp) != MH_OK || MH_CreateHook(s.add, (void *)h_AccAdd, (void **)&o_AccAdd) != MH_OK ||
 		MH_CreateHook(s.fin, (void *)h_AccFinish, (void **)&o_AccFinish) != MH_OK || MH_EnableHook(s.add) != MH_OK || MH_EnableHook(s.fin) != MH_OK || MH_EnableHook(s.view) != MH_OK)
 	{

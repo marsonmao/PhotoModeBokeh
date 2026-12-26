@@ -28,8 +28,8 @@ L.execute('''
 now, events = 0, {}
 os.clock = function() return now end
 io.open = function(name, mode)
-    if mode == "r" and name ~= "status.json" then return nil end
-    return { read = function() return py_status() end, write = function(_, t) py_write(name, t) end, close = function() end } end
+    if mode == "r" and name ~= "status.json" and not py_old then return nil end
+    return { read = function() return name == "settings.json" and py_old or py_status() end, write = function(_, t) py_write(name, t) end, close = function() end } end
 registerForEvent = function(n, f) events[n] = f end
 registerHotkey = function(id, _, f) py_hot(id, f) end; ObserveAfter = function(_, _, f) added = f end; Override = function() end
 -- one character: head at 1 2 3, looks along -y; every other slot returns its number in PARTS as x
@@ -51,10 +51,11 @@ def do(name, value=True, frames=3):
     act.clear(); act[name] = value; frame()
     for _ in range(frames): frame()
     return saved()
-PRESETS = ["Default", "Subtle", "Portrait", "Night lights", "Cinema"]
+check(json.loads(files.get("status.json", "{}")).get("state") == "asked", "a new session throws away the state of the last one")
+PRESETS = ["Default", "Portrait", "Big discs", "Night lights", "Cinema"]
 frame(); frame(); check(not seen, "nothing on the screen while the overlay is closed")
 L.execute("events.onOverlayOpen()"); frame(); names = dict(seen); print("      %d controls: %s" % (len(names), ", ".join(n.lstrip("#") for n in names)))
-base = saved(); LIM = {"strength": (.25, 6), "max_radius": (16, 96), "blade_rotation": (0, 360), "highlight_gain": (0, 8), "highlight_threshold": (.2, 4), "sharp_depth": (0, 40), "cat_eye": (0, 1), "anamorphic": (0, 1), "disc_edge": (-1, 1), "fringe": (0, 1)}
+base = saved(); LIM = {"strength": (.25, 6), "max_radius": (16, 96), "blade_rotation": (0, 360), "highlight_gain": (0, 8), "highlight_threshold": (.2, 4), "glow": (0, 1), "sharp_depth": (0, 40), "cat_eye": (0, 1), "anamorphic": (0, 1), "disc_edge": (-1, 1), "fringe": (0, 1)}
 def fine(s): return all(type(s[k]) is type(v) or {type(s[k]), type(v)} <= {int, float} for k, v in base.items()) and all(lo <= s[k] <= hi for k, (lo, hi) in LIM.items()) and s["blades"] in (0, 5, 6, 7, 8, 9) and s["quality"] in (48, 96, 128)
 do("Aperture shape", 2)
 dead = []
@@ -78,21 +79,30 @@ for p in PRESETS[1:] + PRESETS[:1]:
     if highlighted != [p]: wrong.append((p, list(highlighted)))
 check(not wrong, "the chosen preset is lit, and only that one %s" % wrong); do("##Strength_inc"); check(highlighted == [], "a changed preset is not lit any more")
 own = do("##Fringe_inc" if "##Fringe_inc" in names else "##Colour fringe_inc"); [do(p) for p in PRESETS]; check(do("Undo") == own, "Undo brings your own look back after all presets"); last = do("Undo"); check(last["anamorphic"] == 1, "and once more goes forward again"); do("Undo"); do("Reset to defaults"); check(do("Undo") == own, "Undo after a reset")
+do("Reset to defaults"); check(saved()["glow"] == 0, "Dreamy glow starts at 0"); do("##Highlight boost", lambda lo, hi: 0); frame(); check("##Dreamy glow" in disabled, "no highlight boost: Dreamy glow is greyed out"); do("##Highlight boost", lambda lo, hi: hi); frame(); check("##Dreamy glow" not in disabled, "with it, it can be used"); do("##Dreamy glow", lambda lo, hi: .6); check([do(p)["glow"] for p in PRESETS] == [0] * 5 and [do("Undo")][0]["glow"] == .6, "presets set Dreamy glow to 0, Undo brings it back"); do("Reset to defaults")
 t0 = G.now; act["Portrait"] = True; k = 0; files.clear()
 while "settings.json" not in files and k < 60: frame(); k += 1
 check(k <= 3, "a click is written after %d frames" % k)
-s = do([n for n in names if n.startswith("Bokeh on")][0]); check(not s["enabled"] and "Strength" .join(["##", ""]) in disabled and "Subtle" in disabled, "off: the look is greyed out"); check(not any(n.startswith("Bokeh on") for n in disabled), "but it can be switched on again"); do([n for n in names if n.startswith("Bokeh on")][0])
+s = do([n for n in names if n.startswith("Bokeh on")][0]); check(not s["enabled"] and "Strength" .join(["##", ""]) in disabled and "Portrait" in disabled, "off: the look is greyed out"); check(not any(n.startswith("Bokeh on") for n in disabled), "but it can be switched on again"); do([n for n in names if n.startswith("Bokeh on")][0])
 photo[0] = False; [frame() for _ in range(9)]; a = saved(); [f() for f in hot.values()]; [frame() for _ in range(3)]; check(saved() == a, "keys do nothing outside Photo Mode"); photo[0] = True; [frame() for _ in range(9)]; a = saved(); [f() for f in hot.values()]; check(saved()["enabled"] != a["enabled"], "and work in it"); hot["pb_toggle"]()
 for _ in range(50): hot["pb_stronger"]()
 check(saved()["strength"] == 6, "stronger stops at the end"); lines = {}
-for st in ("ready", "building", "off", "closed", "waiting", "no_dof", "unsupported", "error", "stopped", "???"): state["state"] = st; [frame() for _ in range(8)]; lines[st] = texts[0]
+for st in ("ready", "building", "off", "closed", "waiting", "no_dof", "unsupported", "blocked", "error", "stopped", "???"): state["state"] = st; [frame() for _ in range(8)]; lines[st] = texts[0]
+state["state"] = "asked"; [frame() for _ in range(8)]; early = texts[0]; G.now += 30; [frame() for _ in range(8)]; check(early not in (lines["stopped"], lines["ready"]) and texts[0] == lines["stopped"], "no answer from the plugin: the panel says it is not running")
 check(all(lines.values()) and max(map(len, lines.values())) < 46 and lines["???"] == lines["stopped"], "every status has a short text"); state["state"] = "ready"
 rnd = random.Random(7); ok = True; samples = []; choices = list(names)
 for i in range(6000):
     n = rnd.choice(choices); act.clear(); act[n] = {"slider": lambda lo, hi: rnd.uniform(lo - 1, hi + 1), "combo": rnd.randrange(9)}.get(names[n], True); G.frame(rnd.choice([.004, .017, .05])); ok &= not any(stack.values()) and fine(saved()); seen.clear(); texts.clear(); disabled.clear(); highlighted.clear()
     if i % 100 == 0: samples.append(saved())
 check(ok, "6000 random clicks: always valid settings")
-act.clear(); do("Reset to defaults"); L.execute("added(person(true)); added(person(false))")
+act.clear(); do("Reset to defaults"); old = saved(); old.pop("glow"); open("build/old_settings.json", "w").write(json.dumps(old)); r = json.loads(subprocess.run([os.path.abspath(sys.argv[2]), "build/old_settings.json"], capture_output=True, text=True, check=True).stdout); check(r["glow"] == 0 and r["strength"] == old["strength"], "settings of an older version, without Dreamy glow: read, glow 0")
+old["strength"] = 2.75; G.py_old = json.dumps(old); L.execute("events.onInit()"); G.py_old = None; check(saved()["glow"] == 0 and saved()["strength"] == 2.75, "the panel reads them too"); do("Reset to defaults")
+LOOK = dict(strength=4.0, max_radius=80, blades=0, blade_rotation=0, highlight_gain=8.0, highlight_threshold=.2, cat_eye=0.0, anamorphic=0.0, disc_edge=0.0, fringe=0.0); changed = []
+for name, look in {"Default": {}, "Subtle": dict(strength=1.5, highlight_gain=1.0, highlight_threshold=1.0), "Portrait": dict(strength=3.0, highlight_gain=2.0, highlight_threshold=.6, cat_eye=.4, disc_edge=-.5), "Night lights": dict(strength=5.0, max_radius=96, cat_eye=.5), "Cinema": dict(anamorphic=1.0, cat_eye=.3), "own": dict(strength=3.25, blades=6, fringe=.3)}.items():
+    mine = {**saved(), **LOOK, **look, "sharp_depth": 35, "quality": 96}; mine.pop("glow"); G.py_old = json.dumps(mine); L.execute("events.onInit()"); G.py_old = None; now = saved(); frame()
+    if any(now[k] != mine[k] for k in [*LOOK, "sharp_depth", "quality"]) or now["glow"] != 0 or highlighted != {"Default": ["Big discs"], "Night lights": ["Night lights"]}.get(name, []): changed.append((name, list(highlighted)))
+check(not changed, "settings saved by 1.3.1, each preset and an own look: nothing changes after the update %s" % changed); do("Reset to defaults")
+L.execute("added(person(true)); added(person(false))")
 for _ in range(20): frame()
 b = saved().get("bodies", [])
 check(len(b) == 42 and b[:12] == [0.967, 1.9, 3.049, 1.033, 1.9, 3.049, 1, 2, 3, 1, 1, 3] and b[12::3] == [10, 20, 30, 20, 50, 20, 30, 20, 40, 20], "characters: 14 points in the plugin's order, missing slots replaced, one without a head skipped " + str(b[12::3]))
@@ -103,4 +113,6 @@ got = [json.loads(l) for l in subprocess.run([os.path.abspath(sys.argv[2]), *pat
 def same(a, b): return len(a) == len(b) and all(map(same, a, b)) if isinstance(a, list) else abs(a - b) < 1e-4
 for a, b in zip(samples, got): lost |= {k for k in a if b is None or k not in b or not same(a[k], b[k])}
 check(len(got) == len(samples) and not lost, "the plugin reads all %d values of %d files as the panel wrote them %s" % (len(samples[-1]), len(samples), sorted(lost)))
+import re; named = [q for f in (sys.argv[1], "README.md") for q in re.findall(r"[^\n]*aperture[^\n]*", open(f, encoding="utf-8").read()) if re.search(r"\b(1|1\.0|100) = ", q)]
+check(not named, "no text names a fixed end of the game's aperture slider %s" % [q[:60] for q in named])
 L.execute("events.onOverlayClose()"); frame(); check(not seen and not saved()["focus_view"], "closed: nothing drawn, no green in photos"); sys.exit(bad)

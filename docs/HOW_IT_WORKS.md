@@ -6,9 +6,10 @@ Mode's blur runs. Nothing on disk is changed. If a hash is not found (another ga
 
 **Settings.** The CET panel writes `settings.json`, the plugin reads it within a few hundredths of a second. The look (blur size, disc
 shape ...) is not compiled into the shader: the plugin writes it behind the game's own constants of the first and last pass (`set_look`),
-and the first pass hands it to the passes in between in five hidden pixels. So a change shows in the next frame, and a photo right
+and the first pass hands it to the passes in between in six hidden pixels. So a change shows in the next frame, and a photo right
 after it does not wait. Quality, Clean edges and Solid discs do need other shaders: they are compiled with the system's
-`d3dcompiler_47.dll` and kept. A photo waits for them (6 s at most, `photo_wait` in `src/MultiView.h`). Settings stay as they are
+`d3dcompiler_47.dll` and kept. A photo waits for them (6 s at most, `photo_wait` in `src/MultiView.h`), then
+it takes the shaders of the choice before; new ones are put in after the photo. Settings stay as they are
 while a photo is taken. The plugin reports its state in `status.json` for the panel.
 
 **Lens.** Focus distance and aperture are read from the constants the game passes to its blur, and replaced by one lens
@@ -28,6 +29,11 @@ show the finished average, and only those go into the photo.
 dark areas, so the average goes up and the picture gets darker. The plugin draws the picture without blur into a small copy
 first, and the game's exposure pass measures that one (`src/Meter.h`).
 
+**Glow.** The game adds a glow around lights after the blur. It takes the whole picture, so the brighter light discs would
+lay a haze over hair and faces. The plugin compares the blurred picture with the sharp one and gives the glow only as much light as the lamps
+had before the blur. The picture itself stays as it is (`src/Bloom.h`). "Dreamy glow" lets a part of the haze through; at 1 the
+plugin leaves the glow alone.
+
 **Averaging.** The frames are added up as real light on the graphics card, inside the blur's last pass and before the game limits the
 picture to white (`src/Light.h`). In 4K this needs about 500 MB of graphics memory while a photo is taken. If it cannot run, the
 finished pictures are averaged instead. The rules, and what the tests in `tests/` hold them to (brightness on a scale of 0 to 255):
@@ -41,6 +47,8 @@ finished pictures are averaged instead. The rules, and what the tests in `tests/
 | Edge of a blurred object in front of a light | 0.25 px off a straight line | 0.08 px |
 | Light on a blurred object in front | 94 to 106 % of the live view | 98 % |
 | Light much nearer than the focus: full round disc | 250 everywhere in it | 255 |
+| Glow over a person in front of lights, against the game's own | 0.8 to 1.1 times | 0.99 to 1.02 (without the correction 6 to 12) |
+| Glow around the lamps, against the game's own | 0.8 to 1.2 times | 0.98 to 1.01 |
 | Exposure with strong blur against no blur | 0.03 stops | 0.004 |
 | A ray-tracing spark in one frame, far out of focus | 60 on a base of 48 | 52 |
 | The same on something sharp or nearly sharp | 80 (120 nearly sharp) on a base of 48 | 79 |
@@ -48,4 +56,7 @@ finished pictures are averaged instead. The rules, and what the tests in `tests/
 The lens points are taken in a mixed order, because many lights get brighter in the first frames after a camera move.
 
 **Finding game code.** The hooks for the photo camera are found by byte patterns at start-up, all or nothing. If one is
-missing, photos use the normal blur.
+missing, the mod changes nothing and the panel says so.
+
+**Other programs around the graphics device.** ReShade and similar programs hand the game a wrapped device. The plugin works on the
+real one beneath it (`src/Wrapped.h`), so its hooks and objects always belong together. If that is not possible it changes nothing.

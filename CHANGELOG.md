@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.3.2
+- New default look, close to a real fast lens: Strength 1.5 and no Highlight boost. Lights keep their colour, a person close to the camera
+  stays recognisable, and the photo is closer to the live view. Your saved settings stay as they are: click "Default" to get the new look.
+- New presets: the old default is now "Big discs". Portrait and Cinema are calmer, "Subtle" is gone because the new default is close to it.
+- Fixed: the game crashed on start with most versions of ReShade. If another program changes the
+  graphics in a way the mod can't follow, the mod changes nothing and the panel says so.
+- Fixed: a saved photo could have about half the blur seen live. It happens when the game renders the photo twice, for example with DLSS
+  Ray Reconstruction, and the first round takes more than 3 seconds.
+- Fixed: now and then a photo had far too little blur, because the mod read the numbers of another effect of the game.
+- Fixed: a photo taken some time after the last one could, in rare cases, come out black.
+- Fixed: after a long time in Photo Mode, photos could lose part of the mod's look until the next start of the game.
+- The weaker blur that belongs to the moving camera can no longer be used without it, whatever goes wrong during a photo.
+- If the game makes a blur pass again during a photo, its own blur no longer gets the mod's numbers.
+- On a game version the mod does not know, the mod changes nothing and the panel says so. It used to say "Open Photo Mode to see changes",
+  also inside Photo Mode.
+- Texts about the aperture no longer name 1 and 100: the range depends on the player's other mods.
+- Light discs no longer put a haze over hair and faces, in photos and live. The glow around lights now gets about as much light as in the game
+  without the mod. The new slider "Dreamy glow" brings the haze back, from 0 (none) to 1 (as in 1.3.1).
+- Fixed: photos with something very near the camera and out of focus look like the live view. Its light discs were twice as wide and patterned,
+  and the background showed through it. Photos without such a thing are made as before.
+- Fixed: with Solid discs off, the background of a photo came out black when nothing in front was strongly blurred.
+- Fixed: short green flashes in the live view with the upscaler off.
+- Live view with an upscaler: hair in front of bright lights no longer breaks into blocks and holes.
+- Live view: a person blurred close to the camera stays solid and smooth in front of bright lights.
+
 ## 1.3.1
 - The panel window is now called "3 Background Problem", like the Nexus page.
 

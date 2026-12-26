@@ -33,5 +33,5 @@ DRY and lean, and `CHANGELOG.md` says what the player notices.
 
 **A release** is a tag on `main` (`v1.3.1`), never a branch of its own. The exact zip is tested in the game first: live view, photo,
 the unmodified game and the last release side by side, for each requirement (no worse than the last release
-in any of them). The maintainer decides when.
+in any of them). `tests/release_check.py` checks that proof. The maintainer decides when.
 **Versions:** the last number for fixes, the middle one for new features.

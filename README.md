@@ -8,8 +8,8 @@ you frame the shot and in the photo you save. One mod, no ReShade, and photos ar
 ## Features
 
 - Solid light discs instead of the game's soft smear: round or 5 to 9 blades, cat-eye, tall oval (anamorphic),
-  soft or bright rim, colour fringe, five presets.
-- Photo Mode's own **aperture** sets the blur and the sharp range: 1 = razor thin, 100 = everything sharp.
+  soft or bright rim, colour fringe, dreamy glow, five presets.
+- Photo Mode's own **aperture** sets the blur and the sharp range: lowest = razor thin, highest = everything sharp.
 - Autofocus that lands on V: the nearest eye, the back of the head, or the body when the head is not in the picture. The vanilla **focus distance** slider starts at 0.10 m.
 - Photos blend 22 camera positions across the lens, for cleaner hair and edges at no extra photo time.
 - No pale ghost outline around sharp subjects.

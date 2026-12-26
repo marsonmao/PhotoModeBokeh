@@ -68,26 +68,38 @@ static bool parse_dof(const float *c, DofInfo &o)
 	return true;
 }
 
+static bool own_scale(const float *c) { return fabsf(c[9] * c[1] / c[13] / 0.008f - 1) < 0.02f; }
+static bool all_ones(const float *c) { for (int i = 4; i < 10; ++i) if (c[i] != 1) return false; return true; }
+
 static void set_lens(float *c, float F, float coc, float zone, float shiftX, float shiftY, int frame = -1)
 {
 	c[4] = shiftX; c[5] = F; c[6] = coc; c[7] = shiftY; c[8] = coc; c[10] = zone; c[11] = -2.0f - frame;
 }
 
 constexpr int kLookAt = 16;
-static bool photo_twin() { return photo_running() && g_photoSet.load(std::memory_order_acquire); }
+static bool photo_twin() { return g_run && photo_running() && g_photoSet.load(std::memory_order_acquire); }
 
 std::atomic<int> g_focusSet{ 0 };
+static std::atomic<float> g_pastStill{ 0 }, g_pastRoom{ 0 };
 static void read_dof_constants()
 {
 	if (!g_mvReady) return;
 	const bool live = active() && g_complete.load(std::memory_order_acquire);
 	float want, coc, zone, sh[2] = {}; int frame = -1; MvSettings s; auto cam = g_liveCam;
 	{
-		std::lock_guard<std::mutex> lk(g_mvMx); want = g_run ? g_photoFocus : 0; coc = g_photoCoc; zone = g_photoZone; s = g_mv; cam = g_liveCam;
+		std::lock_guard<std::mutex> lk(g_mvMx); want = g_run && live ? g_photoFocus : 0; coc = g_photoCoc; zone = g_photoZone; s = g_mv; cam = g_liveCam;
 		if (want > 0 && g_frames.num) { const int i = g_frames.num - 1 - s.lag; memcpy(sh, g_frames.uv[(i < 0 ? 0 : i) & 63], 8); frame = g_frames.idx[(i < 0 ? 0 : i) & 63]; if (frame >= kFrames) frame = kFrames - 1; ++g_frames.passes; }
 	}
 	DofInfo d, found; bool ok = false, odd = false; float strange[14]; int known = 0;
 	const unsigned have = tl_cbvNum < kRing ? tl_cbvNum : kRing;
+	static std::atomic<ULONGLONG> sureAt{ 0 }; static std::atomic<int> foreign{ 0 };
+	auto block = [&](unsigned i, float *c) {
+		const D3D12_GPU_VIRTUAL_ADDRESS va = tl_cbv[(tl_cbvNum - 1 - i) % kRing]; std::lock_guard<std::mutex> lk(g_upMx); auto it = g_uploads.upper_bound(va);
+		if (it == g_uploads.begin()) return false;
+		--it; const UINT64 off = va - it->first; if (off + 256 > it->second.size) return false;
+		memcpy(c, it->second.cpu + off, 14 * sizeof(float)); return true; };
+	for (unsigned i = 0; i < have; ++i) { float c[14]; if (block(i, c) && own_scale(c) && parse_dof(c, d)) { sureAt = GetTickCount64(); break; } }
+	const bool sure = sureAt && GetTickCount64() - sureAt < 3000;
 	for (unsigned i = 0; i < have; ++i)
 	{
 		const D3D12_GPU_VIRTUAL_ADDRESS va = tl_cbv[(tl_cbvNum - 1 - i) % kRing];
@@ -101,6 +113,11 @@ static void read_dof_constants()
 			memcpy(c, it->second.cpu + off, sizeof c);
 			++known;
 			if (!parse_dof(c, d)) { if (!odd && c[0] > 0 && c[0] < 0.02f && c[1] > 0 && c[1] < 0.02f && c[2] == 0 && c[3] == 0 && c[8] > 0 && c[8] < 50 && c[9] > 0 && c[9] < 5000 && c[11] > -1) odd = true, memcpy(strange, c, sizeof c); continue; }
+			if (all_ones(c) || (!own_scale(c) && (sure || c[2] != 0 || c[3] != 0)))
+			{
+				if (foreign.fetch_add(1) < 5) logf("constants of another pass left alone: %g %g | %g %g %g %g | %g %g %g %g | %g %g", c[0], c[1], c[4], c[5], c[6], c[7], c[8], c[9], c[10], c[11], c[12], c[13]);
+				continue;
+			}
 			if (!ok) { ok = true; found = d; }
 			if (want <= 0 && !live) break;
 			if (want > 0) set_lens(c, want, coc, zone, sh[0], sh[1], frame);
@@ -110,7 +127,7 @@ static void read_dof_constants()
 				set_lens(c, seen ? photo_focus(s, d, cam.pos, cam.q, cam.fov, cam.aspect, on) : d.focus, lens_coc(s, d), sharp_zone(s, d), 0, 0);
 			}
 			uint8_t *to = const_cast<uint8_t *>(it->second.cpu) + off;
-			memcpy(to + 16, c + 4, 32); memcpy(to + kLookAt * 4, s.look[photo_twin()], sizeof s.look[0]); g_focusSet.fetch_add(want > 0, std::memory_order_relaxed);
+			memcpy(to + 16, c + 4, 32); float look[16]; memcpy(look, s.look[photo_twin()], sizeof look); if (want <= 0) look[13] = g_pastStill, look[14] = g_pastRoom; memcpy(to + kLookAt * 4, look, sizeof look); g_focusSet.fetch_add(want > 0, std::memory_order_relaxed);
 		}
 	}
 	if (want > 0) return;

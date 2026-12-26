@@ -25,6 +25,14 @@ RWByteAddressBuffer o : register(u0); cbuffer D : register(b1) { uint3 v; };
 [numthreads(1, 1, 1)] void cs() { uint old; o.InterlockedAdd(0, v.x * 10000 + v.y * 100 + v.z, old); }
 )";
 static float P(uint32_t a, uint32_t b, uint32_t c) { return ((a * 7 + b * 13 + c * 29) % 64) / 64.0f; }
+static ID3D12Resource *g_sameGrid = nullptr; static int g_reused = 0;
+using PFN_Committed = HRESULT(STDMETHODCALLTYPE *)(ID3D12Device *, const D3D12_HEAP_PROPERTIES *, D3D12_HEAP_FLAGS, const D3D12_RESOURCE_DESC *, D3D12_RESOURCE_STATES, const D3D12_CLEAR_VALUE *, REFIID, void **);
+static PFN_Committed o_Committed = nullptr;
+static HRESULT STDMETHODCALLTYPE same_address(ID3D12Device *d, const D3D12_HEAP_PROPERTIES *h, D3D12_HEAP_FLAGS f, const D3D12_RESOURCE_DESC *r, D3D12_RESOURCE_STATES s, const D3D12_CLEAR_VALUE *c, REFIID id, void **out)
+{
+	if (!g_sameGrid || r->Width != kGridBytes * kFrames) return o_Committed(d, h, f, r, s, c, id, out);
+	void *p; g_sameGrid->Map(0, nullptr, &p); memset(p, 0, kGridBytes * kFrames); g_sameGrid->Unmap(0, nullptr); g_sameGrid->AddRef(); *out = g_sameGrid; ++g_reused; return S_OK;
+}
 int main()
 {
 	g_log = stdout; g_mvReady = true; MH_Initialize(); { FILE *l = g_log; g_log = nullptr; const bool ok = install_d3d12_hooks(); g_log = l; if (!ok) { puts("hooks failed"); return 1; } }
@@ -44,14 +52,15 @@ int main()
 	g_photoAt = GetTickCount64(); cl->Reset(al, nullptr);
 	D3D12_HEAP_PROPERTIES rb = {}; rb.Type = D3D12_HEAP_TYPE_READBACK; D3D12_RESOURCE_DESC bd = cnt->GetDesc(); bd.Flags = D3D12_RESOURCE_FLAG_NONE; bd.Width = 4096 * H; ID3D12Resource *back = nullptr; d->CreateCommittedResource(&rb, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, __uuidof(ID3D12Resource), (void **)&back);
 	uint32_t expect = 0;
-	for (DXGI_FORMAT fmt : { DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R11G11B10_FLOAT }) for (float cat : { 0.f, 1.f })
+	{ void **vt = *(void ***)d; DWORD old; VirtualProtect(vt + 27, 8, PAGE_READWRITE, &old); o_Committed = (PFN_Committed)vt[27]; vt[27] = (void *)same_address; VirtualProtect(vt + 27, 8, old, &old); }
+	for (DXGI_FORMAT fmt : { DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R11G11B10_FLOAT }) for (float cat : { 0.f, 0.f, 0.f, 1.f, 1.f })
 	{
 		auto pso = [&](int part) { D3D12_GRAPHICS_PIPELINE_STATE_DESC g = {}; g.pRootSignature = gs; ID3DBlob *v = blob("vs", "vs_5_0", 0), *p = blob("ps", "ps_5_0", part); g.VS = { v->GetBufferPointer(), v->GetBufferSize() }; g.PS = { p->GetBufferPointer(), p->GetBufferSize() }; g.BlendState.RenderTarget[0].RenderTargetWriteMask = 15; g.SampleMask = ~0u; g.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID; g.RasterizerState.CullMode = D3D12_CULL_MODE_NONE; g.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE; g.NumRenderTargets = 1; g.RTVFormats[0] = fmt; g.SampleDesc.Count = 1; ID3D12PipelineState *s = nullptr; if (FAILED(d->CreateGraphicsPipelineState(&g, __uuidof(ID3D12PipelineState), (void **)&s))) { puts("pipeline"); exit(1); } return s; };
 		Slot &s = g_slots[5]; ID3D12PipelineState *orig = pso(0); s.orig = orig; s.twin[0] = pso(0); s.twin[1] = pso(0); for (int i = 0; i < 4; ++i) s.part[i] = pso(i + 1); s.g.RTVFormats[0] = fmt; g_complete = true; g_photoSet = true;
 		D3D12_HEAP_PROPERTIES hp = {}; hp.Type = D3D12_HEAP_TYPE_DEFAULT; D3D12_RESOURCE_DESC td = {}; td.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; td.Width = W; td.Height = H; td.DepthOrArraySize = td.MipLevels = 1; td.Format = fmt; td.SampleDesc.Count = 1; td.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET; ID3D12Resource *rt = nullptr; d->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr, __uuidof(ID3D12Resource), (void **)&rt);
 		ID3D12DescriptorHeap *rh = nullptr; D3D12_DESCRIPTOR_HEAP_DESC hd = {}; hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV; hd.NumDescriptors = 2; d->CreateDescriptorHeap(&hd, __uuidof(ID3D12DescriptorHeap), (void **)&rh); D3D12_CPU_DESCRIPTOR_HANDLE h0; h0 = rh->GetCPUDescriptorHandleForHeapStart(); D3D12_CPU_DESCRIPTOR_HANDLE h1 = { h0.ptr + d->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV) };
 		d->CreateRenderTargetView(rt, nullptr, h0); d->CopyDescriptorsSimple(1, h1, h0, D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
-		g_mv = MvSettings(); g_mv.gap = 0.5f; g_mv.catEye = cat; g_mv.hdr = true; g_mv.boost = LightSum::gain = 8; g_mv.boostFrom = LightSum::from = 0.2f; g_dofInfo = { 2, 10, 1, 0.055f, 0.25f }; g_mv.strength = 1; g_run = true; std::vector<LightSum> ls(W * H); std::vector<float> scene(W * H * 3);
+		g_mv = MvSettings(); g_mv.gap = 0.5f; g_mv.catEye = cat; g_mv.hdr = true; g_mv.boost = LightSum::gain = 8; g_mv.boostFrom = LightSum::from = 0.2f; g_dofInfo = { 2, 10, 1, 0.055f, 0.25f }; g_mv.strength = 1; g_run = true; g_lightFails = 2; std::vector<LightSum> ls(W * H); std::vector<float> scene(W * H * 3);
 		for (int k = -3; k < kLens + 3; ++k)
 		{
 			const int n = k < 0 ? 0 : k < kLens ? k : kShow; g_photoAt = GetTickCount64(); g_frames.idx[g_frames.num++ & 63] = n;
@@ -79,10 +88,12 @@ int main()
 			float g[3], r[3]; if (fmt == DXGI_FORMAT_R16G16B16A16_FLOAT) { const uint16_t *h = (uint16_t *)(p + y * pitch) + x * 4; for (int c = 0; c < 3; ++c) g[c] = hf(h[c]); } else { const uint32_t v = ((uint32_t *)(p + y * pitch))[x]; g[0] = hf((v & 2047) << 4); g[1] = hf((v >> 11 & 2047) << 4); g[2] = hf(v >> 22 << 5); }
 			float nb[2]; light_near(ls.data(), W, H, x, y, reach, nb); ls[y * W + x].get(r, nb[0], nb[1]); for (int c = 0; c < 3; ++c) { const double e = 255 * fabs(lin_to_srgb(g[c] / (1 + g[c])) - lin_to_srgb(r[c] / (1 + r[c]))); sq += e * e; if (e > worst) worst = e, wx = x, wy = y; if (y < 8 && x % 50 != 7) { const float s2 = scene[(y * W + x) * 3 + c]; still = fmax(still, 255 * fabs(lin_to_srgb(g[c] / (1 + g[c])) - lin_to_srgb(s2 / (1 + s2)))); } }
 		}
-		back->Unmap(0, nullptr); const double lim = fmt == DXGI_FORMAT_R16G16B16A16_FLOAT ? 0.5 : 2.5; const bool ok = worst < lim && still < lim && g_lightFrames == kLens; bad += !ok;
+		back->Unmap(0, nullptr); const double lim = fmt == DXGI_FORMAT_R16G16B16A16_FLOAT ? 0.5 : 2.5; const bool ok = worst < lim && still < lim && g_lightFrames == kLens && !g_lightFails; bad += !ok;
 		printf("%s  format %d, cat-eye %.0f: %d frames, graphics card and CPU looking %.1f px around: differ by %.2f on average, %.2f at worst at %d,%d (of 255), still pixels moved by %.2f\n", ok ? "ok  " : "FAIL", (int)fmt, cat, g_lightFrames.load(), reach, sqrt(sq / (W * H * 3)), worst, wx, wy, still);
-		g_frames.num = 0;
+		g_frames.num = 0; if (!g_sameGrid) { g_sameGrid = g_light.grid; g_sameGrid->AddRef(); }
+		g_photoAt = 0; g_light.used = GetTickCount64() - 20000; light_idle(); const bool freed = !g_light.grid && !g_light.gridCpu; bad += !freed; if (!freed) puts("FAIL  the light average keeps its memory 10 s after a photo");
 	}
+	printf("%s  after a pause the new memory was at the old address, empty: %d times of 9\n", g_reused == 9 ? "ok  " : "FAIL", g_reused); bad += g_reused != 9;
 	D3D12_RESOURCE_BARRIER br = {}; br.Transition = { cnt, 0, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE }; cl->ResourceBarrier(1, &br); cl->CopyBufferRegion(back, 0, cnt, 0, 4); run(); uint32_t *u; back->Map(0, nullptr, (void **)&u); const uint32_t got = *u;
 	printf("%s  the game's compute arguments after our pass: %u, expected %u\n", got == expect ? "ok  " : "FAIL", got, expect); bad += got != expect;
 	if (iq) { int err = 0; for (UINT64 i = 0; i < iq->GetNumStoredMessages(); ++i) { SIZE_T n = 0; iq->GetMessage(i, nullptr, &n); std::vector<char> m(n); auto *x = (D3D12_MESSAGE *)m.data(); iq->GetMessage(i, x, &n); if (x->Severity <= D3D12_MESSAGE_SEVERITY_ERROR && err++ < 5) printf("      %s\n", x->pDescription); } printf("%s  Direct3D's own checks: %d errors\n", err ? "FAIL" : "ok  ", err); bad += err != 0; } else puts("      (Direct3D's own checks are not installed here)");

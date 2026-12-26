@@ -63,7 +63,7 @@ back_here:
 
 int main(int argc, char **argv)
 {
-	g_mv.hdr = false;
+	g_mv.hdr = false; g_mvReady = true;
 	g_log = stdout;
 	{
 		FILE *f = fopen(argv[1], "rb"); fseek(f, 0, SEEK_END); std::vector<uint8_t> b(ftell(f)); rewind(f); fread(b.data(), 1, b.size(), f); fclose(f);
@@ -82,6 +82,7 @@ int main(int argc, char **argv)
 		CHECK(stub_check(v.data()) == 1 && !memcmp(pos, home, 12), "normal frame: untouched, registers kept");
 		const float R = lens_radius(g_mv, g_dofInfo, 15); printf("      lens radius %.4f m (hand-tuned in the game test: 0.0335)\n", R);
 		CHECK(fabsf(R - 0.0292f) < 0.001f, "lens radius");
+		{ float jump = 0, wide = 0; bool falls = true; for (float o = 0; o < 8; o += 0.01f) { const float m = near_move(o), n = near_move(o + 0.01f); jump = fmaxf(jump, m - n); falls &= n <= m + 1e-6f; if (o > 1) wide = fmaxf(wide, m * (o - 1)); } CHECK(near_move(0.2f) == 1 && falls && jump < 0.03f && wide < 0.041f, "near things slow the camera down without a jump: at most %.3f a step, photo at most %.0f %% wider than live", jump, wide * 100); }
 		double worst = 0, farPx = 0, sx = 0, sy = 0; bool regs = true;
 		for (int i = 0; i < 33; ++i)
 		{
@@ -103,6 +104,22 @@ int main(int argc, char **argv)
 		g_mv.on = false; F(kOffJitter)[0] = F(kOffJitter)[1] = 0; g_liveCam = {}; stub_check(v.data()); CHECK(!memcmp(pos, home, 12) && !photo_running() && g_liveCam.at && !memcmp(g_liveCam.pos, home, 12), "switched off: photo frames untouched, camera known for the focus"); 
 		F(kOffJitter)[0] = -0.8f; F(kOffJitter)[1] = 0.8f; stub_check(v.data()); g_mv.on = true; F(kOffJitter)[0] = F(kOffJitter)[1] = 0; g_dofAt = GetTickCount64(); stub_check(v.data()); CHECK(photo_running() && memcmp(pos, home, 12), "on again right after a photo without it");
 		F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); CHECK(!memcmp(pos, home, 12), "camera restored again");
+		for (const bool during : { false, true })
+		{
+			const uint64_t stamp = g_readStamp; const MvSettings keep = g_mv; g_mv.gap = 0.5f; g_readStamp = file_stamp(g_settingsPath); g_workerOn = g_canPhoto = true; g_photoSet = false; g_nearOver = 0.81f; g_nearAt = g_dofAt = GetTickCount64(); g_runAt = 0;
+			std::thread slow([&] { Sleep(3300); if (during) { std::lock_guard<std::mutex> lk(g_mvMx); g_nearAt = g_dofAt = GetTickCount64(); } g_photoSet = true; }); F(kOffJitter)[0] = F(kOffJitter)[1] = 0; stub_check(v.data()); slow.join();
+			CHECK(photo_running() && g_mv.move < 0.2f, "something near is remembered when a photo waits 3.3 s for its shaders%s: camera moves %.0f %%", during ? ", measured again meanwhile" : "", g_mv.move * 100);
+			F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); g_workerOn = g_canPhoto = false; g_readStamp = stamp; g_nearAt = 0; g_nearOver = 0; g_mv = keep;
+		}
+	}
+	{
+		Settings set; const bool ready = g_mvReady, gate = g_gate, on = g_enabled; const int had = g_shaders; auto now = [&](bool g, bool code, int found) { g_gate = g; g_mvReady = code; g_shaders = found; return std::string(state_text(set)); }; g_enabled = true;
+		CHECK(now(true, false, 4) == "unsupported" && now(true, false, kNumShaders) == "unsupported" && !active() && now(true, true, 4) == "waiting" && now(false, true, 0) == "closed" && now(false, false, 0) == "closed", "unknown game version: the panel says so inside Photo Mode");
+		g_mvReady = ready; g_gate = gate; g_enabled = on; g_shaders = had;
+		wchar_t dir[MAX_PATH]; GetTempPathW(MAX_PATH, dir); const std::wstring keep = g_cetDir; g_cetDir = dir + std::wstring(L"pb_status_") + std::to_wstring(GetCurrentProcessId()) + L"_"; const std::wstring file = g_cetDir + L"status.json";
+		auto put = [&](const char *t) { FILE *f = _wfopen(file.c_str(), L"wb"); fputs(t, f); fclose(f); }; auto has = [&](const char *t) { char b[1024] = {}; FILE *f = _wfopen(file.c_str(), L"rb"); fread(b, 1, sizeof b - 1, f); fclose(f); return strstr(b, t) != nullptr; };
+		write_status("ready"); const bool first = has("\"ready\""); put("{\"state\":\"asked\"}"); write_status("ready"); const bool again = has("\"ready\""); write_status("error", "a \"b\"\nc"); CHECK(first && again && has("a \\\"b\\\" c"), "status: the panel's question is answered even if nothing changed");
+		DeleteFileW(file.c_str()); g_cetDir = keep;
 	}
 	{
 		std::vector<uint8_t> v(0x4000); auto F = [&](int o) { return (float *)&v[o]; }; int *pos = (int *)&v[kOffPos]; const int home[3] = { 1000, 2000, 3000 }; const float q[4] = { 0, 0, 0, 1 };
@@ -123,7 +140,94 @@ int main(int argc, char **argv)
 			const bool ok = !bad && (!t.runs || (all == kLens && shows == 3 && fabsf(jx / kLens + 0.4f) < 0.001f && fabsf(jy / kLens - 0.4f) < 0.001f));
 			F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); CHECK(ok && !memcmp(pos, home, 12) && F(kOffJitter)[0] == 1 && !photo_running(), "real light, %s: %d lens points, %d frames show the average, mean sub-pixel offset %.2f %.2f (%d wrong)", t.what, all, shows, jx / kLens, jy / kLens, bad);
 		}
+		struct { const char *what; int took; bool still; } twice[] = { { "quick rehearsal", 500, true }, { "slow rehearsal", 20000, true }, { "mod switched off in between", 20000, false } };
+		for (auto &t : twice)
+		{
+			auto sample = [&](int n) { F(kOffJitter)[0] = -0.2f * (n % 5); F(kOffJitter)[1] = 0.2f * (n / 5); stub_check(v.data()); return hypotf((pos[0] - home[0]) / 131072.f, (pos[2] - home[2]) / 131072.f); };
+			g_mv.on = true; memcpy(pos, home, 12); F(kOffShift)[0] = F(kOffShift)[1] = 0; F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); g_nearOver = 0.81f; g_nearAt = g_dofAt = GetTickCount64();
+			for (int i = 0; i < 33; ++i) sample(i < 8 ? 0 : i - 8);
+			const bool gaveUp = !g_lit; const float slowed = g_mv.move; { g_nearAt -= t.took; g_dofAt -= t.took; g_runAt -= 100; } g_mv.on = t.still; g_lightFrames = 0;
+			int moved = 0; for (int n = 0; n < 25; ++n) { moved += sample(n) > 0.001f; g_lightFrames = n + 1; }
+			if (t.still) CHECK(slowed < 0.2f && g_mv.move == slowed, "photo rendered twice, %s: something near slows the camera down in both, %.0f and %.0f %%", t.what, slowed * 100, g_mv.move * 100);
+			g_nearAt = 0; const bool twin = photo_twin(), lit = g_lit; F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data());
+			CHECK(gaveUp && (t.still ? moved > 15 && twin && lit : !moved && !twin) && !memcmp(pos, home, 12) && !photo_running(), "photo rendered twice (ray reconstruction), %s: %d lens points moved, photo look %d, light %d", t.what, moved, twin, lit);
+		}
+		{
+			unsigned seed = 1; auto rnd = [&](int n) { seed = seed * 1664525u + 1013904223u; return (int)((seed >> 8) % (unsigned)n); };
+			auto later = [&](ULONGLONG t) { g_dofAt -= t; g_runAt -= t; g_liveCam.at -= t; g_photoSeen = g_photoSeen - t; if (g_photoAt) g_photoAt = g_photoAt - t; };
+			int photos = 0, halfAlone = 0, dropped = 0, notBack = 0, broken = 0, gameBlur = 0; FILE *log = g_log; g_log = nullptr;
+			for (; photos < 4000; ++photos)
+			{
+				g_mv.on = g_enabled = g_complete = g_photoSet = true; g_lightReady = rnd(4) != 0; memcpy(pos, home, 12); *F(kOffFov) = 15; F(kOffShift)[0] = F(kOffShift)[1] = 0;
+				for (int i = 0, k = 1 + rnd(3); i < k; ++i) { F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); g_dofAt = GetTickCount64(); }
+				later(rnd(2500));
+				const int warm = rnd(11), rounds = 1 + rnd(3), trouble = rnd(3) ? 0 : 1 + rnd(5), when = rnd(rounds * 25); int at = 0; bool upset = false;
+				for (int r = 0; r < rounds; ++r)
+				{
+					const int gap = rnd(3) ? rnd(200) : rnd(2000);
+					for (int i = r ? 0 : -warm; i < 25; ++i)
+					{
+						if (i >= 0 && at++ == when && trouble) { upset = true; if (trouble == 1) g_mv.on = false; if (trouble == 2) g_enabled = false; if (trouble == 3) g_photoSet = false; if (trouble == 4) *F(kOffFov) = 999; if (trouble == 5) g_complete = g_photoSet = false; }
+						const int n = i < 0 ? 0 : i; memcpy(pos, home, 12); F(kOffShift)[0] = F(kOffShift)[1] = 0; F(kOffJitter)[0] = -0.2f * (n % 5); F(kOffJitter)[1] = 0.2f * (n / 5);
+						broken += stub_check(v.data()) != 1; if (r == rounds - 1) g_lightFrames = n + 1;
+						const bool moving = g_run && g_frames.num > 0; halfAlone += photo_twin() && !moving; gameBlur += g_run && !active(); dropped += !upset && !(moving && photo_twin());
+						if (!g_run && active()) g_dofAt = GetTickCount64();
+						later(gap);
+					}
+				}
+				*F(kOffFov) = 15; memcpy(pos, home, 12); F(kOffShift)[0] = F(kOffShift)[1] = 0;
+				for (int i = 0; i < 2; ++i) { F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); }
+				{ const bool cam = memcmp(pos, home, 12) != 0, look = photo_twin(), run = g_enabled && photo_running(); if ((cam || look || run) && notBack++ < 5) printf("      photo %d: trouble %d at %d of %d, camera %d, look %d, running %d\n", photos, trouble, when, rounds * 25, cam, look, run); }
+			}
+			g_log = log; g_enabled = g_complete = g_photoSet = true;
+			CHECK(!halfAlone && !dropped && !notBack && !broken && !gameBlur, "%d random photos (rounds, pauses, trouble in the middle): %d frames with half the blur and no moving camera, %d frames without the lens for no reason, %d not restored, %d registers lost, %d frames with the moving camera on the game's own blur", photos, halfAlone, dropped, notBack, broken, gameBlur);
+		}
 		g_mv = keep; g_lightReady = false; g_lightFrames = 0; g_lit = false;
+	}
+	{
+		const auto keepReset = o_Reset; const auto keepRs = o_RootSig; const auto keepTable = o_Table; const auto keepConsts = o_Consts;
+		o_Reset = [](ID3D12GraphicsCommandList *, ID3D12CommandAllocator *, ID3D12PipelineState *) -> HRESULT { return S_OK; }; o_RootSig = [](ID3D12GraphicsCommandList *, ID3D12RootSignature *) {};
+		o_Table = [](ID3D12GraphicsCommandList *, UINT, D3D12_GPU_DESCRIPTOR_HANDLE) {}; o_Consts = [](ID3D12GraphicsCommandList *, UINT, UINT, const void *, UINT) {}; g_noteArgs = true;
+		std::atomic<int> unknown{ 0 }, wrong{ 0 }, lists{ 0 };
+		auto record = [&](size_t id, uint32_t v) {
+			auto *cl = (ID3D12GraphicsCommandList *)(0x20000000000 + id * 0x4c0); auto *rs = (ID3D12RootSignature *)(0x1000 + (size_t)v * 16); const uint32_t c[2] = { v, v + 1 };
+			h_Reset(cl, nullptr, nullptr); h_RootSig(cl, rs); h_Table(cl, 1, { v * 32ull }); h_Consts(cl, 2, 2, c, 1); SwitchToThread(); ++lists;
+			const RootArgs *a = args_of(cl, false); if (!a || !a->fresh) { ++unknown; return; }
+			wrong += a->rs != rs || a->a[1].kind != 1 || a->a[1].v != v * 32ull || a->a[2].num != 3 || a->a[2].c[1] != v || a->a[2].c[2] != v + 1 || a->a[0].kind || a->a[3].kind; };
+		constexpr int kMinutes = 40;
+		for (int s = 0; s < kMinutes * 60; ++s)
+		{
+			std::vector<std::thread> t;
+			for (int w = 0; w < 4; ++w) t.emplace_back([&, w] { for (int i = 0; i < 40; ++i) record((size_t)w * 1000 + i, s * 100 + i); for (int i = 0; i < 2; ++i) record(10000 + ((size_t)s * 8 + w * 2 + i), s * 100 + 50 + i); });
+			for (auto &x : t) x.join();
+#ifndef NO_AGE
+			for (auto &l : g_argLists) if (l.at) l.at -= 1000;
+#endif
+		}
+		CHECK(!unknown && !wrong, "%d minutes in Photo Mode, %d command lists recorded, %d of them new: %d not known, %d with another list's arguments", kMinutes, lists.load(), kMinutes * 60 * 8, unknown.load(), wrong.load());
+		auto *open = (ID3D12GraphicsCommandList *)0x30000000000; const uint32_t c = 1; h_Consts(open, 0, 1, &c, 0); const RootArgs *half = args_of(open, false); CHECK(!half || !half->fresh, "a command list first seen half-way is not trusted");
+		o_Reset = keepReset; o_RootSig = keepRs; o_Table = keepTable; o_Consts = keepConsts; g_noteArgs = false;
+	}
+	{
+		const MvSettings keep = g_mv; const bool run = g_run; g_mv.hdr = true; g_mv.gap = 0.5f; g_run = true; g_frames.num = 0; g_frames.idx[g_frames.num++] = 0; int left[4];
+		auto photo = [&] { g_lightFail = false; light_draw((ID3D12GraphicsCommandList *)0x40000000000, nullptr, nullptr, DXGI_FORMAT_R16G16B16A16_FLOAT, nullptr, 3, 1, 0, 0); return (int)!g_lightBroken; };
+		g_lightBroken = false; for (int &l : left) l = photo();
+		CHECK(left[0] && left[1] && !left[2] && !left[3], "one photo without the light average does not switch it off for the next one, three in a row do (still on: %d %d %d %d)", left[0], left[1], left[2], left[3]);
+		g_lightBroken = g_lightFail = false; g_mv = keep; g_run = run; g_frames.num = 0;
+#ifndef NO_AGE
+		g_lightFails = 0;
+#endif
+	}
+	{
+		int other = 0; bool slower = true, back = true; float last = 2;
+		for (float gap : { 0.f, 0.35f, 0.5f, 0.8f, 1.f }) for (int blades : { 0, 6 })
+		{
+			MvSettings a; a.gap = gap; a.blades = blades; a.hdr = true; for (int i = 0; i < 16; ++i) a.look[1][i] = 0.37f * (i + 1); a.look[1][11] = gap; a.look[1][13] = 0; MvSettings b = a;
+			for (float over : { 0.f, 0.1f, 0.2f }) { photo_move(b, over); other += b.gap != a.gap || b.move != 1 || memcmp(b.look[1], a.look[1], sizeof a.look[1]); for (int n = 0; n < kLens; ++n) { const LensPoint x = lens_point(a, n), y = lens_point(b, n); other += memcmp(&x, &y, sizeof x) != 0; } }
+			photo_move(b, 3); photo_move(b, 0); back &= b.gap == a.gap && b.move == 1 && !memcmp(b.look[1], a.look[1], sizeof a.look[1]);
+		}
+		for (float over = 0; over < 6; over += 0.05f) { const float m = near_move(over); slower &= m <= last && m > 0; last = m; }
+		CHECK(!other && back && slower, "a photo with nothing blurred near the camera is made exactly as before: %d values differ, back to it after a near object %d, no jump the other way %d", other, back, slower);
 	}
 	{
 		const float q[4] = { 0, 0, 0, 1 }; const int pos[3] = {}; MvSettings s; DofInfo d = { 2.714f, 0.6857f, 8.64f, 2.0f / 1080, 0.25f }; FocusOn on; float fov = 60;
@@ -278,11 +382,19 @@ int main(int argc, char **argv)
 		auto pass = [&] { memcpy((uint8_t *)m + 512, c, sizeof c); dev->CreateConstantBufferView(&cv, hnd); read_dof_constants(); std::array<float, 14> r; memcpy(r.data(), (uint8_t *)m + 512, sizeof r); return r; };
 		g_run = true; g_photoFocus = 3.0f; g_photoCoc = 0.9f; g_photoZone = 0.1f; g_frames.num = 2; g_frames.uv[1][0] = 0.01f; g_frames.uv[1][1] = -0.02f; auto r = pass(); read_dof_constants(); auto r2 = r; memcpy(r2.data(), (uint8_t *)m + 512, sizeof r2);
 		CHECK(r[4] == 0.01f && r[5] == 3.0f && r[6] == 0.9f && r[7] == -0.02f && r[8] == 0.9f && r[9] == c[9] && r[10] == 0.1f && r[11] == -2 && !memcmp(r.data(), c, 16) && r2 == r && fabsf(g_dofInfo.focus - 3.6068f) < 0.001f, "photo: lens values written once, live focus kept");
+		{ const bool had = g_complete; g_complete = false; const auto own = pass(); g_complete = had; CHECK(!memcmp(own.data(), c, sizeof c), "photo: a blur pass created again during a photo keeps the game's values"); }
 		g_run = false; g_photoFocus = 0; g_mv = {}; g_mv.bodyNum = 1; { Body &b = g_mv.bodies[0]; b.head[1] = 3.55; b.ahead[1] = 2.55; b.eye[0][1] = b.eye[1][1] = 3.2; } g_liveCam = { { 0, 0, 0 }, { 0, 0, 0, 1 }, 55, 16 / 9.f, GetTickCount64() }; g_enabled = g_gate = g_complete = true; r = pass();
 		CHECK(fabsf(r[5] - 3.2f) < 1e-5f && r[4] == 0 && r[7] == 0 && fabsf(r[10] - 0.1f) < 1e-5f && r[11] == -1 && r[6] == lens_coc(g_mv, g_dofInfo), "live view: focus on the eye, zone %.3f at aperture 4, blur %.3f", r[10], r[6]);
 		{
 			const float l[14] = { 0.000520833f, 0.000925926f, 0, 0, .511939f, 1.95336f, .251447f, 1.95336f, .685679f, 8.64f, 2, 0, 1, 1 }; DofInfo o; CHECK(parse_dof(l, o) && o.lost && fabsf(o.focus - 1.95336f) < 1e-4f, "autofocus lost: constants accepted, focus %.3f", o.focus);
 			CHECK(parse_dof(c, o) && !o.lost, "normal constants are not \"lost\""); memcpy((uint8_t *)m + 512, l, sizeof l); dev->CreateConstantBufferView(&cv, hnd); read_dof_constants(); float q[14]; memcpy(q, (uint8_t *)m + 512, sizeof q); CHECK(q[11] == -1 && q[6] > 0, "and our lens is written: focus %.3f", q[5]); }
+		{
+			const float ones[14] = { 1 / 480.f, 1 / 270.f, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }, flare[14] = { 1 / 960.f, 1 / 576.f, 1 / 1920.f, 1 / 1152.f, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }, two[14] = { 1 / 960.f, 1 / 576.f, 1 / 1920.f, 1 / 1152.f, .5f, 2, .4f, 3, .7f, 3, 0, 0, 1, 1 }, odd[14] = { 1 / 480.f, 1 / 270.f, 0, 0, .5f, 2, .4f, 3, .7f, 3, 0, 0, 1, 1 }; D3D12_CONSTANT_BUFFER_VIEW_DESC cw = { up2->GetGPUVirtualAddress() + 1024, 256 };
+			auto both = [&](const float *x, bool real, bool last) { memcpy((uint8_t *)m + 512, c, sizeof c); memcpy((uint8_t *)m + 1024, x, sizeof ones); if (real && last) dev->CreateConstantBufferView(&cv, hnd); dev->CreateConstantBufferView(&cw, hnd); if (real && !last) dev->CreateConstantBufferView(&cv, hnd); if (!real) for (int i = 0; i < 15; ++i) dev->CreateConstantBufferView(&cw, hnd); read_dof_constants(); return !memcmp((uint8_t *)m + 1024, x, sizeof ones); };
+			bool alone = true, right = true; for (const float *x : { ones, flare, two, odd }) for (bool last : { false, true }) { g_dofInfo = {}; alone &= both(x, true, last); right &= fabsf(g_dofInfo.focus - 3.6068f) < 0.001f && ((float *)((uint8_t *)m + 512))[11] == -1; }
+			CHECK(alone, "constants of another pass stay as they are"); CHECK(right, "and the blur's own are still found, before or after them");
+			g_dofInfo.focus = 7; CHECK(both(ones, false, false) && g_dofInfo.focus == 7, "only those of another pass: nothing changes"); r = pass(); CHECK(r[11] == -1, "and the next frame is right again"); Sleep(3100); CHECK(both(two, false, false) && both(flare, false, false) && g_dofInfo.focus != 1, "the lens flare's constants are never taken, whatever came before");
+		}
 		g_complete = false; r = pass(); CHECK(!memcmp(r.data(), c, sizeof c), "without our shaders the game's values stay");
 		DofInfo z = { 3, .69f, 8.64f, 2 / 1080.f, 1.0f }; std::string t; for (float N : { 1.f, 2.f, 4.f, 8.f, 16.f, 32.f, 64.f, 99.f }) { z.farSlope = 1 / N; char q[40]; snprintf(q, sizeof q, "  %g: %.0f%%", N, sharp_zone(g_mv, z) * 100); t += q; }
 		z.farSlope = 1; CHECK(sharp_zone(g_mv, z) == 0, "sharp zone per aperture:%s", t.c_str()); g_mv.autoFocus = false; FocusOn on; const int o0[3] = {}; const float q0[4] = { 0, 0, 0, 1 }; CHECK(photo_focus(g_mv, z, o0, q0, 55, 1.7f, on) == 3, "manual focus stays where it is"); dhp->Release();

@@ -119,24 +119,25 @@ struct LightGpu
 	std::atomic<ID3D12PipelineState *> cs{ nullptr }; ID3D12RootSignature *rs = nullptr;
 	ID3D12Resource *pic = nullptr, *sum = nullptr, *grid = nullptr; uint8_t *gridCpu = nullptr; UINT64 picSize = 0, sumSize = 0;
 
-	int last = -1; std::atomic<ULONGLONG> used{ 0 };
+	int last = -1; std::atomic<ULONGLONG> used{ 0 }; bool filled = false;
 };
 static LightGpu g_light;
 static std::mutex g_lightMx;
 using PFN_Draw = void(STDMETHODCALLTYPE *)(ID3D12GraphicsCommandList *, UINT, UINT, UINT, UINT);
 static PFN_Draw o_Draw = nullptr;
 
-static std::mutex g_rtvMx; static std::map<SIZE_T, ID3D12Resource *> g_rtvs;
+struct Rtv { ID3D12Resource *res; UINT mip; DXGI_FORMAT format; };
+static std::mutex g_rtvMx; static std::map<SIZE_T, Rtv> g_rtvs;
 static void (STDMETHODCALLTYPE *o_CreateRtv)(ID3D12Device *, ID3D12Resource *, const D3D12_RENDER_TARGET_VIEW_DESC *, D3D12_CPU_DESCRIPTOR_HANDLE) = nullptr;
 static void STDMETHODCALLTYPE h_CreateRtv(ID3D12Device *d, ID3D12Resource *r, const D3D12_RENDER_TARGET_VIEW_DESC *v, D3D12_CPU_DESCRIPTOR_HANDLE h)
 {
-	{ std::lock_guard<std::mutex> lk(g_rtvMx); g_rtvs[h.ptr] = r; }
+	{ std::lock_guard<std::mutex> lk(g_rtvMx); g_rtvs[h.ptr] = { r, !v ? 0 : v->ViewDimension == D3D12_RTV_DIMENSION_TEXTURE2D ? v->Texture2D.MipSlice : ~0u, v ? v->Format : DXGI_FORMAT_UNKNOWN }; }
 	o_CreateRtv(d, r, v, h);
 }
 static void copy_rtvs(ID3D12Device *dev, SIZE_T to, SIZE_T from, UINT n)
 {
 	static const UINT step = dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV); std::lock_guard<std::mutex> lk(g_rtvMx);
-	for (UINT i = 0; i < n; ++i) { auto it = g_rtvs.find(from + (SIZE_T)i * step); if (it != g_rtvs.end()) g_rtvs[to + (SIZE_T)i * step] = it->second; }
+	for (UINT i = 0; i < n; ++i) { auto it = g_rtvs.find(from + (SIZE_T)i * step); if (it != g_rtvs.end()) g_rtvs[to + (SIZE_T)i * step] = it->second; else g_rtvs.erase(to + (SIZE_T)i * step); }
 }
 static void (STDMETHODCALLTYPE *o_CopySimple)(ID3D12Device *, UINT, D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_DESCRIPTOR_HEAP_TYPE) = nullptr;
 static void STDMETHODCALLTYPE h_CopySimple(ID3D12Device *d, UINT n, D3D12_CPU_DESCRIPTOR_HANDLE to, D3D12_CPU_DESCRIPTOR_HANDLE from, D3D12_DESCRIPTOR_HEAP_TYPE t)
@@ -158,12 +159,15 @@ static void STDMETHODCALLTYPE h_Copy(ID3D12Device *d, UINT nd, const D3D12_CPU_D
 	}
 	o_Copy(d, nd, to, cd, ns, from, cs, t);
 }
-static thread_local struct { ID3D12GraphicsCommandList *cl; SIZE_T rtv; bool pass, one, hasDs; UINT n; D3D12_CPU_DESCRIPTOR_HANDLE all[8], ds; } tl_rt = {};
+static thread_local struct { ID3D12GraphicsCommandList *cl; SIZE_T rtv; bool pass, one, hasDs; UINT n; D3D12_CPU_DESCRIPTOR_HANDLE all[8], ds; Rtv to; } tl_rt = {};
+static Rtv rtv_at(SIZE_T h) { std::lock_guard<std::mutex> lk(g_rtvMx); auto it = g_rtvs.find(h); return it != g_rtvs.end() ? it->second : Rtv{}; }
+static Rtv target_now() { return tl_rt.to.res ? tl_rt.to : rtv_at(tl_rt.rtv); }
 static void (STDMETHODCALLTYPE *o_SetRts)(ID3D12GraphicsCommandList *, UINT, const D3D12_CPU_DESCRIPTOR_HANDLE *, BOOL, const D3D12_CPU_DESCRIPTOR_HANDLE *) = nullptr;
 static void STDMETHODCALLTYPE h_SetRts(ID3D12GraphicsCommandList *cl, UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE *h, BOOL one, const D3D12_CPU_DESCRIPTOR_HANDLE *ds)
 {
 	tl_rt = { cl, n && h ? h[0].ptr : 0, false, one != FALSE, ds != nullptr, n < 8 ? n : 8 }; if (ds) tl_rt.ds = *ds;
 	if (h) for (UINT i = 0; i < tl_rt.n; ++i) tl_rt.all[i] = h[one ? 0 : i];
+	if (tl_rt.rtv && g_gate) tl_rt.to = rtv_at(tl_rt.rtv);
 	o_SetRts(cl, n, h, one, ds);
 }
 static void (STDMETHODCALLTYPE *o_BeginPass)(ID3D12GraphicsCommandList4 *, UINT, const D3D12_RENDER_PASS_RENDER_TARGET_DESC *, const D3D12_RENDER_PASS_DEPTH_STENCIL_DESC *, D3D12_RENDER_PASS_FLAGS) = nullptr;
@@ -174,24 +178,45 @@ static void STDMETHODCALLTYPE h_BeginPass(ID3D12GraphicsCommandList4 *cl, UINT n
 
 static std::atomic<bool> g_noteArgs{ false };
 static bool noting() { return g_noteArgs.load(std::memory_order_relaxed) || photo_running(); }
-struct RootArgs { std::atomic<ID3D12GraphicsCommandList *> cl; bool fresh; ID3D12RootSignature *rs; struct Arg { uint8_t kind, num; UINT64 v; uint32_t c[16]; } a[24]; };
-static RootArgs g_args[1024];
+struct RootArgs { bool fresh; ID3D12RootSignature *rs; struct Arg { uint8_t kind, num; UINT64 v; uint32_t c[16]; } a[24]; };
+constexpr size_t kArgLists = 1024, kArgProbes = 64; constexpr ULONGLONG kArgOld = 10000;
+struct ArgList { std::atomic<ID3D12GraphicsCommandList *> cl; std::atomic<ULONGLONG> at; };
+static ArgList g_argLists[kArgLists]; static RootArgs g_args[kArgLists]; static std::mutex g_argMx;
 static RootArgs *args_of(ID3D12GraphicsCommandList *cl, bool make)
 {
-	for (size_t i = ((size_t)cl >> 4) * 2654435761u >> 7, k = 0; k < 64; ++i, ++k)
+	const size_t first = ((size_t)cl >> 4) * 2654435761u >> 7; const ULONGLONG now = GetTickCount64();
+	auto find = [&]() -> RootArgs * {
+		for (size_t k = 0; k < kArgProbes; ++k)
+		{
+			const size_t i = (first + k) % kArgLists; ID3D12GraphicsCommandList *c = g_argLists[i].cl.load(std::memory_order_acquire);
+			if (c == cl) { g_argLists[i].at.store(now, std::memory_order_relaxed); return &g_args[i]; } if (!c) return nullptr;
+		}
+		return nullptr; };
+	if (!make) return find();
+	std::lock_guard<std::mutex> lk(g_argMx); if (RootArgs *e = find()) return e;
+	size_t to = kArgLists; ULONGLONG oldest = now - kArgOld;
+	for (size_t k = 0; k < kArgProbes; ++k)
 	{
-		RootArgs &e = g_args[i & 1023]; ID3D12GraphicsCommandList *c = e.cl.load(std::memory_order_acquire); if (c == cl) return &e;
-		if (!c) { if (!make) return nullptr; if (e.cl.compare_exchange_strong(c, cl)) return &e; if (c == cl) return &e; }
+		const size_t i = (first + k) % kArgLists; if (!g_argLists[i].cl.load(std::memory_order_relaxed)) { to = i; break; }
+		const ULONGLONG at = g_argLists[i].at.load(std::memory_order_relaxed); if (at < oldest) { oldest = at; to = i; }
 	}
-	static RootArgs none; none.fresh = false; return make ? &none : nullptr;
+	if (to == kArgLists) { static std::atomic<bool> said{ false }; if (!said.exchange(true)) logf("root arguments: too many command lists at once"); return nullptr; }
+	g_args[to].fresh = false; g_argLists[to].at.store(now, std::memory_order_relaxed); g_argLists[to].cl.store(cl, std::memory_order_release); return &g_args[to];
 }
+static RootArgs *args_note(ID3D12GraphicsCommandList *cl) { RootArgs *e = noting() ? args_of(cl, false) : nullptr; return e && e->fresh ? e : nullptr; }
 static void clear_args(RootArgs &e) { for (auto &a : e.a) a.kind = a.num = 0; e.rs = nullptr; }
-static void note_arg(ID3D12GraphicsCommandList *cl, UINT i, uint8_t kind, UINT64 v) { if (!noting() || i >= 24) return; auto &a = args_of(cl, true)->a[i]; a.kind = kind; a.v = v; }
-static void note_consts(ID3D12GraphicsCommandList *cl, UINT i, UINT n, const void *p, UINT at) { if (!noting() || i >= 24) return; auto &a = args_of(cl, true)->a[i]; if (a.kind != 2) { a.kind = 2; a.num = 0; } for (UINT k = 0; k < n && at + k < 16; ++k) a.c[at + k] = ((const uint32_t *)p)[k]; if (at + n > a.num) a.num = (uint8_t)(at + n < 16 ? at + n : 16); if (at + n > 16) a.kind = 9; }
+static void note_arg(ID3D12GraphicsCommandList *cl, UINT i, uint8_t kind, UINT64 v) { if (i >= 24) return; if (RootArgs *e = args_note(cl)) e->a[i].kind = kind, e->a[i].v = v; }
+static void note_consts(ID3D12GraphicsCommandList *cl, UINT i, UINT n, const void *p, UINT at)
+{
+	RootArgs *e = i < 24 ? args_note(cl) : nullptr; if (!e) return;
+	auto &a = e->a[i]; if (a.kind != 2) { a.kind = 2; a.num = 0; }
+	for (UINT k = 0; k < n && at + k < 16; ++k) a.c[at + k] = ((const uint32_t *)p)[k];
+	if (at + n > a.num) a.num = (uint8_t)(at + n < 16 ? at + n : 16); if (at + n > 16) a.kind = 9;
+}
 static void (STDMETHODCALLTYPE *o_RootSig)(ID3D12GraphicsCommandList *, ID3D12RootSignature *) = nullptr;
 static void STDMETHODCALLTYPE h_RootSig(ID3D12GraphicsCommandList *cl, ID3D12RootSignature *r)
 {
-	if (noting()) { RootArgs *a = args_of(cl, true); if (a->rs != r) clear_args(*a); a->rs = r; }
+	if (RootArgs *a = args_note(cl)) { if (a->rs != r) clear_args(*a); a->rs = r; }
 	o_RootSig(cl, r);
 }
 static void (STDMETHODCALLTYPE *o_Table)(ID3D12GraphicsCommandList *, UINT, D3D12_GPU_DESCRIPTOR_HANDLE) = nullptr;
@@ -243,19 +268,26 @@ static ID3D12Resource *light_buffer(ID3D12Device *dev, UINT64 size, bool upload)
 	D3D12_RESOURCE_DESC d = {}; d.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; d.Width = size; d.Height = d.DepthOrArraySize = d.MipLevels = 1; d.SampleDesc.Count = 1; d.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR; if (!upload) d.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
 	ID3D12Resource *r = nullptr; dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, upload ? D3D12_RESOURCE_STATE_GENERIC_READ : D3D12_RESOURCE_STATE_COMMON, nullptr, __uuidof(ID3D12Resource), (void **)&r); return r;
 }
+static std::vector<std::pair<ID3D12Resource *, ULONGLONG>> g_lightOld;
+static void light_drop()
+{
+	const ULONGLONG now = GetTickCount64(); const bool wait = now - g_light.used.load() < 2000;
+	for (ID3D12Resource **r : { &g_light.pic, &g_light.sum, &g_light.grid }) { if (*r) { if (wait) g_lightOld.push_back({ *r, now }); else (*r)->Release(); } *r = nullptr; }
+	g_light.picSize = g_light.sumSize = 0; g_light.gridCpu = nullptr;
+}
 static void light_idle()
 {
-	std::lock_guard<std::mutex> lk(g_lightMx); const ULONGLONG u = g_light.used.load(); if (!u || photo_running() || GetTickCount64() - u < 10000) return;
-	for (ID3D12Resource **r : { &g_light.pic, &g_light.sum, &g_light.grid }) { if (*r) (*r)->Release(); *r = nullptr; }
-	g_light.picSize = g_light.sumSize = 0; g_light.gridCpu = nullptr; g_light.used = 0;
+	std::lock_guard<std::mutex> lk(g_lightMx); while (!g_lightOld.empty() && GetTickCount64() - g_lightOld.front().second > 2000) { g_lightOld.front().first->Release(); g_lightOld.erase(g_lightOld.begin()); }
+	const ULONGLONG u = g_light.used.load(); if (!u || photo_running() || GetTickCount64() - u < 10000) return;
+	light_drop(); g_light.used = 0;
 }
 
 constexpr int kGridBytes = 65 * 37 * 4;
 static void light_grids(const MvSettings &s, uint8_t *to)
 {
-	static CatGrid g; static const uint8_t *at = nullptr; static float is[8];
-	const float now[8] = { s.gap, (float)s.blades, s.bladeRot, s.anamorphic, s.discEdge, s.fringe, s.catEye, 1 }; if (at == to && !memcmp(is, now, sizeof is)) return;
-	at = to; memcpy(is, now, sizeof is);
+	static CatGrid g; static float is[8];
+	const float now[8] = { s.gap, (float)s.blades, s.bladeRot, s.anamorphic, s.discEdge, s.fringe, s.catEye, 1 }; if (g_light.filled && !memcmp(is, now, sizeof is)) return;
+	g_light.filled = true; memcpy(is, now, sizeof is);
 	for (int n = 0; n < lens_points(s); ++n)
 	{
 		float w[3]; lens_weights(s, n, w); if (s.catEye > 0) cat_grid(s, n, w, g);
@@ -270,10 +302,10 @@ static bool light_draw(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *const
 	if (n < 0 || g_lightFail) return false;
 	if (n == 0) { g_lightFrames = 0; g_light.last = -1; }
 	if (n > 0 && !g_lightFrames) return false;
-	auto fail = [&](const char *why) { logf("light: frame %d: %s, photo averaged the old way", n, why); g_lightFail = true; g_lightBroken = true; g_lightFrames = 0; return false; };
+	auto fail = [&](const char *why) { logf("light: frame %d: %s, photo averaged the old way", n, why); g_lightFail = true; if (++g_lightFails >= 3) g_lightBroken = true; g_lightFrames = 0; return false; };
 	if (tl_rt.cl != cl || !tl_rt.rtv) return fail("no render target seen");
 	if (tl_rt.pass) return fail("inside a render pass");
-	ID3D12Resource *rt = nullptr; { std::lock_guard<std::mutex> l2(g_rtvMx); auto it = g_rtvs.find(tl_rt.rtv); if (it != g_rtvs.end()) rt = it->second; }
+	ID3D12Resource *rt = target_now().res;
 	if (!rt) return fail("render target unknown");
 	if (fmt != DXGI_FORMAT_R16G16B16A16_FLOAT && fmt != DXGI_FORMAT_R11G11B10_FLOAT) return fail("other colour format");
 	const D3D12_RESOURCE_DESC d = rt->GetDesc(); if (d.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || d.SampleDesc.Count != 1 || d.MipLevels != 1 || d.DepthOrArraySize != 1) return fail("unexpected render target");
@@ -283,8 +315,8 @@ static bool light_draw(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *const
 	if (g_light.picSize != ps || g_light.sumSize != ss || !g_light.grid)
 	{
 		if (n > 0) return fail("picture size changed");
-		for (ID3D12Resource **r : { &g_light.pic, &g_light.sum, &g_light.grid }) { if (*r) (*r)->Release(); *r = nullptr; }
-		g_light.pic = light_buffer(dev, ps, false); g_light.sum = light_buffer(dev, ss, false); g_light.grid = light_buffer(dev, kGridBytes * kFrames, true); g_light.picSize = ps; g_light.sumSize = ss;
+		light_drop();
+		g_light.pic = light_buffer(dev, ps, false); g_light.sum = light_buffer(dev, ss, false); g_light.grid = light_buffer(dev, kGridBytes * kFrames, true); g_light.picSize = ps; g_light.sumSize = ss; g_light.filled = false;
 		if (!g_light.pic || !g_light.sum || !g_light.grid || FAILED(g_light.grid->Map(0, nullptr, (void **)&g_light.gridCpu))) { g_light.picSize = 0; return fail("no memory"); }
 	}
 	if (n == 0) light_grids(s, g_light.gridCpu);
@@ -319,5 +351,6 @@ static bool light_draw(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *const
 	if (args->rs) { o_RootSig(cl, args->rs); put_args(cl, *args); }
 	if (again) return true;
 	if (n != g_lightFrames.exchange(n + 1) && n) logf("light: frame %d came after %d", n, g_light.last);
+	if (n + 1 == kLens) g_lightFails = 0;
 	g_light.last = n; return true;
 }

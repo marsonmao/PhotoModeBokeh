@@ -3,10 +3,10 @@
 static const int W = 960, H = 640; static const float RL = 57, ZONEW = 0.166f, F = 1.898f; static float ZN = 1.45f, ZF = 40;
 static float cz(float z) { return 1 - F / z; }
 static bool inside(float x, float y) { const float u = (x - 480) * 0.985f + (y - 380) * -0.174f, v = (x - 480) * 0.174f + (y - 380) * 0.985f; return (fabsf(u) < 260 && fabsf(v) < 90) || hypotf(x - 330, y - 480) < 70; }
-static float g_lamp = 0, g_near = 0;
+static float g_lamp = 0, g_near = 0, g_size = 8; static bool g_dark = false, g_neon = false;
 static void back(float x, float y, float *c)
 {
-	auto set = [&](float r, float g, float b) { c[0] = r; c[1] = g; c[2] = b; }; set(0.03f, 0.03f, 0.035f);
+	auto set = [&](float r, float g, float b) { c[0] = r; c[1] = g; c[2] = b; }; set(0.03f, 0.03f, 0.035f); if (g_neon && fmodf(x, 30) < 16 && fmodf(y, 45) < 20) { const int k = (int)(x / 30) * 7 + (int)(y / 45) * 13; if (k % 3 == 0) set(6, 1, 4); else if (k % 3 == 1) set(1, 5, 6); else set(4, 3, 0.6f); } if (g_dark) return;
 	if (y > 60 && y < 600) { if (x > 300 && x < 400) set(3.f, 2.6f, 0.9f); else if (x > 420 && x < 470) set(0.9f, 0.3f, 2.2f); else if (x > 500 && x < 860) set(1.2f, 3.2f, 3.6f); }
 	if (hypotf(x - 640, y - 200) < 5) set(30, 30, 30);
 	if (g_lamp > 0 && hypotf(x - 130, y - 200) < 8) set(g_lamp, g_lamp * 0.8f, g_lamp * 0.5f);
@@ -16,7 +16,7 @@ static uint32_t dot(int x, int y, int n) { uint32_t h = x * 374761393u + y * 668
 static float strand(float x, float y) { float c = 0; for (int i = 0; i < 40; ++i) { const float d = fabsf(x - (200 + i * 14.3f + 6 * sinf(i * 7.1f) + 9 * sinf(y * 0.013f + i))), r = 0.75f + 0.6f * (i % 3); c = fmaxf(c, r + 0.8f - d); } return c < 0 ? 0 : c > 1 ? 1 : c; }
 static bool neon(float x, float y) { return x > 100.2f && x < 102.8f && y > 100 && y < 300; }
 static bool hair(float x, float y, int px, int py, float *q) { if (neon(x, y)) { q[0] = q[1] = q[2] = 20; return true; } if (strand(x, y) * 1024 <= dot(px, py, g_frame)) return false; q[0] = q[1] = q[2] = 0.01f; return true; }
-static void front(float x, float y, float *c) { const float t = 0.02f + 0.02f * (fmodf(x + 4000, 90) < 45); c[0] = t * 1.3f; c[1] = t; c[2] = t * 0.9f; if (g_near > 0 && hypotf(x - 560, y - 380) < 8) { c[0] = g_near; c[1] = g_near * 0.8f; c[2] = g_near * 0.5f; } }
+static void front(float x, float y, float *c) { const float t = 0.02f + 0.02f * (fmodf(x + 4000, 90) < 45); c[0] = t * 1.3f; c[1] = t; c[2] = t * 0.9f; if (g_near > 0 && hypotf(x - 560, y - 380) < g_size) { c[0] = g_near; c[1] = g_near * 0.8f; c[2] = g_near * 0.5f; } }
 int main(int argc, char **a)
 {
 	FILE *f = fopen(a[1], "rb"); std::string s; char b[8192]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0) s.append(b, n); fclose(f);
@@ -28,20 +28,20 @@ int main(int argc, char **a)
 	auto mk = (PFN_D3D11_CREATE_DEVICE)GetProcAddress(LoadLibraryA("d3d11.dll"), "D3D11CreateDevice"); ID3D11Device *d = nullptr; ID3D11DeviceContext *x = nullptr;
 	if (FAILED(mk(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &d, nullptr, &x))) return 2;
 	bool light = false; for (int i = 3; i < argc; ++i) if (!strcmp(a[i], "@light")) light = true;
-	MvSettings m; m.gap = 0.5f; const float strength = 4, maxR = 79; float gain = 8; bool live = false; for (int i = 3; i < argc; ++i) { if (!strncmp(a[i], "@back=", 6)) ZF = (float)atof(a[i] + 6); if (!strncmp(a[i], "@front=", 7)) ZN = (float)atof(a[i] + 7); if (!strcmp(a[i], "@live")) live = true; if (!strcmp(a[i], "@hair")) g_hair = true; } const float gap = live ? 1.f : m.gap; m.hdr = light; const int frames = live ? 1 : lens_points(m), ds = live ? 3 : 1; for (int i = 3; i < argc; ++i) if (!strncmp(a[i], "HL_GAIN=", 8)) gain = (float)atof(a[i] + 8);
+	MvSettings m; for (int i = 3; i < argc; ++i) sscanf(a[i], "@move=%f", &m.move); m.gap = 1 - 0.5f * m.move; const float strength = 4, maxR = 79; float gain = 8; bool live = false; for (int i = 3; i < argc; ++i) { if (!strncmp(a[i], "@back=", 6)) ZF = (float)atof(a[i] + 6); if (!strncmp(a[i], "@front=", 7)) ZN = (float)atof(a[i] + 7); if (!strcmp(a[i], "@live")) live = true; if (!strcmp(a[i], "@hair")) g_hair = true; if (!strcmp(a[i], "@dark")) g_dark = true; if (!strcmp(a[i], "@neon")) g_dark = g_neon = true; } const float gap = live ? 1.f : m.gap; m.hdr = light; const int frames = live ? 1 : lens_points(m), ds = live ? 3 : 1; for (int i = 3; i < argc; ++i) if (!strncmp(a[i], "HL_GAIN=", 8)) gain = (float)atof(a[i] + 8);
 	for (int i = 3; i < argc; ++i) sscanf(a[i], "@lamp=%f", &g_lamp);
-	for (int i = 3; i < argc; ++i) sscanf(a[i], "@near=%f", &g_near); for (int i = 3; i < argc; ++i) ;
+	for (int i = 3; i < argc; ++i) sscanf(a[i], "@near=%f", &g_near); for (int i = 3; i < argc; ++i) sscanf(a[i], "@size=%f", &g_size);
 	bool fly = false; for (int i = 3; i < argc; ++i) if (!strcmp(a[i], "@fly")) fly = true;
 	LightSum::gain = gain; LightSum::from = 0.2f;
 	bool by_value = false; float look_v[16] = {}; for (int i = 3; i < argc; ++i) if (!strcmp(a[i], "@look")) by_value = true;
 	int part = 0; auto shader = [&](const char *entry, int field) {
-		std::vector<std::pair<std::string, std::string>> v = { { "FIELD", field ? "1" : "0" }, { "SAMPLE_COUNT", "128" }, { "RADIUS_SCALE", std::to_string(strength * gap) }, { "MAX_RADIUS", std::to_string(maxR) }, { "HL_GAIN", std::to_string(gain) }, { "HL_THRESHOLD", "0.2" }, { "DISC_EDGE", live ? "0" : "(-1.0)" }, { "CELLS", live ? "0" : "1" }, { "GAP", "0.5" }, { "LENS_COC", live ? "0" : "1" }, { "FILL", "1" }, { "EDGE_FIX", "1" }, { "PREP_SPLIT", "1" }, { "PART", std::to_string(part) }, { "LIGHT", light ? "1" : "0" }, { "POINTS", light ? "22" : "25" } };
+		std::vector<std::pair<std::string, std::string>> v = { { "FIELD", field ? "1" : "0" }, { "SAMPLE_COUNT", "128" }, { "RADIUS_SCALE", std::to_string(strength * gap) }, { "MAX_RADIUS", std::to_string(live || m.move == 1 ? maxR : maxR * m.gap) }, { "HL_GAIN", std::to_string(gain) }, { "HL_THRESHOLD", "0.2" }, { "DISC_EDGE", live ? "0" : "(-1.0)" }, { "CELLS", live ? "0" : "1" }, { "GAP", std::to_string(m.gap) }, { "MOVE", std::to_string(live ? 1.f : m.move) }, { "LENS_COC", live ? "0" : "1" }, { "FILL", "1" }, { "EDGE_FIX", "1" }, { "PREP_SPLIT", "1" }, { "PART", std::to_string(part) }, { "LIGHT", light ? "1" : "0" }, { "POINTS", light ? "22" : "25" } };
 		for (int i = 3; i < argc; ++i) { if (a[i][0] == '@') continue; std::string q = a[i]; const size_t e = q.find('='); if (q.compare(0, e, "HL_GAIN")) v.push_back({ q.substr(0, e), q.substr(e + 1) }); }
 		if (by_value)
 		{
 			static const char *names[] = { "RADIUS_SCALE", "MAX_RADIUS", "HL_GAIN", "HL_THRESHOLD", "BLADES", "BLADE_ROT", "ANAMORPHIC", "CAT_EYE", "DISC_EDGE", "FRINGE", "LOOK_EDGE", "GAP", "FOCUS_VIEW" };
 			for (int i = 0; i < 13; ++i) for (size_t q = 0; q < v.size();) if (v[q].first == names[i]) { look_v[i] = (float)atof(v[q].second.c_str() + (v[q].second[0] == '(')); v.erase(v.begin() + q); } else ++q;
-			look_v[15] = 1;
+			look_v[13] = live ? 0 : 1 - m.move; look_v[15] = 1;
 		}
 		std::vector<D3D_SHADER_MACRO> mc; for (auto &p : v) mc.push_back({ p.first.c_str(), p.second.c_str() }); mc.push_back({ nullptr, nullptr });
 		ID3DBlob *code = nullptr, *e = nullptr; ID3D11ComputeShader *r = nullptr; if (FAILED(comp(comp_src.data(), comp_src.size(), "t", mc.data(), nullptr, entry, "cs_5_0", 1 << 15, 0, &code, &e))) { puts((char *)e->GetBufferPointer()); exit(1); }
