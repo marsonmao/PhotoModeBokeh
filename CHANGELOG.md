@@ -20,6 +20,7 @@
 - Fixed: with Solid discs off, the background of a photo came out black when nothing in front was strongly blurred.
 - Fixed: short green flashes in the live view with the upscaler off.
 - Live view with an upscaler: hair in front of bright lights no longer breaks into blocks and holes.
+- Live view: a person blurred close to the camera stays solid and smooth in front of bright lights.
 
 ## 1.3.1
 - The panel window is now called "3 Background Problem", like the Nexus page.

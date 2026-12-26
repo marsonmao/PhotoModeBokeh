@@ -25,6 +25,7 @@ check is missing. Anything never looked at in the game is listed too, as `unchec
 | solid-off-live | Solid discs off, upscaler on: near objects in the live view have a hard outline and a dotted body, the photo is soft; also in 1.3.1. The part never released, where they stayed fully sharp, is fixed | history: Solid discs off: nothing is stored | solid-off-near | open |
 | mixed-shaders | After a change of Quality, Clean edges or Solid discs the live view used the old hair passes with the new ones until the photo's shaders were ready, up to 23 s (never released) | wait: the old hair passes are off until the new ones fit | quality-photo | fixed |
 | near-after-wait | A photo that waits more than 3 s for its shaders forgets that something is near, the same when the game renders the photo twice: its camera moves fully and the patterned discs are back (never released) | run: something near is remembered when a photo waits | near-after-wait | fixed |
+| near-head | Live view: a person close to the camera and out of focus has a dark core with a hard, stepped edge inside the head, with bright lights behind. The hair share stored in the near radius made it up to 3 % too large, so light leaked in, and the hidden background was only known to a little more than the blur radius from the outline (never released this strong; faint in 1.3.1) | strands: blurred head in front of signs | near-head | fixed |
 | hair-squares | Live view with an upscaler, camera moving: tiny square outlines at the thinnest hair tips | | | open |
 | live-sparkle | Live view with path tracing: a one-frame spark flashes as a light disc (1 in 24 frames) | | | open |
 | rim-glint | Tiny glint, about 30 px at 4K, where a rim light meets the edge of a slightly blurred object | | | open |
@@ -65,4 +66,6 @@ check is missing. Anything never looked at in the game is listed too, as `unchec
   previous release: not worse than either.
 - **glow:** V in front of neon signs, Portrait and Default, live and photo, next to vanilla: face as in vanilla, no visible haze on the hair, lamps
   keep a halo. Log: "glow: running". "Dreamy glow" at 0.5 and 1: the haze comes back, live and in the photo alike.
+- **near-head:** V close to the camera and strongly blurred, neon signs behind, upscaler on and off, live: head smooth from the rim to the middle, no
+  darker shape with an edge in it.
 - **live-motion:** the same view while V changes the pose, while the camera moves, and one second after: no traces of old hair.
