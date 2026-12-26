@@ -22,6 +22,12 @@ into `main` as soon as it is done, then delete it. Don't collect several changes
 results with pictures of live view, photo and the unmodified game. It is a draft until all of that is there. The maintainer approves the
 merge.
 
+**Before/after pictures** always look the same, one picture per fix:
+- On top: a number and the plain name of the fix. The text uses the same numbers.
+- Columns: Vanilla, Before (last release), After (this fix). Rows: live view, photo. Same camera place and settings in all six.
+- A red box marks the problem in Before, a green box the same spot in After. No green box where a gap is left: the title says so.
+- Plain words only, no file or build codes. A missing shot says "no picture".
+
 **Done means:** it serves one of the [requirements](docs/REQUIREMENTS.md) and harms none, a bug fix has a test that failed before, the code is
 DRY and lean, and `CHANGELOG.md` says what the player notices.
 
