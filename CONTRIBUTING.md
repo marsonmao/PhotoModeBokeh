@@ -9,8 +9,12 @@ into `main` as soon as it is done, then delete it. Don't collect several changes
 | Change | How it gets into `main` |
 |---|---|
 | Docs only | directly |
-| Tests or tools only | offline tests pass |
-| Anything the player gets | offline tests pass and it was seen working in the game |
+| Tests or tools only | pull request, offline tests pass |
+| Anything the player gets | pull request, offline tests pass and it was seen working in the game |
+
+**A pull request** covers one change and says: what the player notices, which requirement it serves, what it could make worse, and the test
+results with pictures of live view, photo and the unmodified game. It is a draft until all of that is there. The maintainer approves the
+merge.
 
 **Done means:** it serves one of the [requirements](docs/REQUIREMENTS.md) and harms none, a bug fix has a test that failed before, and
 `CHANGELOG.md` says what the player notices.
