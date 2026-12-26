@@ -20,6 +20,7 @@ check is missing. Anything never looked at in the game is listed too, as `unchec
 | hair-light | Live view with an upscaler: thin hair in front of bright lights breaks into blocks and holes (vanilla: fine dots) | strands: hair over lights | live-hair, live-motion | fixed |
 | green-flash | Live view with the upscaler off: short green flashes over the picture, vanilla has none; also in 1.3.1. The mod wrote its blur into the lens flare's constants | run: constants of another pass | upscaler-off | fixed |
 | slow-quality | After a change of the quality it took 6 s until live view and photo were ready (1.3.1: 1.5 s); a photo taken at once came without the moving camera. Shaders that don't depend on the quality were compiled again | hlsl: a new quality compiles only the shaders that use it | quality-photo | fixed |
+| first-quality | The first time a quality is chosen after an install, the graphics driver needs about 12 s for the photo's shaders. A photo taken in that time gives up waiting after 6 s and comes out without the mod | | | open |
 | hair-squares | Live view with an upscaler, camera moving: tiny square outlines at the thinnest hair tips | | | open |
 | live-sparkle | Live view with path tracing: a one-frame spark flashes as a light disc (1 in 24 frames) | | | open |
 | rim-glint | Tiny glint, about 30 px at 4K, where a rim light meets the edge of a slightly blurred object | | | open |
