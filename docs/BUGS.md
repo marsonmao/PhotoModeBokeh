@@ -33,7 +33,7 @@ exact files of a release. `unchecked`: never looked at in the game. `tests/relea
 | two-people | With two characters the autofocus takes V, also when the game focuses on the other one. Also in 1.3.1 | | | open |
 | gold-sparkle | Photo only: golden sparkles on light, blurred hair tips. Also in 1.3.1 | | | open |
 | lamp-discs | Photo only: small lamps on a blurred person become bright white discs; gone with Highlight boost 0. Also in 1.3.1 | | | open |
-| cyan-patch | A blurred person between a bright sign and a wall: a patch in the colour of the sign on the shoulder, live and in the photo (1.3.1: only live) | strands: sign above a wall a little behind the focus | near-head | fixed |
+| cyan-patch | A blurred person in front of a wall and a bright sign further away: a patch in the colour of the sign on the shoulder, live and in the photo (1.3.1: only live) | strands: sign above a wall a little behind the focus | near-head | fixed |
 | sign-over-face | A bright sign right behind the head of a strongly blurred person shines over the face, much more in the photo than live. Seen in one view, upscaler off. Also in 1.3.1 | | | open |
 | rail-edge | Photo at Big discs and Night lights: a slightly blurred railing in front of a bright sign has a hard, jagged edge. Fine at Highlight boost 0; live and 1.3.1 not checked | | | open |
 | people | Other characters and male V: autofocus only tested offline | | | unchecked |
