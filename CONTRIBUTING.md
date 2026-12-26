@@ -1,37 +1,32 @@
 # How changes get in
 
-**`main` is the one shared line.** It always builds, passes the tests and could be released. Everything that applies to the whole project
-(requirements, rules, docs) lives here, and every new branch starts from here.
+**`main` is the one shared line.** It always builds, passes the tests and could be released.
 
-**A branch holds one change:** `feature/<name>` for something new a player can see or use, `fix/<name>` for one bug. It is short-lived: merge it
-into `main` as soon as it is done, then delete it. Don't collect several changes in one branch, and don't keep shared docs in one.
+**One branch, one change, one small pull request:** `feature/<name>` or `fix/<name>`, started from `main`, merged when done, then deleted.
+Fix one bug at a time. Another bug you find goes on the list, unless the branch caused it. (1.3.2 held over ten fixes: slow, hard to review,
+easy to break.)
 
-**One bug fix at a time.** Fix it, test it, merge it, then start the next one.
-- Another bug found on the way goes on the list, not into the branch. The only exception: the branch itself caused it.
-- Keep a pull request small enough to review in one sitting. If it grows past one fix, split it.
-- A release may hold a single fix. Merged fixes go out soon, they don't wait for more to join them.
-- Why: 1.3.2 collected over ten fixes in one pull request. That made it slow to finish, hard to review and easy to break.
-
-| Change | How it gets into `main` |
+| Change | Needed to get into `main` |
 |---|---|
-| Docs only | directly |
-| Tests or tools only | pull request, offline tests pass |
-| Anything the player gets | pull request, offline tests pass and it was seen working in the game |
+| Docs only | the docs review below, then push directly |
+| Tests or tools (docs may be included) | pull request, offline tests pass |
+| Anything the player gets | the same, seen working in the game, and the maintainer's yes |
 
-**A pull request** covers one change and says: what the player notices, which requirement it serves, what it could make worse, and the test
-results with pictures of live view, photo and the unmodified game. It is a draft until all of that is there. The maintainer approves the
-merge.
+**Docs review, before every push that touches docs:** is each fact in one place only, and is every word needed? Aim for half the length with
+no meaning or goal lost. Deleting or rewording usually beats adding.
 
-**Before/after pictures** always look the same, one picture per fix:
-- On top: a number and the plain name of the fix. The text uses the same numbers.
-- Columns: Vanilla, Before (last release), After (this fix). Rows: live view, photo. Same camera place and settings in all six.
-- A red box marks the problem in Before, a green box the same spot in After. No green box where a gap is left: the title says so.
-- Plain words only, no file or build codes. A missing shot says "no picture".
+**A pull request says** what the player notices, which [requirement](docs/REQUIREMENTS.md) it serves, what it could make worse, and the test
+results with the before/after pictures. It is a draft until that is complete.
 
-**Done means:** it serves one of the [requirements](docs/REQUIREMENTS.md) and harms none, a bug fix has a test that failed before, the code is
-DRY and lean, and `CHANGELOG.md` says what the player notices.
+**Before/after pictures,** one per fix:
+- A number and the plain name of the fix on top; the text uses the same numbers. No file or build codes.
+- Columns Vanilla, Before (last release), After. Rows live view, photo. Same camera place and settings in all six; a missing one says
+  "no picture".
+- Red box: the problem in Before. Green box: the same spot in After, only if it is fixed; if not, the title says so.
 
-**A release** is a tag on `main` (`v1.3.1`), never a branch of its own. The exact zip is tested in the game first: live view, photo,
-the unmodified game and the last release side by side, for each requirement (no worse than the last release
-in any of them). `tests/release_check.py` checks that proof. The maintainer decides when.
-**Versions:** the last number for fixes, the middle one for new features.
+**Done means:** no requirement is harmed, a bug fix has a test that failed before, the code is DRY and lean, and `CHANGELOG.md` says what the
+player notices.
+
+**A release** is a tag on `main` (`v1.3.1`), whenever the maintainer decides; one fix is enough. The exact zip is first compared in the game
+with vanilla and the last release, live view and photo, for each requirement. `tests/release_check.py` checks that proof. Last number of the
+version: fixes. Middle: features.

@@ -50,9 +50,9 @@ bash deploy.sh      # copy the build into the game
 Offline tests: `pip install numpy opencv-python lupa`, then `bash tests/all.sh` (about 2 minutes, reads the installed game's
 exe but never changes it).
 
-Scenes captured from the game: `bash tests/scenes.sh` renders each one, live and as single frames of a photo, with the last release and
-with this folder, and shows what changed (about 2 minutes on a real graphics card). A clean-up must leave every picture the same; a fix
-shows its pictures in the pull request. The captures hold game data, so they are not in this repo: `SCENES=...` in `local.env`.
+`bash tests/scenes.sh` shows what changed since the last release on scenes captured from the game (about 2 minutes, real graphics card). A
+clean-up must change nothing; a fix shows its pictures in the pull request. The captures hold game data, so they are not in this repo: set
+`SCENES=...` in `local.env`.
 
 | Folder | Content |
 |---|---|
