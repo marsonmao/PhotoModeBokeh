@@ -61,5 +61,23 @@ go "light hair moves, depth 1/3" @ds=3 $L $M @calm=14.0 @haze=1.2,4.5 @max=49,36
 go "light hair moves, see-through edge, depth 1/3" @ds=3 $L @fringe $M @calm=3.6 @haze=2.7,3.3 @max=58,5,9,4,2
 go "light hair moves, blur 5, depth 1/3" @ds=3 $L @own=5 $M @calm=11.3 @haze=2.6,12.1 @max=26,20,42,2,3
 go "light hair moves, lamps as bright as the hair" @ds=3 $L @lamp=0.045 $M @calm=11.5 @haze=1.2,4.5 @max=27,21,21,13,2
+B="@head @radius=120 @hard=0"
+go "blurred head in front of signs, depth 1/2" @ds=2 $B @own=-36 $H @warm=12 @frames=2
+go "blurred head in front of signs, depth 1/3, coarse tiles" @ds=3 $B @own=-36 @tile=4 $H @warm=12 @frames=2
+go "less blurred head in front of signs, depth 1/2" @ds=2 $B @own=-14 $H @warm=12 @frames=2
+go "head with uneven blur in front of signs, depth 1/2" @ds=2 $B @own=-36,-20 $H @warm=12 @frames=2
+go "head with uneven blur in front of signs, depth 1/3, coarse tiles" @ds=3 $B @own=-20,-36 @tile=4 $H @warm=12 @frames=2
+go "blurred head in front of signs, new default look" @ds=2 @head @radius=45 @strength=1.5 @gain=0 @hard=0 @own=-14 $H @warm=12 @frames=2
+go "head with uneven blur in front of signs, new default look" @ds=2 @head @radius=45 @strength=1.5 @gain=0 @hard=0 @own=-14,-8 $H @warm=12 @frames=2
+go "blurred head in front of a wall, a sign further away" @ds=3 @sign @radius=120 @own=-20,-36 @tile=4 $H @warm=12 @frames=2 @tint=6
+go "blurred head in front of a wall, a sign further away, no upscaler" @ds=1 @sign @radius=120 @own=-36 @frames=2 @tint=6
+go "sign above a wall behind the shoulder" @ds=2 @barrel=335 @radius=120 @own=-36 $H @warm=12 @frames=2 @tint=12
+go "sign above a wall behind the shoulder, new default look" @ds=2 @barrel=335 @radius=45 @strength=1.5 @gain=0 @own=-20 $H @warm=12 @frames=2 @tint=5
+go "sign above a wall a little in front of the focus" @ds=2 @barrel=335 @wall=3 @radius=120 @own=-36 $H @warm=12 @frames=2 @tint=12
+go "sign above a wall between the focus and a very blurred person" @ds=2 @barrel=335 @wall=24 @radius=120 @own=-60 $H @warm=12 @frames=2 @tint=90
+go "sign above a wall a little in front of the focus, new default look" @ds=2 @barrel=335 @wall=12 @radius=45 @strength=1.5 @gain=0 @own=-30 $H @warm=12 @frames=2 @tint=6
+go "blurred head in front of signs, moving" @ds=2 $B @own=-24 $M @frames=2
+go "blurred head in front of signs, one frame" @ds=2 $B @own=-36 @frames=2
+go "blurred head in front of signs, no upscaler" @ds=1 $B @own=-36 @frames=2
 wait; for i in $(seq $n); do cat "build/log/strands_$i.txt"; grep -q "^FAIL" "build/log/strands_$i.txt" && bad=1; done
 exit $bad
