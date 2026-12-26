@@ -49,7 +49,7 @@ Each pass gets 256 bytes, of which the game uses 14 floats:
 - **Slightly blurred hair** goes into the near layer, over the blurred background. The low 5 bits of its CoC are its share there, 31 = really in
   front of the focus. The near layer's alpha is negative where this hair lies: it may not cover sharp pixels. Only while depth is coarser than colour.
   They make the radius up to 3 % wrong, so radii within 3 % of the largest nearby count as equal to it (`RadiusOf`), or the near layer never covers fully.
-- **Hidden background:** under a near object the live far layer looks for background up to 1.2 times the near radius + 19 texels away, but not much further than the nearest it finds, or a sign far behind shines through a person in front of a wall. Photos: radius + 3.
+- **Hidden background:** under a near object the live far layer looks for background up to 2.2 times the near radius + 3 texels away, but not much further than the nearest it finds. Whatever is blurred at most half as much counts as background too, also in front of the focus; skipping it lets a sign behind it shine onto the person. Photos: radius + 3, and nothing in front of the focus counts.
 - Background is only what has more than half of the largest blur (`Deep`), so twice the focus distance or further.
 - `RUN` writes a pass out twice. The compiler removes all disc shaping from the copy for plain round discs.
 - Clean edges off = `EDGE_FIX 0` and `PREP_SPLIT 0`: the game's own rules.

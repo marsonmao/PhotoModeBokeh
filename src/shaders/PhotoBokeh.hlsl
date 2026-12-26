@@ -219,7 +219,7 @@ float Luma(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 
 float PackShare(float a, float share) { const uint h = f32tof16(a); return a > 0.0 ? f16tof32((h & ~31u) | uint(share > 1.0 ? 31.0 : saturate(share) * 30.0 + 0.5)) : 0.0; }
 float ShareOf(float a) { return Shares > 0.5 && a > 0.0 ? min(float(f32tof16(a) & 31u) / 30.0, 1.0) : 1.0; }
-float RadiusOf(float a, float most) { const float r = clamp(a * Strength, 1.0, MaxRadius); return Shares > 0.5 && r > 0.969 * most ? most : r; }
+float RadiusOf(float a, float most) { const float r = clamp(a * Strength, 1.0, MaxRadius); return HAIR && Shares > 0.5 && r > 0.969 * most ? most : r; }
 bool  IsBehind(float a) { return Shares > 0.5 && a > 0.0 && (f32tof16(a) & 31u) < 31u; }
 float OwnMask(float ownCoc)
 {
@@ -472,11 +472,7 @@ void Gather(uint2 px)
         uint ring = 1, slot = 0;
         float first = -1.0;
         const float reach = nearR + 3.0;
-#if LENS_COC
-        const float wider = 0.0;
-#else
-        const float wider = (0.2 * nearR + 16.0) / reach;
-#endif
+        const float wider = HAIR ? 1.2 * nearR / reach : 0.0;
         [loop]
         for (uint i = 1; i < 127; ++i)
         {
@@ -486,9 +482,10 @@ void Gather(uint2 px)
             if (++slot == 6 * ring) { slot = 0; ++ring; }
             [branch] if (Shares > 0.5 && first >= 0.0 && r01 > first + 0.34) break;
             const float2 suv = saturate(uv + float2(c, s) * (r01 * reach) * texel);
-            if (g_tileCoc.SampleLevel(g_smp, suv, 0.0).x > 0.0) continue;
+            const float over = g_tileCoc.SampleLevel(g_smp, suv, 0.0).x;
+            if (HAIR ? over * Strength > 0.5 * nearR : over > 0.0) continue;
             const float4 tap = g_colorCoc.Load(int3(min(int2(suv * ls), int2(ls) - 1), 0));
-            if (tap.a < 0.0) continue;
+            if (tap.a < 0.0 && !(HAIR && over > 0.0)) continue;
             if (first < 0.0) first = r01;
             const float  w   = exp2(-BEHIND_NEAR * (r01 - first));
             if (tap.a > 0.0) { fCol += tap.rgb * w; fCoc += tap.a * w; fW += w; } else { bCol += tap.rgb * (w / (1.0 + BEHIND_CALM * Luma(tap.rgb))); bW += w; }

@@ -73,6 +73,9 @@ go "blurred head in front of a wall, a sign further away" @ds=3 @sign @radius=12
 go "blurred head in front of a wall, a sign further away, no upscaler" @ds=1 @sign @radius=120 @own=-36 @frames=2 @tint=6
 go "sign above a wall behind the shoulder" @ds=2 @barrel=335 @radius=120 @own=-36 $H @warm=12 @frames=2 @tint=12
 go "sign above a wall behind the shoulder, new default look" @ds=2 @barrel=335 @radius=45 @strength=1.5 @gain=0 @own=-20 $H @warm=12 @frames=2 @tint=5
+go "sign above a wall a little in front of the focus" @ds=2 @barrel=335 @wall=3 @radius=120 @own=-36 $H @warm=12 @frames=2 @tint=12
+go "sign above a wall between the focus and a very blurred person" @ds=2 @barrel=335 @wall=24 @radius=120 @own=-60 $H @warm=12 @frames=2 @tint=90
+go "sign above a wall a little in front of the focus, new default look" @ds=2 @barrel=335 @wall=12 @radius=45 @strength=1.5 @gain=0 @own=-30 $H @warm=12 @frames=2 @tint=6
 go "blurred head in front of signs, moving" @ds=2 $B @own=-24 $M @frames=2
 go "blurred head in front of signs, one frame" @ds=2 $B @own=-36 @frames=2
 go "blurred head in front of signs, no upscaler" @ds=1 $B @own=-36 @frames=2
