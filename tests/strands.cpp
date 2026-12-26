@@ -1,5 +1,5 @@
 #include "../src/PhotoBokeh.cpp"
-#include <d3d11.h>
+#include "gpu.h"
 #include <algorithm>
 static const int W = 960, H = 576, S = 5; static const float RL = 57, FOCUS = 1.898f, FAR_Z = 40;
 static float kHair[3] = { 0.022f, 0.016f, 0.014f }; static float g_lamp = 1; static bool g_blond = false;
@@ -52,11 +52,7 @@ static float halton(int i, int b) { float f = 1, r = 0; for (++i; i; i /= b) { f
 static double srgb(double v) { return 255 * lin_to_srgb(v < 0 ? 0 : v > 1 ? 1 : v); }
 int main(int argc, char **a)
 {
-	FILE *f = fopen(a[1], "rb"); std::string s; char b[8192]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0) s.append(b, n); fclose(f);
-	for (const char *q : { ", space0", ", space77" }) for (size_t p; (p = s.find(q)) != std::string::npos;) s.erase(p, strlen(q));
-	for (const char *q : { "p_pt, uv)", "p_lin, uv * g_c3.xy)" }) for (size_t p; (p = s.find(std::string(".Sample(") + q)) != std::string::npos;) s.replace(p, 8 + strlen(q), ".SampleLevel(" + std::string(q, strlen(q) - 1) + ", 0)");
-	s += "\n[numthreads(16,16,1)] void main_comp(uint3 t : SV_DispatchThreadID) { CompVSOut i = (CompVSOut)0; float2 sz; c_scene.GetDimensions(sz.x, sz.y); if (any(t.xy >= uint2(sz))) return; i.pos = float4(float2(t.xy) + 0.5, 0, 1); i.uv = i.pos.xy / sz; p_near[t.xy] = main_composite(i); }\n"
-		"[numthreads(16,16,1)] void main_tile(uint3 t : SV_DispatchThreadID) { float2 m = 0; for (int y = -TILE; y < 2 * TILE; ++y) for (int x = -TILE; x < 2 * TILE; ++x) m = max(m, g_tileCoc.Load(int3(max(int2(t.xy) * TILE + int2(x, y), 0), 0))); p_coc[t.xy] = m; }\n";
+	const std::string s = Gpu::source(a[1]);
 	int ds = 3, tile = 1, frames = 9, warm = 0, still = 0, move = -1, all = 0, lights = -1; float swing = 0, calm = 1e9f, haze[2] = { 1e9f, 1e9f }; bool vanilla = false; double top[5] = { 1e9, 1e9, 1e9, 1e9, 1e9 }; float strength = 4, radius = RL, gain = 8; const char *out_name = nullptr; std::vector<std::pair<std::string, std::string>> extra;
 	for (int i = 2; i < argc; ++i)
 	{
@@ -64,27 +60,18 @@ int main(int argc, char **a)
 		if (!strcmp(a[i], "@vanilla")) vanilla = true; else if (!strcmp(a[i], "@same")) g_same = true; else if (!strcmp(a[i], "@light")) { g_blond = true; kHair[0] = 0.36f; kHair[1] = 0.31f; kHair[2] = 0.24f; } else if (!strcmp(a[i], "@body")) g_scene = 1; else if (!strcmp(a[i], "@ramp")) g_scene = 2; else if (!strcmp(a[i], "@fringe")) g_scene = 3; else if (!strcmp(a[i], "@head")) g_scene = 4; else if (!strcmp(a[i], "@sign")) g_scene = 4, g_sign = true; else if (sscanf(a[i], "@barrel=%d", &g_barrel) == 1) g_scene = 4, g_sign = true; else if (sscanf(a[i], "@max=%lf,%lf,%lf,%lf,%lf", top, top + 1, top + 2, top + 3, top + 4) > 0) {} else if (!strncmp(a[i], "@out=", 5)) out_name = a[i] + 5; else { std::string q = a[i]; const size_t e = q.find('='); if (e != std::string::npos && a[i][0] != '@') extra.push_back({ q.substr(0, e), q.substr(e + 1) }); }
 	}
 	for (int i = 2; i < argc; ++i) if (!strncmp(a[i], "@own=", 5)) { g_deep = true; if (!strchr(a[i], ',')) g_own[1] = g_own[0]; } g_disc = radius;
-	auto comp = (PFN_Compile)GetProcAddress(LoadLibraryA("d3dcompiler_47.dll"), "D3DCompile"); auto mk = (PFN_D3D11_CREATE_DEVICE)GetProcAddress(LoadLibraryA("d3d11.dll"), "D3D11CreateDevice");
-	ID3D11Device *d = nullptr; ID3D11DeviceContext *x = nullptr; if (FAILED(mk(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &d, nullptr, &x))) return 2;
+	Gpu gpu; if (!gpu.open(true)) return 2; ID3D11DeviceContext *x = gpu.x;
 	const float maxR = 80;
 	auto shader = [&](const char *entry, int field) {
 		std::vector<std::pair<std::string, std::string>> v = { { "FIELD", field ? "1" : "0" }, { "RADIUS_SCALE", std::to_string(strength) }, { "MAX_RADIUS", std::to_string(maxR) }, { "HL_GAIN", std::to_string(gain) }, { "FILL", "1" }, { "EDGE_FIX", vanilla ? "0" : "1" }, { "PREP_SPLIT", vanilla ? "0" : "1" }, { "TILE", std::to_string(tile) } };
 		for (auto &p : extra) v.push_back(p);
-		std::vector<D3D_SHADER_MACRO> mc; for (auto &p : v) mc.push_back({ p.first.c_str(), p.second.c_str() }); mc.push_back({ nullptr, nullptr });
-		ID3DBlob *code = nullptr, *e = nullptr; ID3D11ComputeShader *r = nullptr; if (FAILED(comp(s.data(), s.size(), "t", mc.data(), nullptr, entry, "cs_5_0", 1 << 15, 0, &code, &e))) { puts((char *)e->GetBufferPointer()); exit(1); }
-		d->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &r); code->Release(); return r; };
-	D3D11_SAMPLER_DESC sd = {}; sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP; sd.MaxLOD = 99; ID3D11SamplerState *pt, *li; sd.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT; d->CreateSamplerState(&sd, &pt); sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR; d->CreateSamplerState(&sd, &li);
-	x->CSSetSamplers(0, 1, &pt); x->CSSetSamplers(1, 1, &li); x->CSSetSamplers(11, 1, &li);
-	auto cb = [&](UINT slot, const void *p, UINT size) { D3D11_BUFFER_DESC bd = { size, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER }; D3D11_SUBRESOURCE_DATA sr = { p, 0, 0 }; ID3D11Buffer *q; d->CreateBuffer(&bd, &sr, &q); x->CSSetConstantBuffers(slot, 1, &q); q->Release(); };
-	std::vector<float> g(157 * 4); g[100] = 1; g[104] = 1; cb(12, g.data(), 157 * 16);
-	struct T { ID3D11Texture2D *t; ID3D11ShaderResourceView *s; ID3D11UnorderedAccessView *u; };
-	auto tex = [&](int w, int h, DXGI_FORMAT fm) { D3D11_TEXTURE2D_DESC t = {}; t.Width = w; t.Height = h; t.MipLevels = t.ArraySize = 1; t.Format = fm; t.SampleDesc.Count = 1; t.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS; T r; d->CreateTexture2D(&t, nullptr, &r.t); d->CreateShaderResourceView(r.t, nullptr, &r.s); d->CreateUnorderedAccessView(r.t, nullptr, &r.u); return r; };
+		return gpu.shader(s, entry, v); };
+	std::vector<float> g(157 * 4); g[100] = 1; g[104] = 1; gpu.constants(12, g.data(), 157 * 16);
+	using T = Gpu::Tex; auto tex = [&](int w, int h, DXGI_FORMAT fm) { return gpu.tex(w, h, fm); }; auto pass = [&](ID3D11ComputeShader *c, std::vector<T> in, std::vector<T> o, int w, int h) { gpu.pass(c, in, o, w, h); };
 	const DXGI_FORMAT F4 = DXGI_FORMAT_R16G16B16A16_FLOAT, F2 = DXGI_FORMAT_R16G16_FLOAT, FF = DXGI_FORMAT_R32G32B32A32_FLOAT; const int hw = W / 2, hh = H / 2, dw = W / ds, dh = H / ds;
 	T col = tex(W, H, FF), dep = tex(dw, dh, DXGI_FORMAT_R32_FLOAT), full = tex(W, H, DXGI_FORMAT_R32_FLOAT), pn = tex(hw, hh, F4), pf = tex(hw, hh, F4), pc = tex(hw, hh, F2), tc = tex(hw / tile, hh / tile, F2), g0 = tex(hw, hh, F4), g1 = tex(hw, hh, F4), fl = tex(hw, hh, F4), nl = tex(hw, hh, F4), out = tex(W, H, FF), bare = tex(W, H, FF);
-	ID3D11Buffer *past; ID3D11UnorderedAccessView *pastView; { D3D11_BUFFER_DESC bd = { (UINT)(W * H * 4 + 16), D3D11_USAGE_DEFAULT, D3D11_BIND_UNORDERED_ACCESS, 0, D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS }; d->CreateBuffer(&bd, nullptr, &past); D3D11_UNORDERED_ACCESS_VIEW_DESC ud = {}; ud.Format = DXGI_FORMAT_R32_TYPELESS; ud.ViewDimension = D3D11_UAV_DIMENSION_BUFFER; ud.Buffer.NumElements = W * H + 4; ud.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW; d->CreateUnorderedAccessView(past, &ud, &pastView); }
+	gpu.history(W * H); std::vector<float> raw;
 	float keep = 0;
-	D3D11_TEXTURE2D_DESC td; out.t->GetDesc(&td); td.BindFlags = 0; td.Usage = D3D11_USAGE_STAGING; td.CPUAccessFlags = D3D11_CPU_ACCESS_READ; ID3D11Texture2D *rd; d->CreateTexture2D(&td, nullptr, &rd);
-	auto pass = [&](ID3D11ComputeShader *c, std::vector<T> in, std::vector<T> o, int w, int h) { ID3D11ShaderResourceView *sv[8] = {}, *ns[8] = {}; ID3D11UnorderedAccessView *uv[6] = {}, *nu[6] = {}; for (size_t i = 0; i < in.size(); ++i) sv[i] = in[i].s; for (size_t i = 0; i < o.size(); ++i) uv[i] = o[i].u; uv[5] = pastView; x->CSSetShader(c, nullptr, 0); x->CSSetUnorderedAccessViews(0, 6, uv, nullptr); x->CSSetShaderResources(0, 8, sv); x->Dispatch((w + 15) / 16, (h + 15) / 16, 1); x->CSSetUnorderedAccessViews(0, 6, nu, nullptr); x->CSSetShaderResources(0, 8, ns); };
 	ID3D11ComputeShader *cp = shader("main_prep", 0), *ct = shader("main_tile", 0), *gf = shader("main_gather", 1), *gn = shader("main_gather", 0), *ff = shader("main_fill", 1), *fn = shader("main_fill", 0), *cc = shader("main_comp", 0);
 	const float coc = radius / 2 / (8.64f * strength);
 	std::vector<float> cv(W * H * 4), bv(W * H * 4), dv(dw * dh), cov(W * H), hc(W * H * 3), res(W * H * 3), pure(W * H * 3), flick(W * H), last(W * H * 3);
@@ -111,10 +98,10 @@ int main(int argc, char **a)
 	};
 	auto run = [&](const T &dep, const T &c, float *to) {
 		float k[32] = { 1.f / hw, 1.f / hh, 0, 0, 0, FOCUS, coc, 0, coc, 8.64f, ZONE, -1, 1, 1, 1, 1 };
-		const float look[16] = { strength, maxR, gain, 0.2f, 0, 0, 0, 0, 0, 0, 0, 0.5f, 0, keep, (float)(W * H), 1 }; memcpy(k + 16, look, 64); cb(6, k, 128);
+		const float look[16] = { strength, maxR, gain, 0.2f, 0, 0, 0, 0, 0, 0, 0, 0.5f, 0, keep, (float)(W * H), 1 }; memcpy(k + 16, look, 64); gpu.constants(6, k, 128);
 		pass(cp, { dep, c }, { pn, pf, pc }, hw, hh); pass(ct, { pc, pc }, { T{}, T{}, tc }, hw / tile, hh / tile); pass(gf, { pf, tc }, { g0, g1 }, hw, hh); pass(ff, { g0, g1, tc }, { fl }, hw, hh); pass(gn, { pn, tc }, { g0, g1 }, hw, hh); pass(fn, { g0, g1, tc }, { nl }, hw, hh);
-		pass(cc, { nl, fl, c, dep }, { out }, W, H); x->CopyResource(rd, out.t); D3D11_MAPPED_SUBRESOURCE mp; x->Map(rd, 0, D3D11_MAP_READ, 0, &mp);
-		for (int y = 0; y < H; ++y) for (int X = 0; X < W; ++X) for (int j = 0; j < 3; ++j) to[(y * W + X) * 3 + j] = ((float *)((char *)mp.pData + y * mp.RowPitch))[X * 4 + j]; x->Unmap(rd, 0); };
+		pass(cc, { nl, fl, c, dep }, { out }, W, H); gpu.read(out, raw);
+		for (int q = 0; q < W * H; ++q) for (int j = 0; j < 3; ++j) to[q * 3 + j] = raw[q * 4 + j]; };
 	paint(); x->UpdateSubresource(col.t, 0, nullptr, cv.data(), W * 16, 0); x->UpdateSubresource(bare.t, 0, nullptr, bv.data(), W * 16, 0);
 	for (float &v : dv) v = 1 / FAR_Z; x->UpdateSubresource(dep.t, 0, nullptr, dv.data(), dw * 4, 0); run(dep, bare, pure.data());
 	if (g_scene == 2 || g_sign) { std::vector<float> fv(W * H); for (int y = 0; y < H; ++y) for (int X = 0; X < W; ++X) fv[y * W + X] = 1 / (g_sign ? behind_z(X + 0.5f, y + 0.5f) : depth_at(X + 0.5f, y + 0.5f)); x->UpdateSubresource(full.t, 0, nullptr, fv.data(), W * 4, 0); run(full, bare, pure.data()); }
