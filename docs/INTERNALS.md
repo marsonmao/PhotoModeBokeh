@@ -20,73 +20,68 @@ Each pass gets 256 bytes, of which the game uses 14 floats:
 | 10 | not needed by us | sharp zone, part of the focus distance |
 | 11 | 0 | -1 = live view, -2 - n = photo frame n |
 | 12, 13 | used part of the buffer | same |
-| 16 to 31 | unused | look settings, `g_look`, last one 1 = valid. Live: 29 = the last frame's hair mask still counts, 30 = pixels in its buffer |
+| 16 to 31 | unused | look settings, `g_look`; 31 = 1: valid. Live: 29 = the last hair mask still counts, 30 = pixels in its buffer |
 
-- The limits are 20 % before and behind the focus. Their ratio is then 1.5. When the autofocus has lost its target they are equal.
-- `parse_dof` rejects changed constants, so they are changed once. The game writes fresh ones for every frame.
-- Other passes have 256 bytes that start with a texel size too, one of them only ones after it. The blur's own have float 9 times float 1,
-  divided by float 13, equal to 0.008. While those are around (3 s), nothing else is read or changed.
-  Later, floats 2 and 3 must be 0: the lens flare and the glow have a second texel size there. Its block of ones made photos weak, and our lens
-  in it gave green flashes, most without an upscaler.
-- The buffers are found by their mapped address. An object attached to each buffer removes the entry when the game frees it.
-- Look settings reach only the first and last pass. The passes in between read them from 6 texels of the layers, divided by 1024 and with
-  alpha -1, so that they never count as a colour.
+- The limits lie 20 % before and behind the focus (ratio 1.5). They are equal when the autofocus has lost its target.
+- The game writes fresh constants every frame. `parse_dof` rejects changed ones, so they are changed once.
+- **Telling them from other passes,** which also have 256 bytes starting with a texel size: float 9 x float 1 / float 13 = 0.008. For 3 s after
+  such a block nothing else is touched; later, floats 2 and 3 must also be 0 (lens flare and glow have a second texel size there). A wrong
+  match gave weak photos and green flashes.
+- Buffers are found by their mapped address. An object attached to each one removes the entry when the game frees it.
+- The passes in between read the look settings from 6 texels of the layers, divided by 1024 and with alpha -1, so they never count as a colour.
 
 ## Passes
 
-- **Prep:** the game labels a 4x4 block of colour with one depth sample, which smears the colour of sharp edges into the background.
-  Here every sample gets its own CoC, and each layer takes only its own samples.
-- **Gather:** a fixed lattice of rings, 61, 91 or 127 taps. The number is compiled in, a loop of unknown length takes a third longer. One texel
-  per tap, because a filtered tap mixes sharp and blurred across an edge. Behind the focus every pixel blurs with its own size.
-- **Fill:** a small disc of one lattice cell closes the gaps between the taps, weighted by how much light each neighbour collected.
-- **Composite:** in the live view depth is coarser than colour and jittered. Its mask is scaled up along the edges of the colour
-  picture (hair coverage around the pixel, then the closest colour), or hair in front of lights breaks up. Photo frames have full-resolution depth.
-- **Hair mask:** averaged over frames while the picture stands still, one frame each while it moves (`HISTORY`, `History.h`). Every
-  colour pixel has three shares: sharp, slightly blurred, background. Buffer: 16 bytes with the picture size and a frame counter, then per colour pixel 9 bits sharp, 9 bits slightly
-  blurred, 2 bits edge, 7 bits brightness, 5 bits age. Edge 0 = no edge here, the second field then holds the pixel's own blur / 80. The far
-  layer's alpha carries four codes of 0 to 12, base 13, as a negative half float. Code 0 = no edge, the composite uses the pixel's own depth.
-  Code 1 = stays sharp. See `docs/decisions/20261225-hair-over-lights.md`.
-- **Slightly blurred hair** goes into the near layer, over the blurred background. The low 5 bits of its CoC are its share there, 31 = really in
-  front of the focus. The near layer's alpha is negative where this hair lies: it may not cover sharp pixels. Only while depth is coarser than colour.
-  They make the radius up to 3 % wrong, so radii within 3 % of the largest nearby count as equal to it (`RadiusOf`), or the near layer never covers fully.
-- **Hidden background:** under a near object the live far layer looks for background up to 2.2 times the near radius + 3 texels away, but not much further than the nearest it finds. Whatever is blurred at most half as much counts as background too, also in front of the focus; skipping it lets a sign behind it shine onto the person. Photos: radius + 3, and nothing in front of the focus counts.
-- Background is only what has more than half of the largest blur (`Deep`), so twice the focus distance or further.
-- `RUN` writes a pass out twice. The compiler removes all disc shaping from the copy for plain round discs.
+- **Prep:** the game gives a 4x4 block of colour one depth sample, which smears sharp edges into the background. Here every sample has its own
+  CoC, and each layer takes only its own samples.
+- **Gather:** rings of 61, 91 or 127 taps, compiled in (a loop of unknown length takes a third longer). One texel per tap: a filtered tap mixes
+  sharp and blurred. Behind the focus every pixel blurs with its own size.
+- **Fill:** a disc of one lattice cell closes the gaps between taps, weighted by the light each neighbour collected.
+- **Composite:** live, depth is coarser than colour and jittered, so its mask is scaled up along the edges of the colour picture. Photo frames
+  have full-resolution depth.
+- **Hair mask** (`HISTORY`, `History.h`; why: [hair over lights](decisions/20261225-hair-over-lights.md)). Buffer: 16 bytes with picture size and
+  frame counter, then per colour pixel 9 bits sharp, 9 bits slightly blurred, 2 bits edge, 7 bits brightness, 5 bits age. Edge 0 = no edge, the
+  second field is then the pixel's own blur / 80. The far layer's alpha carries four codes of 0 to 12, base 13, as a negative half float:
+  0 = no edge, use the pixel's own depth; 1 = stays sharp.
+- **Slightly blurred hair** is in the near layer, only while depth is coarser than colour. The low 5 bits of its CoC are its share, 31 = really in
+  front of the focus. That makes the radius up to 3 % wrong, so radii within 3 % of the largest nearby count as equal (`RadiusOf`), or the near
+  layer never covers fully. Negative near alpha = may not cover sharp pixels.
+- **Hidden background** under a near object: live, the far layer searches up to 2.2 times the near radius + 3 texels, but not much further than
+  the nearest it finds. Anything blurred at most half as much counts, also in front of the focus, or a sign behind it shines onto the person.
+  Photos: radius + 3, only behind the focus.
+- Background has more than half of the largest blur (`Deep`): twice the focus distance or further.
+- `RUN` writes a pass out twice; the compiler removes all disc shaping from the copy for plain round discs.
 - Clean edges off = `EDGE_FIX 0` and `PREP_SPLIT 0`: the game's own rules.
 
 ## Photos
 
-- 8 warm-up frames, then 25 that count. Lens points must not start in the warm-up, the game's lights still settle there. Up to 8 s can
-  pass between the two.
-- `lens_order` in `MultiView.h` and `LENS_ORDER` in the shader must match, and so must `cell_samples` and `CellProfile`.
-- Every frame fills its own share of the disc. Without that, 22 soft spots add up to a disc with a soft rim.
-- A frame's sharp zone is moved back into place (`ZoneUv`), otherwise the moving camera blurs it.
-- A spark that only one lens point saw counts at most twice the next brightest frame. Sharp things are averaged as seen on screen, so one odd
-  frame changes a pixel by 1/22 of white at most.
-- Settings and shaders stay as they are while a photo is taken.
-- The cover is a separate click-through window with its own thread, because the game's UI and CET stand still during a photo. Its darkness and fade are
+- 8 warm-up frames, then 25 that count, up to 8 s apart. No lens points in the warm-up: the lights still settle.
+- Must match: `lens_order` in `MultiView.h` and `LENS_ORDER` in the shader; `cell_samples` and `CellProfile`.
+- Every frame fills its own share of the disc, or 22 soft spots add up to a soft rim.
+- A frame's sharp zone is moved back into place (`ZoneUv`), or the moving camera blurs it.
+- A spark seen by one lens point counts at most twice the next brightest frame. Sharp things are averaged as seen on screen, so one odd frame
+  changes a pixel by at most 1/22 of white.
+- The cover is a click-through window with its own thread, because the game's UI and CET stand still during a photo. Its darkness and fade are
   measured from the game's "photo saved" screen.
-- The three places in the game's code (camera update, frame adder, finish) are found by byte patterns. All three or none.
 
 ## Plugin
 
-- A game shader is recognised by bytes 4 to 19 of its container. All passes must be found and rebuilt, or none is replaced.
-- Replaced pipelines are released with a delay, the graphics card may still use them.
+- A game shader is recognised by bytes 4 to 19 of its container. All passes are replaced, or none.
+- Replaced pipelines are released later, the graphics card may still use them.
 - File times move in steps of up to 16 ms. A settings file younger than that is read again, or the second of two fast clicks is lost.
-- The averaging and the exposure pass run between the game's own compute passes. They put its root arguments back afterwards.
-- **Glow** (`Bloom.h`): the game makes smaller and smaller copies of the picture, 9 samples each, and limits the brightest channel (`kBloomHash`).
-  `bloom_take` reads the picture after the composite and compares it with a sharp copy (`Meter.h`), both under the game's own limit: a small lamp loses much of
-  its light there, a large disc does not. In cells of 15x15 it adds up the light the discs gained and the
-  lamps lost, in a window as wide as the blur, and keeps only that share of the gain. `bloom_put` scales the largest of the game's copies. Pixels that the
-  blur did not change stay exactly the same. In photos the sharp copy is averaged over the lens points. If the game's shader is not found, the glow stays as it is and
-  the log says so once; the blur does not depend on it.
-- If the averaging in real light fails once, photos use the game's averaging until the next start.
+- Averaging and exposure run between the game's own compute passes and put its root arguments back.
+- **Glow** (`Bloom.h`): the game makes smaller and smaller copies of the picture, 9 samples each, and limits the brightest channel
+  (`kBloomHash`), where a small lamp loses much light and a large disc does not. `bloom_take` compares the composite with a sharp copy
+  (`Meter.h`, in photos averaged over the lens points) under that limit. In cells of 15x15 it adds up what the discs gained and the lamps
+  lost, in a window as wide as the blur, and keeps only that share of the gain. `bloom_put` scales the largest of the game's copies.
+  Unblurred pixels stay exactly the same. If the game's shader is not found, only the glow correction is off, and the log says so once.
+- If averaging in real light fails, that photo uses the game's averaging. After three failures in a row it stays off until the next start.
 
 ## Panel
 
-- CET has no eye positions. The eyes are at a fixed place on the head slot. There is no slot at the knee, so legs are halfway between hips and foot.
+- CET has no eye positions: the eyes are at a fixed place on the head slot. There is no knee slot: legs are halfway between hips and foot.
 - The game hides the focus distance row while its autofocus is on. That is how the panel knows.
-- Live state (`photo_mode`, `focus_view`, `bodies`, `autofocus`) is written to `settings.json` but never restored from it.
+- `photo_mode`, `focus_view`, `bodies` and `autofocus` are live state: written to `settings.json`, never restored from it.
 
 ## Hidden settings
 
