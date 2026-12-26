@@ -3,11 +3,13 @@
 #include <algorithm>
 static const int W = 960, H = 576, S = 5; static const float RL = 57, FOCUS = 1.898f, FAR_Z = 40;
 static float kHair[3] = { 0.022f, 0.016f, 0.014f }; static float g_lamp = 1; static bool g_blond = false;
-static int g_scene = 0; static bool g_same = false; static int g_frame = 0; static float g_shift = 0; static bool g_unlit = false; static int g_hard = -1;
+static int g_scene = 0; static bool g_same = false; static int g_frame = 0; static float g_shift = 0; static bool g_unlit = false; static int g_hard = -1; static bool g_sign = false; static float g_tint = -1;
+static int g_barrel = 0; static bool on_sign(float x, float y) { return g_barrel ? x > 520 && x < 720 && y > 200 && y < g_barrel : x > 600 && x < 740; }
 static void back(float x, float y, float *c)
 {
 	const float t = 1 + 0.35f * sinf(x * 0.05f + 2 * sinf(y * 0.031f)) * sinf(y * 0.043f) + 0.15f * sinf(x * 0.9f) * sinf(y * 0.8f); c[0] = 0.030f * t; c[1] = 0.032f * t; c[2] = 0.040f * t; if (g_same) for (int i = 0; i < 3; ++i) c[i] = kHair[i] * 1.3f * t;
 	if (g_unlit) return;
+	if (g_sign) { if (on_sign(x, y)) c[0] = 12, c[1] = c[2] = 0.3f; return; }
 	if (g_scene == 4) { if (x < 470 && y > 40 && y < 330) c[0] = 9, c[1] = 11, c[2] = 10; if (x < 480 && y >= 260 && y < 420) c[0] = 12, c[1] = 7, c[2] = 12; if (hypotf(x - 640, y - 230) < 140) c[0] = 2.4f, c[1] = 1.1f, c[2] = 1.8f; return; }
 	const float base[3] = { c[0], c[1], c[2] };
 	struct Dim { float *c; const float *b; ~Dim() { if (g_lamp != 1 && memcmp(c, b, 12)) for (int i = 0; i < 3; ++i) c[i] *= g_lamp; } } dim = { c, base };
@@ -44,7 +46,8 @@ static float front(float x, float y, float *c)
 static const float ZONE = 0.166f; static float g_own[2] = { 0, 0 }, g_disc = RL; static bool g_deep = false;
 static float own_blur(float x) { const float t = fmaxf(0, fminf(1, (x - g_shift - 225) / 520)); return g_own[0] + (g_own[1] - g_own[0]) * t; }
 static float front_z(float x) { const float r = own_blur(x); if (!g_deep || r == 0) return FOCUS; const float c = r > 0 ? ZONE + (1 - ZONE) * r / g_disc : r / g_disc - ZONE; return FOCUS / (1 - c); }
-static float depth_at(float x, float y) { float c[3]; uint32_t h = (int)x * 374761393u + (int)y * 668265263u + g_frame * 2246822519u; h = (h ^ (h >> 13)) * 1274126177u; if (front(x, y, c) * (g_scene == 4 ? 1024 : 1023) > ((h ^ (h >> 16)) & 1023)) return front_z(x); if (g_scene != 2) return FAR_Z; const float t = fmaxf(0, fminf(1, (y - 60) / 480)); return 1 / (1 / FOCUS + (1 / (3 * FOCUS) - 1 / FOCUS) * t); }
+static float behind_z(float x, float y) { return on_sign(x, y) || (g_barrel && y < g_barrel) ? FAR_Z : FOCUS; }
+static float depth_at(float x, float y) { float c[3]; uint32_t h = (int)x * 374761393u + (int)y * 668265263u + g_frame * 2246822519u; h = (h ^ (h >> 13)) * 1274126177u; if (front(x, y, c) * (g_scene == 4 ? 1024 : 1023) > ((h ^ (h >> 16)) & 1023)) return front_z(x); if (g_sign) return behind_z(x, y); if (g_scene != 2) return FAR_Z; const float t = fmaxf(0, fminf(1, (y - 60) / 480)); return 1 / (1 / FOCUS + (1 / (3 * FOCUS) - 1 / FOCUS) * t); }
 static float halton(int i, int b) { float f = 1, r = 0; for (++i; i; i /= b) { f /= b; r += f * (i % b); } return r - 0.5f; }
 static double srgb(double v) { return 255 * lin_to_srgb(v < 0 ? 0 : v > 1 ? 1 : v); }
 int main(int argc, char **a)
@@ -54,16 +57,16 @@ int main(int argc, char **a)
 	for (const char *q : { "p_pt, uv)", "p_lin, uv * g_c3.xy)" }) for (size_t p; (p = s.find(std::string(".Sample(") + q)) != std::string::npos;) s.replace(p, 8 + strlen(q), ".SampleLevel(" + std::string(q, strlen(q) - 1) + ", 0)");
 	s += "\n[numthreads(16,16,1)] void main_comp(uint3 t : SV_DispatchThreadID) { CompVSOut i = (CompVSOut)0; float2 sz; c_scene.GetDimensions(sz.x, sz.y); if (any(t.xy >= uint2(sz))) return; i.pos = float4(float2(t.xy) + 0.5, 0, 1); i.uv = i.pos.xy / sz; p_near[t.xy] = main_composite(i); }\n"
 		"[numthreads(16,16,1)] void main_tile(uint3 t : SV_DispatchThreadID) { float2 m = 0; for (int y = -TILE; y < 2 * TILE; ++y) for (int x = -TILE; x < 2 * TILE; ++x) m = max(m, g_tileCoc.Load(int3(max(int2(t.xy) * TILE + int2(x, y), 0), 0))); p_coc[t.xy] = m; }\n";
-	int ds = 3, tile = 1, frames = 9, warm = 0, still = 0, move = -1, all = 0, lights = -1; float swing = 0, calm = 1e9f, haze[2] = { 1e9f, 1e9f }; bool vanilla = false; double top[5] = { 1e9, 1e9, 1e9, 1e9, 1e9 }; float strength = 4, radius = RL; const char *out_name = nullptr; std::vector<std::pair<std::string, std::string>> extra;
+	int ds = 3, tile = 1, frames = 9, warm = 0, still = 0, move = -1, all = 0, lights = -1; float swing = 0, calm = 1e9f, haze[2] = { 1e9f, 1e9f }; bool vanilla = false; double top[5] = { 1e9, 1e9, 1e9, 1e9, 1e9 }; float strength = 4, radius = RL, gain = 8; const char *out_name = nullptr; std::vector<std::pair<std::string, std::string>> extra;
 	for (int i = 2; i < argc; ++i)
 	{
-		if (sscanf(a[i], "@ds=%d", &ds) + sscanf(a[i], "@tile=%d", &tile) + sscanf(a[i], "@hard=%d", &g_hard) + sscanf(a[i], "@frames=%d", &frames) + sscanf(a[i], "@warm=%d", &warm) + sscanf(a[i], "@still=%d", &still) + sscanf(a[i], "@move=%d", &move) + sscanf(a[i], "@all=%d", &all) + sscanf(a[i], "@swing=%f", &swing) + sscanf(a[i], "@lights=%d", &lights) + sscanf(a[i], "@calm=%f", &calm) + sscanf(a[i], "@haze=%f,%f", haze, haze + 1) + sscanf(a[i], "@own=%f,%f", g_own, g_own + 1) + sscanf(a[i], "@radius=%f", &radius) + sscanf(a[i], "@lamp=%f", &g_lamp) + sscanf(a[i], "@strength=%f", &strength) > 0) continue;
-		if (!strcmp(a[i], "@vanilla")) vanilla = true; else if (!strcmp(a[i], "@same")) g_same = true; else if (!strcmp(a[i], "@light")) { g_blond = true; kHair[0] = 0.36f; kHair[1] = 0.31f; kHair[2] = 0.24f; } else if (!strcmp(a[i], "@body")) g_scene = 1; else if (!strcmp(a[i], "@ramp")) g_scene = 2; else if (!strcmp(a[i], "@fringe")) g_scene = 3; else if (!strcmp(a[i], "@head")) g_scene = 4; else if (sscanf(a[i], "@max=%lf,%lf,%lf,%lf,%lf", top, top + 1, top + 2, top + 3, top + 4) > 0) {} else if (!strncmp(a[i], "@out=", 5)) out_name = a[i] + 5; else { std::string q = a[i]; const size_t e = q.find('='); if (e != std::string::npos && a[i][0] != '@') extra.push_back({ q.substr(0, e), q.substr(e + 1) }); }
+		if (sscanf(a[i], "@ds=%d", &ds) + sscanf(a[i], "@tile=%d", &tile) + sscanf(a[i], "@hard=%d", &g_hard) + sscanf(a[i], "@tint=%f", &g_tint) + sscanf(a[i], "@frames=%d", &frames) + sscanf(a[i], "@warm=%d", &warm) + sscanf(a[i], "@still=%d", &still) + sscanf(a[i], "@move=%d", &move) + sscanf(a[i], "@all=%d", &all) + sscanf(a[i], "@swing=%f", &swing) + sscanf(a[i], "@lights=%d", &lights) + sscanf(a[i], "@calm=%f", &calm) + sscanf(a[i], "@haze=%f,%f", haze, haze + 1) + sscanf(a[i], "@own=%f,%f", g_own, g_own + 1) + sscanf(a[i], "@radius=%f", &radius) + sscanf(a[i], "@lamp=%f", &g_lamp) + sscanf(a[i], "@strength=%f", &strength) + sscanf(a[i], "@gain=%f", &gain) > 0) continue;
+		if (!strcmp(a[i], "@vanilla")) vanilla = true; else if (!strcmp(a[i], "@same")) g_same = true; else if (!strcmp(a[i], "@light")) { g_blond = true; kHair[0] = 0.36f; kHair[1] = 0.31f; kHair[2] = 0.24f; } else if (!strcmp(a[i], "@body")) g_scene = 1; else if (!strcmp(a[i], "@ramp")) g_scene = 2; else if (!strcmp(a[i], "@fringe")) g_scene = 3; else if (!strcmp(a[i], "@head")) g_scene = 4; else if (!strcmp(a[i], "@sign")) g_scene = 4, g_sign = true; else if (sscanf(a[i], "@barrel=%d", &g_barrel) == 1) g_scene = 4, g_sign = true; else if (sscanf(a[i], "@max=%lf,%lf,%lf,%lf,%lf", top, top + 1, top + 2, top + 3, top + 4) > 0) {} else if (!strncmp(a[i], "@out=", 5)) out_name = a[i] + 5; else { std::string q = a[i]; const size_t e = q.find('='); if (e != std::string::npos && a[i][0] != '@') extra.push_back({ q.substr(0, e), q.substr(e + 1) }); }
 	}
 	for (int i = 2; i < argc; ++i) if (!strncmp(a[i], "@own=", 5)) { g_deep = true; if (!strchr(a[i], ',')) g_own[1] = g_own[0]; } g_disc = radius;
 	auto comp = (PFN_Compile)GetProcAddress(LoadLibraryA("d3dcompiler_47.dll"), "D3DCompile"); auto mk = (PFN_D3D11_CREATE_DEVICE)GetProcAddress(LoadLibraryA("d3d11.dll"), "D3D11CreateDevice");
 	ID3D11Device *d = nullptr; ID3D11DeviceContext *x = nullptr; if (FAILED(mk(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &d, nullptr, &x))) return 2;
-	const float gain = 8, maxR = 80;
+	const float maxR = 80;
 	auto shader = [&](const char *entry, int field) {
 		std::vector<std::pair<std::string, std::string>> v = { { "FIELD", field ? "1" : "0" }, { "RADIUS_SCALE", std::to_string(strength) }, { "MAX_RADIUS", std::to_string(maxR) }, { "HL_GAIN", std::to_string(gain) }, { "FILL", "1" }, { "EDGE_FIX", vanilla ? "0" : "1" }, { "PREP_SPLIT", vanilla ? "0" : "1" }, { "TILE", std::to_string(tile) } };
 		for (auto &p : extra) v.push_back(p);
@@ -114,7 +117,7 @@ int main(int argc, char **a)
 		for (int y = 0; y < H; ++y) for (int X = 0; X < W; ++X) for (int j = 0; j < 3; ++j) to[(y * W + X) * 3 + j] = ((float *)((char *)mp.pData + y * mp.RowPitch))[X * 4 + j]; x->Unmap(rd, 0); };
 	paint(); x->UpdateSubresource(col.t, 0, nullptr, cv.data(), W * 16, 0); x->UpdateSubresource(bare.t, 0, nullptr, bv.data(), W * 16, 0);
 	for (float &v : dv) v = 1 / FAR_Z; x->UpdateSubresource(dep.t, 0, nullptr, dv.data(), dw * 4, 0); run(dep, bare, pure.data());
-	if (g_scene == 2) { std::vector<float> fv(W * H); for (int y = 0; y < H; ++y) for (int X = 0; X < W; ++X) fv[y * W + X] = 1 / depth_at(X + 0.5f, y + 0.5f); x->UpdateSubresource(full.t, 0, nullptr, fv.data(), W * 4, 0); run(full, bare, pure.data()); }
+	if (g_scene == 2 || g_sign) { std::vector<float> fv(W * H); for (int y = 0; y < H; ++y) for (int X = 0; X < W; ++X) fv[y * W + X] = 1 / (g_sign ? behind_z(X + 0.5f, y + 0.5f) : depth_at(X + 0.5f, y + 0.5f)); x->UpdateSubresource(full.t, 0, nullptr, fv.data(), W * 4, 0); run(full, bare, pure.data()); }
 	const std::vector<float> lit_pure = pure; std::vector<float> dark_pure = pure;
 	if (lights >= 0) { std::vector<float> hv = dv; for (float &v : dv) v = 1 / FAR_Z; g_unlit = true; paint(); x->UpdateSubresource(bare.t, 0, nullptr, bv.data(), W * 16, 0); x->UpdateSubresource(dep.t, 0, nullptr, dv.data(), dw * 4, 0); run(dep, bare, dark_pure.data()); pure = dark_pure; x->UpdateSubresource(col.t, 0, nullptr, cv.data(), W * 16, 0); }
 	double fl2 = 0; int fc = 0, jump = 0; std::vector<float> grey; std::vector<uint8_t> img(W * H * 6);
@@ -148,6 +151,11 @@ int main(int argc, char **a)
 			if (fmax(lum(res, q - 3 * o), lum(res, q + 3 * o)) > 110) continue; most = fmax(most, at - by); hard += at - by > 5;
 		}
 		printf("inside the head: %d hard pixels, biggest step %.0f\n", hard, most);
+	}
+	if (g_sign)
+	{
+		double most = 0, all_of = 0; int n = 0; for (int y = g_barrel ? g_barrel + 30 : 60; y < (g_barrel ? 540 : 360); ++y) for (int X = 380; X < (g_barrel ? 700 : 590); ++X) if (cov[y * W + X] > 0.3f) { const uint8_t *p = &img[(y * W * 2 + X) * 3], *t = p + W * 3; const double v = (p[2] - p[1]) - (t[2] - t[1]); most = fmax(most, v); all_of += fmax(v, 0); ++n; }
+		printf("the sign's red inside the person: most %.0f, mean %.2f\n", most, all_of / fmax(n, 1)); if (g_tint >= 0) { const bool fine = most <= g_tint; printf("%s  no colour of a sign further away, limit %.0f\n", fine ? "ok  " : "FAIL", g_tint); return !fine; }
 	}
 	double haze_mid = 0, haze_mean = 0; for (float v : grey) haze_mean += fabs(v) / grey.size(); if (!grey.empty()) { std::nth_element(grey.begin(), grey.begin() + grey.size() / 2, grey.end()); haze_mid = grey[grey.size() / 2]; }
 	printf("flicker %.2f, jumping %.2f %%, haze %.1f %.1f\n", fc ? fl2 / fc : 0, 100. * jump / fmax(fc, 1), haze_mid, haze_mean);

@@ -471,20 +471,21 @@ void Gather(uint2 px)
         float2 ls; g_colorCoc.GetDimensions(ls.x, ls.y);
         uint ring = 1, slot = 0;
         float first = -1.0;
+        const float reach = nearR + 3.0;
 #if LENS_COC
-        const float reach = nearR + 3.0, wider = 0.0;
+        const float wider = 0.0;
 #else
-        const float reach = nearR + 3.0, wider = 0.2 * nearR + 16.0;
+        const float wider = (0.2 * nearR + 16.0) / reach;
 #endif
         [loop]
         for (uint i = 1; i < 127; ++i)
         {
-            const float r01 = (float)ring / 6.0;
+            const float even = (float)ring / 6.0, r01 = even * (1.0 + wider * even * even);
             float s, c;
             sincos(RingAngle(ring, slot), s, c);
             if (++slot == 6 * ring) { slot = 0; ++ring; }
             [branch] if (Shares > 0.5 && first >= 0.0 && r01 > first + 0.34) break;
-            const float2 suv = saturate(uv + float2(c, s) * (r01 * (reach + wider * r01 * r01)) * texel);
+            const float2 suv = saturate(uv + float2(c, s) * (r01 * reach) * texel);
             if (g_tileCoc.SampleLevel(g_smp, suv, 0.0).x > 0.0) continue;
             const float4 tap = g_colorCoc.Load(int3(min(int2(suv * ls), int2(ls) - 1), 0));
             if (tap.a < 0.0) continue;
