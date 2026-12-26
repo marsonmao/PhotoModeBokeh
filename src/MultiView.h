@@ -37,8 +37,8 @@ static float near_move(float over)
 static void photo_move(MvSettings &s, float over)
 {
 	float *p = s.look[1]; if (s.move == 1) { s.whole[0] = s.gap; s.whole[1] = p[0]; s.whole[2] = p[1]; s.whole[3] = p[13]; }
-	const float g = s.whole[0], m = g > 0.05f ? near_move(over) : 1; const float own = 1 - (1 - g) * m;
-	s.move = m; s.gap = own; p[0] = g > 0 ? s.whole[1] * own / g : s.whole[1]; p[1] = m < 1 ? s.whole[2] * own : s.whole[2]; p[13] = 1 - m; if (g > 0) p[11] = own;
+	const float g = s.whole[0], m = g > 0.05f ? near_move(over) : 1; const float own = m < 1 ? 1 - (1 - g) * m : g;
+	s.move = m; s.gap = own; p[0] = m < 1 ? s.whole[1] * own / g : s.whole[1]; p[1] = m < 1 ? s.whole[2] * own : s.whole[2]; p[13] = 1 - m; if (g > 0) p[11] = own;
 }
 static DofInfo g_dofInfo = {};
 static ULONGLONG g_dofAt = 0;

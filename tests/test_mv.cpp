@@ -211,6 +211,17 @@ int main(int argc, char **argv)
 #endif
 	}
 	{
+		int other = 0; bool slower = true, back = true; float last = 2;
+		for (float gap : { 0.f, 0.35f, 0.5f, 0.8f, 1.f }) for (int blades : { 0, 6 })
+		{
+			MvSettings a; a.gap = gap; a.blades = blades; a.hdr = true; for (int i = 0; i < 16; ++i) a.look[1][i] = 0.37f * (i + 1); a.look[1][11] = gap; a.look[1][13] = 0; MvSettings b = a;
+			for (float over : { 0.f, 0.1f, 0.2f }) { photo_move(b, over); other += b.gap != a.gap || b.move != 1 || memcmp(b.look[1], a.look[1], sizeof a.look[1]); for (int n = 0; n < kLens; ++n) { const LensPoint x = lens_point(a, n), y = lens_point(b, n); other += memcmp(&x, &y, sizeof x) != 0; } }
+			photo_move(b, 3); photo_move(b, 0); back &= b.gap == a.gap && b.move == 1 && !memcmp(b.look[1], a.look[1], sizeof a.look[1]);
+		}
+		for (float over = 0; over < 6; over += 0.05f) { const float m = near_move(over); slower &= m <= last && m > 0; last = m; }
+		CHECK(!other && back && slower, "a photo with nothing blurred near the camera is made exactly as before: %d values differ, back to it after a near object %d, no jump the other way %d", other, back, slower);
+	}
+	{
 		const float q[4] = { 0, 0, 0, 1 }; const int pos[3] = {}; MvSettings s; DofInfo d = { 2.714f, 0.6857f, 8.64f, 2.0f / 1080, 0.25f }; FocusOn on; float fov = 60;
 		auto stand = [&](int i, double x, double y, double z, double turn) {
 			Body &b = s.bodies[i]; const double a = turn * 0.01745329252, fx = -sin(a), fy = -cos(a); if (i >= s.bodyNum) s.bodyNum = i + 1;
