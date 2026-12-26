@@ -34,6 +34,7 @@ check is missing. Anything never looked at in the game is listed too, as `unchec
 | gold-sparkle | Photo: golden sparkles on light hair tips that are out of focus, not in the live view; also in 1.3.1 | | | open |
 | lamp-discs | Small lamps on a blurred person turn into bright white discs in the photo and stay dim live; gone with Highlight boost 0; also in 1.3.1 | | | open |
 | cyan-patch | A person dissolved by a very strong blur in front of a bright sign: a cyan patch with a hard lower edge, live and in the photo; 1.3.1 has it only live | | | open |
+| sign-over-face | Photo: a bright sign right behind the head of a strongly blurred person shines over the face much more than in the live view. Seen in one view, upscaler off | | | open |
 | people | Other characters and male V: autofocus only tested offline | | | unchecked |
 | close-up | Autofocus very close to the face aimed behind the eyes | run: close-up at 12 cm | close-up | fixed |
 | hotkeys | The three hotkeys: only tested offline | | | unchecked |
