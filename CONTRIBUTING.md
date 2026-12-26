@@ -16,8 +16,8 @@ into `main` as soon as it is done, then delete it. Don't collect several changes
 results with pictures of live view, photo and the unmodified game. It is a draft until all of that is there. The maintainer approves the
 merge.
 
-**Done means:** it serves one of the [requirements](docs/REQUIREMENTS.md) and harms none, a bug fix has a test that failed before, and
-`CHANGELOG.md` says what the player notices.
+**Done means:** it serves one of the [requirements](docs/REQUIREMENTS.md) and harms none, a bug fix has a test that failed before, the code is
+DRY and lean, and `CHANGELOG.md` says what the player notices.
 
 **A release** is a tag on `main` (`v1.3.1`), never a branch of its own. The exact zip is tested in the game first: live view, photo and
 the unmodified game side by side, for each requirement. The maintainer decides when.
