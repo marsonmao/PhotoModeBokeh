@@ -52,7 +52,7 @@ def do(name, value=True, frames=3):
     for _ in range(frames): frame()
     return saved()
 check(json.loads(files.get("status.json", "{}")).get("state") == "asked", "a new session throws away the state of the last one")
-PRESETS = ["Default", "Subtle", "Portrait", "Night lights", "Cinema"]
+PRESETS = ["Default", "Portrait", "Big discs", "Night lights", "Cinema"]
 frame(); frame(); check(not seen, "nothing on the screen while the overlay is closed")
 L.execute("events.onOverlayOpen()"); frame(); names = dict(seen); print("      %d controls: %s" % (len(names), ", ".join(n.lstrip("#") for n in names)))
 base = saved(); LIM = {"strength": (.25, 6), "max_radius": (16, 96), "blade_rotation": (0, 360), "highlight_gain": (0, 8), "highlight_threshold": (.2, 4), "glow": (0, 1), "sharp_depth": (0, 40), "cat_eye": (0, 1), "anamorphic": (0, 1), "disc_edge": (-1, 1), "fringe": (0, 1)}
@@ -79,11 +79,11 @@ for p in PRESETS[1:] + PRESETS[:1]:
     if highlighted != [p]: wrong.append((p, list(highlighted)))
 check(not wrong, "the chosen preset is lit, and only that one %s" % wrong); do("##Strength_inc"); check(highlighted == [], "a changed preset is not lit any more")
 own = do("##Fringe_inc" if "##Fringe_inc" in names else "##Colour fringe_inc"); [do(p) for p in PRESETS]; check(do("Undo") == own, "Undo brings your own look back after all presets"); last = do("Undo"); check(last["anamorphic"] == 1, "and once more goes forward again"); do("Undo"); do("Reset to defaults"); check(do("Undo") == own, "Undo after a reset")
-do("Reset to defaults"); check(saved()["glow"] == 0, "Dreamy glow starts at 0"); do("##Highlight boost", lambda lo, hi: 0); frame(); check("##Dreamy glow" in disabled, "no highlight boost: Dreamy glow is greyed out"); do("Reset to defaults"); frame(); check("##Dreamy glow" not in disabled, "with it, it can be used"); do("##Dreamy glow", lambda lo, hi: .6); check([do(p)["glow"] for p in PRESETS] == [0] * 5 and [do("Undo")][0]["glow"] == .6, "presets set Dreamy glow to 0, Undo brings it back"); do("Reset to defaults")
+do("Reset to defaults"); check(saved()["glow"] == 0, "Dreamy glow starts at 0"); do("##Highlight boost", lambda lo, hi: 0); frame(); check("##Dreamy glow" in disabled, "no highlight boost: Dreamy glow is greyed out"); do("##Highlight boost", lambda lo, hi: hi); frame(); check("##Dreamy glow" not in disabled, "with it, it can be used"); do("##Dreamy glow", lambda lo, hi: .6); check([do(p)["glow"] for p in PRESETS] == [0] * 5 and [do("Undo")][0]["glow"] == .6, "presets set Dreamy glow to 0, Undo brings it back"); do("Reset to defaults")
 t0 = G.now; act["Portrait"] = True; k = 0; files.clear()
 while "settings.json" not in files and k < 60: frame(); k += 1
 check(k <= 3, "a click is written after %d frames" % k)
-s = do([n for n in names if n.startswith("Bokeh on")][0]); check(not s["enabled"] and "Strength" .join(["##", ""]) in disabled and "Subtle" in disabled, "off: the look is greyed out"); check(not any(n.startswith("Bokeh on") for n in disabled), "but it can be switched on again"); do([n for n in names if n.startswith("Bokeh on")][0])
+s = do([n for n in names if n.startswith("Bokeh on")][0]); check(not s["enabled"] and "Strength" .join(["##", ""]) in disabled and "Portrait" in disabled, "off: the look is greyed out"); check(not any(n.startswith("Bokeh on") for n in disabled), "but it can be switched on again"); do([n for n in names if n.startswith("Bokeh on")][0])
 photo[0] = False; [frame() for _ in range(9)]; a = saved(); [f() for f in hot.values()]; [frame() for _ in range(3)]; check(saved() == a, "keys do nothing outside Photo Mode"); photo[0] = True; [frame() for _ in range(9)]; a = saved(); [f() for f in hot.values()]; check(saved()["enabled"] != a["enabled"], "and work in it"); hot["pb_toggle"]()
 for _ in range(50): hot["pb_stronger"]()
 check(saved()["strength"] == 6, "stronger stops at the end"); lines = {}
@@ -97,6 +97,11 @@ for i in range(6000):
 check(ok, "6000 random clicks: always valid settings")
 act.clear(); do("Reset to defaults"); old = saved(); old.pop("glow"); open("build/old_settings.json", "w").write(json.dumps(old)); r = json.loads(subprocess.run([os.path.abspath(sys.argv[2]), "build/old_settings.json"], capture_output=True, text=True, check=True).stdout); check(r["glow"] == 0 and r["strength"] == old["strength"], "settings of an older version, without Dreamy glow: read, glow 0")
 old["strength"] = 2.75; G.py_old = json.dumps(old); L.execute("events.onInit()"); G.py_old = None; check(saved()["glow"] == 0 and saved()["strength"] == 2.75, "the panel reads them too"); do("Reset to defaults")
+LOOK = dict(strength=4.0, max_radius=80, blades=0, blade_rotation=0, highlight_gain=8.0, highlight_threshold=.2, cat_eye=0.0, anamorphic=0.0, disc_edge=0.0, fringe=0.0); changed = []
+for name, look in {"Default": {}, "Subtle": dict(strength=1.5, highlight_gain=1.0, highlight_threshold=1.0), "Portrait": dict(strength=3.0, highlight_gain=2.0, highlight_threshold=.6, cat_eye=.4, disc_edge=-.5), "Night lights": dict(strength=5.0, max_radius=96, cat_eye=.5), "Cinema": dict(anamorphic=1.0, cat_eye=.3), "own": dict(strength=3.25, blades=6, fringe=.3)}.items():
+    mine = {**saved(), **LOOK, **look, "sharp_depth": 35, "quality": 96}; mine.pop("glow"); G.py_old = json.dumps(mine); L.execute("events.onInit()"); G.py_old = None; now = saved(); frame()
+    if any(now[k] != mine[k] for k in [*LOOK, "sharp_depth", "quality"]) or now["glow"] != 0 or highlighted != {"Default": ["Big discs"], "Night lights": ["Night lights"]}.get(name, []): changed.append((name, list(highlighted)))
+check(not changed, "settings saved by 1.3.1, each preset and an own look: nothing changes after the update %s" % changed); do("Reset to defaults")
 L.execute("added(person(true)); added(person(false))")
 for _ in range(20): frame()
 b = saved().get("bodies", [])
