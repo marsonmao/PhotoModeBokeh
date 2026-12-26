@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.3
+- Fixed: a bright sign no longer leaves a patch of its colour on the shoulder of a blurred person in front of it.
+
 ## 1.3.2
 - New default look, close to a real fast lens: Strength 1.5 and no Highlight boost. Lights keep their colour, a person close to the camera
   stays recognisable, and the photo is closer to the live view. Your saved settings stay as they are: click "Default" to get the new look.

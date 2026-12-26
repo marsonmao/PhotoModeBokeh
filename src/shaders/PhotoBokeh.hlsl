@@ -492,7 +492,7 @@ void Gather(uint2 px)
 #endif
 
 #if SPREAD && FIELD
-    float3 bCol = 0.0, fCol = 0.0; float bW = 0.0, fW = 0.0, fCoc = 0.0;
+    float3 bCol = 0.0, fCol = 0.0; float bW = 0.0, fW = 0.0, fAll = 0.0, fCoc = 0.0;
     const float nearR = min(g_tileCoc.SampleLevel(g_smp, uv, 0.0).x * Strength, MaxRadius);
     [branch]
     if (nearR > 0.5 && !(centre.a > 0.0))
@@ -517,11 +517,13 @@ void Gather(uint2 px)
             if (tap.a < 0.0 && !(HAIR && over > 0.0)) continue;
             if (first < 0.0) first = r01;
             const float  w   = exp2(-BEHIND_NEAR * (r01 - first));
-            if (tap.a > 0.0) { fCol += tap.rgb * w; fCoc += tap.a * w; fW += w; } else { bCol += tap.rgb * (w / (1.0 + BEHIND_CALM * Luma(tap.rgb))); bW += w; }
+            if (tap.a > 0.0) { const float f = w / (1.0 + tap.a * Strength); fCol += tap.rgb * f; fCoc += tap.a * f; fW += f; fAll += w; }
+            else { bCol += tap.rgb * (w / (1.0 + BEHIND_CALM * Luma(tap.rgb))); bW += w; }
         }
         if (fW > 0.0) tile = max(tile, fCoc / fW);
     }
-    const float hidden = bW + fW;
+    if (bW > 0.0) fAll = lerp(fAll, fW, saturate(3.0 * bW / (bW + fAll)));
+    const float hidden = bW + fAll;
     if (bW > 0.0) bCol *= 1.0 / max(1.0 - BEHIND_CALM * Luma(bCol) / bW, 0.02);
 #endif
     [branch]
@@ -653,7 +655,7 @@ void Gather(uint2 px)
 #endif
 #endif
 #if SPREAD && FIELD
-    if (bW > 0.0) { outc = (outc * fW + bCol) / hidden; wsum *= fW / hidden; }
+    if (bW > 0.0) { outc = (outc * fAll + bCol) / hidden; wsum *= fAll / hidden; }
 #endif
 #if FAR_OWN && FIELD
     g_outReal[px] = float4(outc, radius / max(Strength, 1e-4));
@@ -1319,6 +1321,7 @@ void PrepLive(uint2 tid, float2 uv, float2 st, float2 dsz, float2 fsz)
         const float blurMin = min(min(mn.x, mn.y), min(mn.z, mn.w)); float blurMax = max(max(mx.x, mx.y), max(mx.z, mx.w)), front = min(min(bh.x, bh.y), min(bh.z, bh.w));
         float4 mid = 1.0, open = 0.0;
         if (abs(blurMin) >= FRONT_FROM || front > 1e5) front = blurMin;
+        const float beside = blurMax;
         [branch] if (abs(front) >= FRONT_FROM && front < 0.4 * MaxRadius)
         {
             on = Lone(front, blurMax); const bool edge = blurMax - blurMin > Gulf(blurMin);
@@ -1351,7 +1354,7 @@ void PrepLive(uint2 tid, float2 uv, float2 st, float2 dsz, float2 fsz)
             nearA = HairCoc(blur, s, blurMin <= -FRONT_FROM); nearMax = max(nearMax, blur);
             const float rest = dot(open, 0.25), dense = dot(mid, 0.25);
             [flatten] if (rest < 0.25 * dense && fore.w > 1e-6 && front >= FRONT_FROM) { farA = blur; farCol = nearCol; }
-            else if (rest < 0.5 || back.w < 1e-6) farA = 0.0; else { farA = blurMax / Strength; farCol = back.rgb / back.w; }
+            else if (rest < 0.5 || back.w < 1e-6) farA = 0.0; else { farA = (beside > 0.0 ? beside : blurMax) / Strength; farCol = back.rgb / back.w; }
         }
     }
     [branch] if (!on)
@@ -1529,6 +1532,7 @@ void main_prep(uint3 tid : SV_DispatchThreadID, uint3 group : SV_GroupID, uint i
             }
             float4 mid = 1.0, open = 0.0; bool on = false, one = false;
             if (abs(blurMin) >= FRONT_FROM || front > 1e5) front = blurMin;
+            const float beside = blurMax;
             [branch] if (abs(front) >= FRONT_FROM && front < 0.4 * MaxRadius)
             {
                 on = Lone(front, blurMax); const bool edge = blurMax - blurMin > Gulf(blurMin);
@@ -1559,7 +1563,7 @@ void main_prep(uint3 tid : SV_DispatchThreadID, uint3 group : SV_GroupID, uint i
                 nearA = HairCoc(blur, s, blurMin <= -FRONT_FROM); nearMax = max(nearMax, blur);
                 const float rest = dot(open, 0.25), dense = dot(mid, 0.25);
                 [flatten] if (rest < 0.25 * dense && fore.w > 1e-6 && front >= FRONT_FROM) { farA = blur; farCol = nearCol; }
-                else if (rest < 0.5 || back.w < 1e-6) farA = 0.0; else { farA = blurMax / Strength; farCol = back.rgb / back.w; }
+                else if (rest < 0.5 || back.w < 1e-6) farA = 0.0; else { farA = (beside > 0.0 ? beside : blurMax) / Strength; farCol = back.rgb / back.w; }
             }
             }
         }
