@@ -658,12 +658,37 @@ void main_gather(uint3 tid : SV_DispatchThreadID)
 #endif
 #if HISTORY
 RWByteAddressBuffer g_past : register(u5, space77);
+#define SHARE_TOP 511
+#define LOOK_TOP  127
+#define SEEN_TOP  31
+uint2  HairSize()                { return g_past.Load2(0); }
+void   SetHairSize(uint2 full)   { g_past.Store2(0, full); }
+uint2  HairTurn()                { return g_past.Load2(8); }
+uint   HairSizeKey(uint2 full)   { return full.x | full.y << 16; }
+void   NextHairTurn(uint2 full)  { g_past.Store2(8, uint2(HairSizeKey(full), HairTurn().y + 1)); }
+uint   HairAt(uint2 q, uint2 full) { return 16 + (q.y * full.x + q.x) * 4; }
+#define HAIR_SHARP(h) ((h) >> 23)
+#define HAIR_SOFT(h)  (((h) >> 14) & SHARE_TOP)
+#define HAIR_EDGE(h)  (((h) >> 12) & 3)
+#define HAIR_LOOK(h)  (((h) >> 5) & LOOK_TOP)
+#define HAIR_SEEN(h)  ((h) & SEEN_TOP)
+#define HAIR_COVER(h) (HAIR_SHARP(h) + HAIR_SOFT(h))
+#define HAIR_STAYS_SHARP(h) (HAIR_SHARP(h) == SHARE_TOP)
+uint   HairWord(uint sharp, uint soft, uint edge, uint look, uint seen) { return (sharp << 23) | (soft << 14) | (edge << 12) | (look << 5) | seen; }
+float3 HairShares(uint h) { const float2 a = float2(HAIR_SHARP(h), HAIR_SOFT(h)) / float(SHARE_TOP); return float3(a, max(1.0 - a.x - a.y, 0.0)); }
 #endif
-#define PAST_HEAD 16
-#define MASK_STEPS 13
-#if HISTORY
-float3 PastShare(uint had) { const float2 a = float2(had >> 23, (had >> 14) & 511) / 511.0; return float3(a, max(1.0 - a.x - a.y, 0.0)); }
-#endif
+#define FAR_STEPS 13
+#define FAR_ZERO  1024
+#define FAR_LAST  15360
+float FarOfCodes(uint codes) { codes += FAR_ZERO; return -f16tof32(codes + (codes >= FAR_LAST)); }
+bool  HasCodes(float a) { return a < 0.0 && a != -1.0; }
+uint  CodeOfFar(float a, uint2 at)
+{
+    uint code = f32tof16(-a); code -= FAR_ZERO + (code > FAR_LAST);
+    const uint k = (at.x & 1) + 2 * (at.y & 1); code = k & 2 ? code / (FAR_STEPS * FAR_STEPS) : code; return (k & 1 ? code / FAR_STEPS : code) % FAR_STEPS;
+}
+uint  FarCode(float open) { return 1 + uint(open * (FAR_STEPS - 2) + 0.5); }
+float OpenOfCode(uint code) { return float(code - 1) / (FAR_STEPS - 2); }
 
 Texture2D<float4>   f_real : register(t0, space0);
 Texture2D<float4>   f_imag : register(t1, space0);
@@ -795,20 +820,19 @@ void main_fill(uint3 tid : SV_DispatchThreadID)
     RUN(Fill(tid.xy))
 #if HISTORY && FIELD
     {
-        uint2 half_, full = g_past.Load2(0); f_out.GetDimensions(half_.x, half_.y);
-        if (all(tid.xy == 0)) g_past.Store2(8, uint2(full.x | full.y << 16, g_past.Load(12) + 1));
+        uint2 half_, full = HairSize(); f_out.GetDimensions(half_.x, half_.y);
+        if (all(tid.xy == 0)) NextHairTurn(full);
         if (all(full == half_ * 2))
         {
-            uint code = 0;
+            uint codes = 0;
             [unroll] for (int k = 3; k >= 0; --k)
             {
                 const uint2 q = tid.xy * 2 + uint2(k & 1, k >> 1);
-                const uint   had = g_past.Load(PAST_HEAD + (q.y * full.x + q.x) * 4), step = (had >> 12) & 3;
-                const float b = 1.0 - PastShare(had).x;
-                code = code * MASK_STEPS + (step < 1 ? (had >> 23) == 511 ? 1 : 0 : 1 + uint(((had & 31) ? smoothstep(0.2, 1.0, b) : b) * (MASK_STEPS - 2) + 0.5));
+                const uint   had = g_past.Load(HairAt(q, full));
+                const float open = 1.0 - HairShares(had).x;
+                codes = codes * FAR_STEPS + (HAIR_EDGE(had) ? FarCode(HAIR_SEEN(had) ? smoothstep(0.2, 1.0, open) : open) : HAIR_STAYS_SHARP(had) ? 1 : 0);
             }
-            code += 1024;
-            Pack = -f16tof32(code + (code >= 15360));
+            Pack = FarOfCodes(codes);
         }
     }
     if (Pack < 0.0) f_out[tid.xy] = float4(Filled.rgb, Pack);
@@ -1154,13 +1178,13 @@ void HairQuad(Texture2D<float4> colour, float2 dsz, float2 to, float4 px, float4
     [branch] if (h.step <= 0.0 && soft_ && Lone(blurMin, wide)) { [unroll] for (k = 0; k < 4; ++k) h.share[k] = float3(0.0, 1.0, 0.0); h.step = 1.0; h.sort = float4(2e6, 3e6, -3e6, -2e6); }
 }
 groupshared uint gs_moved, gs_young;
-uint  PastLook(float3 c) { return (uint)clamp(log2(dot(max(c, 0.0), float3(0.2126, 0.7152, 0.0722)) + 0.004) * 8.0 + 64.0, 0.0, 127.0); }
+uint  PastLook(float3 c) { return (uint)clamp(log2(dot(max(c, 0.0), float3(0.2126, 0.7152, 0.0722)) + 0.004) * 8.0 + 64.0, 0.0, float(LOOK_TOP)); }
 uint  PastRound(float v, uint top, float noise) { return min(uint(saturate(v) * float(top) + noise), top); }
 void HairHistory(uint2 tid, uint2 group, uint index)
 {
     uint2 half_, full, dsz; p_far.GetDimensions(half_.x, half_.y); p_colour.GetDimensions(full.x, full.y); p_depth.GetDimensions(dsz.x, dsz.y);
     const bool fits = g_look[3].w == 1.0 && all(full == half_ * 2) && float(full.x) * float(full.y) <= g_look[3].z && all(g_c3.xy == 1.0) && dsz.x < full.x * 0.9 && all(tid < half_);
-    if (all(tid == 0)) g_past.Store2(0, fits ? full : 0);
+    if (all(tid == 0)) SetHairSize(fits ? full : 0);
     if (index == 0) gs_moved = gs_young = 0;
     GroupMemoryBarrierWithGroupSync();
     uint had[4], look[4]; float3 scene[4]; uint moved = 0, young = 0; int k;
@@ -1169,16 +1193,16 @@ void HairHistory(uint2 tid, uint2 group, uint index)
         [unroll] for (k = 0; k < 4; ++k)
         {
             const uint2 q = tid * 2 + uint2(k & 1, k >> 1);
-            scene[k] = p_colour.Load(int3(q, 0)).rgb; look[k] = PastLook(scene[k]); had[k] = g_past.Load(PAST_HEAD + (q.y * full.x + q.x) * 4);
-            if (abs(int(look[k]) - int((had[k] >> 5) & 127)) > 4) ++moved;
-            if ((had[k] & 31) < PAST_YOUNG) young = 1;
+            scene[k] = p_colour.Load(int3(q, 0)).rgb; look[k] = PastLook(scene[k]); had[k] = g_past.Load(HairAt(q, full));
+            if (abs(int(look[k]) - int(HAIR_LOOK(had[k]))) > 4) ++moved;
+            if (HAIR_SEEN(had[k]) < PAST_YOUNG) young = 1;
         }
         if (moved) InterlockedAdd(gs_moved, moved);
         if (moved + young) InterlockedOr(gs_young, 1);
     }
     GroupMemoryBarrierWithGroupSync();
-    const uint2 was = g_past.Load2(8);
-    const bool  still = g_look[3].y > 0.0 && was.x == (full.x | full.y << 16) && gs_moved < 20;
+    const uint2 was = HairTurn();
+    const bool  still = g_look[3].y > 0.0 && was.x == HairSizeKey(full) && gs_moved < 20;
     [branch] if (fits && !(still && gs_young == 0 && (group.x + 2 * group.y + was.y) % PAST_TURNS != 0))
     {
         const float2 centre = (float2(tid) + 0.5) / float2(half_); s_base = floor(centre * dsz - 0.5);
@@ -1196,12 +1220,12 @@ void HairHistory(uint2 tid, uint2 group, uint index)
         s_seen = true; s_wide = wideMax;
         Hair flat; flat.m = CompMask(ViewZ1(p_depth.SampleLevel(p_pt, centre, 0.0))); flat.step = 0.0; flat.sort = 0.0; flat.share = float3(1.0 - flat.m.x, saturate(abs(blurMin) / 80.0), 0.0); bool sure = false; float3 kept = float3(1.0, 0.0, 0.0);
         if (!edge && FRONT && abs(blurMin) >= FRONT_FROM && Lone(blurMin, wideMax)) { flat.share = float3(0.0, 1.0, 0.0); flat.step = 1.0; }
-        else [branch] if (!edge && any((uint4(had[0], had[1], had[2], had[3]) >> 12) & 3))
+        else [branch] if (!edge && any(HAIR_EDGE(uint4(had[0], had[1], had[2], had[3]))))
         {
             sure = blurMax < FRONT_FROM || blurMin > Deep(); if (blurMin > Deep()) kept = float3(0.0, 0.0, 1.0);
             [branch] if (!sure) { const float lead = WideBlur(p_depth, centre, min(2.0 * abs(blurMin) + 3.0, 12.0)).x; sure = lead >= FRONT_FROM && Lone(lead, blurMin); kept = float3(0.0, 0.0, 1.0); }
         }
-        const bool4 as = still && abs(int4(look[0], look[1], look[2], look[3]) - int4((uint4(had[0], had[1], had[2], had[3]) >> 5) & 127)) <= 4;
+        const bool4 as = still && abs(int4(look[0], look[1], look[2], look[3]) - int4(HAIR_LOOK(uint4(had[0], had[1], had[2], had[3])))) <= 4;
         Quad quad; quad.m = 0.0; quad.step = flat.step; quad.sort = flat.sort; [unroll] for (k = 0; k < 4; ++k) quad.share[k] = flat.share;
         [branch] if (edge)
         {
@@ -1213,9 +1237,9 @@ void HairHistory(uint2 tid, uint2 group, uint index)
             const uint2 q = tid * 2 + uint2(k & 1, k >> 1);
             const bool  same = as[k];
             Hair h; h.m = 0.0; h.step = quad.step; h.sort = quad.sort; h.share = quad.share[k];
-            const uint   before = same ? (had[k] >> 12) & 3 : 0;
-            const float  seen = same ? min(float(had[k] & 31) + 1.0, 31.0) : 0.0, keep = seen / (seen + 1.0);
-            float3 old = PastShare(had[k]), now = h.step > 0.0 ? h.share : kept, share = h.share; float step = h.step;
+            const uint   before = same ? HAIR_EDGE(had[k]) : 0;
+            const float  seen = same ? min(float(HAIR_SEEN(had[k])) + 1.0, float(SEEN_TOP)) : 0.0, keep = seen / (seen + 1.0);
+            float3 old = HairShares(had[k]), now = h.step > 0.0 ? h.share : kept, share = h.share; float step = h.step;
             [flatten] if (before > 0)
             {
                 share = h.step > 0.0 || sure ? lerp(now, old, keep) : old; step = max(h.step, float(before) / 3.0 * keep);
@@ -1223,7 +1247,7 @@ void HairHistory(uint2 tid, uint2 group, uint index)
             else if (same && h.step > 0.0) share = lerp(h.share, Sorted(h.sort, old.y * 80.0), keep);
             const float2 noise = frac(float2(0.7548777, 0.5698403) * float(was.y) + float2(q.x * 0.0671106 + q.y * 0.0058372, q.x * 0.0331733 + q.y * 0.0712341) * 7.3);
             const uint level = max(PastRound(step, 3, noise.x), h.step > 0.0 ? 1 : 0); if (level == 0) share = h.share;
-            g_past.Store(PAST_HEAD + (q.y * full.x + q.x) * 4, (PastRound(share.x, 511, noise.x) << 23) | (PastRound(share.y, 511, noise.y) << 14) | (level << 12) | (look[k] << 5) | uint(seen));
+            g_past.Store(HairAt(q, full), HairWord(PastRound(share.x, SHARE_TOP, noise.x), PastRound(share.y, SHARE_TOP, noise.y), level, look[k], uint(seen)));
         }
     }
 }
@@ -1251,15 +1275,15 @@ void PrepLive(uint2 tid, float2 uv, float2 st, float2 dsz, float2 fsz)
     const float sf = dot(wf, 1.0);
     if (sf > 1e-4) farCol = float3(dot(wf, r), dot(wf, g), dot(wf, b)) / sf;
 
-    const uint2 full = uint2(fsz), q = tid * 2; const uint2 h0 = g_past.Load2(PAST_HEAD + (q.y * full.x + q.x) * 4), h1 = g_past.Load2(PAST_HEAD + ((q.y + 1) * full.x + q.x) * 4); const uint4 had = uint4(h1, h0.yx); const bool room = fsz.x * fsz.y <= g_look[3].z;
+    const uint2 full = uint2(fsz), q = tid * 2; const uint2 h0 = g_past.Load2(HairAt(q, full)), h1 = g_past.Load2(HairAt(q + uint2(0, 1), full)); const uint4 had = uint4(h1, h0.yx); const bool room = fsz.x * fsz.y <= g_look[3].z;
     [branch] if (g_look[3].y > 0.0 && room && any(v >= FRONT_FROM && v < 0.5 * Deep()))
         [loop] for (int j = 0; j < 8 && !lit; ++j)
         {
             const int2 o = int2(j & 1 ? 1 : -1, j & 2 ? 1 : -1) * 6, at = clamp(int2(q) + (j < 4 ? o : j & 1 ? int2(o.x, 0) : int2(0, o.y)), 0, int2(full) - 1);
-            const uint by = g_past.Load(PAST_HEAD + (at.y * full.x + at.x) * 4);
-            lit = ((by >> 12) & 3) > 0 && (by >> 23) + ((by >> 14) & 511) < 480;
+            const uint by = g_past.Load(HairAt(at, full));
+            lit = HAIR_EDGE(by) > 0 && HAIR_COVER(by) < 480;
         }
-    [branch] if (!room || lit || any((had >> 12) & 3))
+    [branch] if (!room || lit || any(HAIR_EDGE(had)))
     {
         float4 mn = 1e6, mx = -1e6, bh = 1e6;
         [unroll] for (k = 0; k < 9; ++k) { mn = min(mn, s_blur[k]); mx = max(mx, s_blur[k]); bh = min(bh, s_blur[k] >= FRONT_FROM ? s_blur[k] : 1e6); }
@@ -1273,10 +1297,10 @@ void PrepLive(uint2 tid, float2 uv, float2 st, float2 dsz, float2 fsz)
             [flatten] if (!on && lit && front < 0.5 * Deep()) { on = true; blurMax = max(blurMax, 2.0 * Deep()); }
             if (on && edge)
             {
-                const bool4  known = room && ((had >> 12) & 3) > 0;
+                const bool4  known = room && HAIR_EDGE(had) > 0;
                 const float4 w = smoothstep(0.35, 0.65, (v - front) / max(blurMax - front, 1e-3)), u = abs(blurMin) >= FRONT_FROM ? 1.0 : smoothstep(0.8 * FRONT_FROM, 1.2 * FRONT_FROM, v);
-                mid  = known ? float4((had >> 14) & 511) / 511.0 : (1.0 - w) * u;
-                open = known ? saturate(1.0 - mid - float4(had >> 23) / 511.0) : w;
+                mid  = known ? float4(HAIR_SOFT(had)) / float(SHARE_TOP) : (1.0 - w) * u;
+                open = known ? saturate(1.0 - mid - float4(HAIR_SHARP(had)) / float(SHARE_TOP)) : w;
             }
         }
         [branch] if (on)
@@ -1315,7 +1339,7 @@ void PrepLive(uint2 tid, float2 uv, float2 st, float2 dsz, float2 fsz)
                     const int2 at = int2(i & 3, i >> 2) - 1; const float3 c = p_colour.SampleLevel(p_lin, (b0 + float2(at) + 0.5) / dsz, 0).rgb; const float w = FitWeight(FitGuide(c), gc), f = saturate(Pick(at.x + 2, at.y + 2) / (Strength * EDGE_SOFT));
                     acc += w * float2(f, 1.0); if (f < 0.5) high = max(high, Luma(c));
                 }
-                const float4 settled = g_look[3].y > 0.0 && ((had >> 12) & 3) > 0 && (had & 31) >= PAST_YOUNG ? smoothstep(0.8, 0.95, saturate(1.0 - float4((had >> 23) + ((had >> 14) & 511)) / 511.0)) : 0.0, keep = max(settled, max(Unlike(r * 0.2126 + g * 0.7152 + b * 0.0722, high, 4.0, 5.0), Unlike(r * 0.2126 + g * 0.7152 + b * 0.0722, high, 0.5, 1.5) * (((had >> 12) & 3) > 0 ? smoothstep(0.5, 0.9, saturate(1.0 - float4((had >> 23) + ((had >> 14) & 511)) / 511.0)) : 1.0))), wk = wf * keep;
+                const float4 settled = g_look[3].y > 0.0 && HAIR_EDGE(had) > 0 && HAIR_SEEN(had) >= PAST_YOUNG ? smoothstep(0.8, 0.95, saturate(1.0 - float4(HAIR_COVER(had)) / float(SHARE_TOP))) : 0.0, keep = max(settled, max(Unlike(r * 0.2126 + g * 0.7152 + b * 0.0722, high, 4.0, 5.0), Unlike(r * 0.2126 + g * 0.7152 + b * 0.0722, high, 0.5, 1.5) * (HAIR_EDGE(had) > 0 ? smoothstep(0.5, 0.9, saturate(1.0 - float4(HAIR_COVER(had)) / float(SHARE_TOP))) : 1.0))), wk = wf * keep;
                 if (dot(wk, 1.0) > 1e-3) farCol = float3(dot(wk, r), dot(wk, g), dot(wk, b)) / dot(wk, 1.0);
                 sure = smoothstep(0.6, 0.9, acc.x / acc.y) * smoothstep(0.6, 0.98, dot(keep, 0.25)) * smoothstep(2.0, 5.0, (own - nearest) * Strength);
             }
@@ -1323,11 +1347,11 @@ void PrepLive(uint2 tid, float2 uv, float2 st, float2 dsz, float2 fsz)
             farA = max(lerp(own * open * (1.0 - e), lerp(own, nearest, e), smoothstep(1.0, 3.0, nearest * Strength)), own * sure);
         }
     }
-    [branch] if (farA <= 0.0 && farMax > 0.0 && room && all(g_past.Load2(0) == full))
+    [branch] if (farA <= 0.0 && farMax > 0.0 && room && all(HairSize() == full))
         [loop] for (k = 0; k < 4; ++k)
         {
-            const uint2 a = q + uint2(k & 1, k >> 1); const uint at = PAST_HEAD + (a.y * full.x + a.x) * 4, was = g_past.Load(at);
-            if (((was >> 12) & 3) == 0 && ((was >> 14) & 511) < 13) g_past.Store(at, was | (511u << 23));
+            const uint2 a = q + uint2(k & 1, k >> 1); const uint at = HairAt(a, full), was = g_past.Load(at);
+            if (HAIR_EDGE(was) == 0 && HAIR_SOFT(was) < 13) g_past.Store(at, was | HairWord(SHARE_TOP, 0, 0, 0, 0));
         }
     p_coc[tid]  = float2(nearMax, farMax);
     p_near[tid] = float4(nearCol, nearA);
@@ -1578,14 +1602,9 @@ float4 main_composite(CompVSOut i) : SV_Target
 #if HAIR
         const int2 at = int2(i.pos.xy);
         const float past = c_far.Load(int3(at / 2, 0)).a;
-        const bool packed = past < 0.0 && past != -1.0;
-        uint code = 0;
-        if (packed)
-        {
-            code = f32tof16(-past); code -= 1024 + (code > 15360);
-            const uint k = (at.x & 1) + 2 * (at.y & 1); code = k & 2 ? code / (MASK_STEPS * MASK_STEPS) : code; code = (k & 1 ? code / MASK_STEPS : code) % MASK_STEPS;
-        }
-        [branch] if (code > 0) { m = float2(float(code - 1) / (MASK_STEPS - 2), 0.0); step = 1.0; }
+        const bool packed = HasCodes(past);
+        const uint code = packed ? CodeOfFar(past, at) : 0;
+        [branch] if (code > 0) { m = float2(OpenOfCode(code), 0.0); step = 1.0; }
         else if (!packed) { const Hair h = HairMask(c_depth, c_scene, uv, dsz, scene, false, -1e6, true); m = h.m; step = h.step; }
 #else
         m = HairMask(c_depth, c_scene, uv, dsz, scene, false, -1e6, true).m;

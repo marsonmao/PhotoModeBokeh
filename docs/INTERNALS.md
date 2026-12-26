@@ -39,10 +39,9 @@ Each pass gets 256 bytes, of which the game uses 14 floats:
 - **Fill:** a disc of one lattice cell closes the gaps between taps, weighted by the light each neighbour collected.
 - **Composite:** live, depth is coarser than colour and jittered, so its mask is scaled up along the edges of the colour picture. Photo frames
   have full-resolution depth.
-- **Hair mask** (`HISTORY`, `History.h`; why: [hair over lights](decisions/20261225-hair-over-lights.md)). Buffer: 16 bytes with picture size and
-  frame counter, then per colour pixel 9 bits sharp, 9 bits slightly blurred, 2 bits edge, 7 bits brightness, 5 bits age. Edge 0 = no edge, the
-  second field is then the pixel's own blur / 80. The far layer's alpha carries four codes of 0 to 12, base 13, as a negative half float:
-  0 = no edge, use the pixel's own depth; 1 = stays sharp.
+- **Hair mask** (`HISTORY`, `History.h`; why: [hair over lights](decisions/20261225-hair-over-lights.md)): one word per colour pixel, packed and read
+  only by `HairWord` and the `HAIR_` names. Edge 0 = no edge here, soft is then the pixel's own blur / 80. The far layer's alpha carries four codes
+  (`FarOfCodes`): 0 = no edge, use the pixel's own depth; 1 = stays sharp.
 - **Slightly blurred hair** is in the near layer, only while depth is coarser than colour. The low 5 bits of its CoC are its share, 31 = really in
   front of the focus. That makes the radius up to 3 % wrong, so radii within 3 % of the largest nearby count as equal (`RadiusOf`), or the near
   layer never covers fully. Negative near alpha = may not cover sharp pixels.
