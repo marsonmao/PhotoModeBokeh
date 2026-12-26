@@ -22,7 +22,7 @@ check is missing. Anything never looked at in the game is listed too, as `unchec
 | slow-quality | After a change of the quality it took 6 s until live view and photo were ready (1.3.1: 1.5 s); a photo taken at once came without the moving camera. Shaders that don't depend on the quality were compiled again | hlsl: a new quality compiles only the shaders that use it | quality-photo | fixed |
 | first-quality | The first time a quality is chosen after an install, the graphics driver needs up to 13 s for the photo's shaders (1.3.1: up to 5.6 s). A photo waits 6 s, then came out without the mod | wait: shaders not ready in time: the photo takes the set before | first-quality | fixed |
 | solid-off-black | Solid discs off and nothing strongly blurred in front: the photo's far background is black, live is fine; also in 1.3.1. The far layer said "nothing known here" everywhere, so the light average left it out | foreground: Solid discs off, lights far behind | solid-off | fixed |
-| solid-off-live | Solid discs off, upscaler on: near objects stay sharp in the live view, with small holes. The hair memory stored "sharp" for them and the last pass left the near layer out (never released) | history: Solid discs off: nothing is stored | solid-off | fixed |
+| solid-off-live | Solid discs off, upscaler on: near objects in the live view have a hard outline and a dotted body, the photo is soft; also in 1.3.1. The part never released, where they stayed fully sharp, is fixed | history: Solid discs off: nothing is stored | solid-off-near | open |
 | mixed-shaders | After a change of Quality, Clean edges or Solid discs the live view used the old hair passes with the new ones until the photo's shaders were ready, up to 23 s (never released) | wait: the old hair passes are off until the new ones fit | quality-photo | fixed |
 | near-after-wait | A photo that waits more than 3 s for its shaders forgets that something is near, the same when the game renders the photo twice: its camera moves fully and the patterned discs are back (never released) | run: something near is remembered when a photo waits | near-after-wait | fixed |
 | hair-squares | Live view with an upscaler, camera moving: tiny square outlines at the thinnest hair tips | | | open |
@@ -31,6 +31,8 @@ check is missing. Anything never looked at in the game is listed too, as `unchec
 | grey-smear | One photo had soft grey smears in the bangs, cause unknown | | | open |
 | two-people | With two characters the autofocus on the eyes takes V, also when the game focuses on the other one; also in 1.3.1 | | | open |
 | gold-sparkle | Photo: golden sparkles on light hair tips that are out of focus, not in the live view; also in 1.3.1 | | | open |
+| lamp-discs | Small lamps on a blurred person turn into bright white discs in the photo and stay dim live; gone with Highlight boost 0; also in 1.3.1 | | | open |
+| cyan-patch | A person dissolved by a very strong blur in front of a bright sign: a cyan patch with a hard lower edge, live and in the photo; 1.3.1 has it only live | | | open |
 | people | Other characters and male V: autofocus only tested offline | | | unchecked |
 | close-up | Autofocus very close to the face aimed behind the eyes | run: close-up at 12 cm | close-up | fixed |
 | hotkeys | The three hotkeys: only tested offline | | | unchecked |
@@ -50,7 +52,8 @@ check is missing. Anything never looked at in the game is listed too, as `unchec
 - **quality-photo:** a quality not used since the start, then Space at once: log says "photo starts, on", waited less than 3 s.
 - **first-quality:** a shader file the driver has never seen (one constant changed a little), a quality not used before, then Space at once: log says "the set
   before is used" and "photo starts, on"; the photo looks like the live view, the next one has the new quality.
-- **solid-off:** Solid discs off, V in focus, nothing near: live view and photo have the same background, twice; the same with V blurred in front, upscaler on: V as blurred live as in the photo.
+- **solid-off:** Solid discs off, V in focus, nothing near: live view and photo have the same background, twice.
+- **solid-off-near:** Solid discs off, upscaler on, V blurred in front: V as blurred live as in the photo.
 - **near-after-wait:** V blurred at about 1 m, a quality never used before, Space at once: the log says "waited" more than 3000 ms and "something near";
   no patterned discs.
 - **with-reshade:** ReShade installed as `dxgi.dll`: the game starts, the log says "working on the device beneath it", live view and photo
