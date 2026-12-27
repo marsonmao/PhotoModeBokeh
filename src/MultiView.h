@@ -113,7 +113,8 @@ static LensPoint lens_point(const MvSettings &s, int n)
 	const double k = l * s.move;
 	return { (float)(-cos(a) * k * shape * (1.0 - 0.5 * s.anamorphic)), (float)(sin(a) * k * shape), (float)l, (float)(-cos(a) * k), (float)(-sin(a) * k) };
 }
-static float lens_jitter(int m, int step) { return m < kLens ? (m * step % kLens + 0.5f) / kLens - 0.1f : 0.4f; }
+constexpr float kPixelStep = 0.8f;
+static float lens_jitter(int m, int step) { return m < kLens ? fminf(fmaxf((m * step % kLens + 0.5f) / kLens - 0.1f, 0), kPixelStep) : kPixelStep / 2; }
 static double smooth01(double a, double b, double x) { x = (x - a) / (b - a); x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 * x); }
 static double lens_profile(const MvSettings &s, double l)
 {
