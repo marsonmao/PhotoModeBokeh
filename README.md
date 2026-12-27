@@ -51,8 +51,8 @@ Offline tests: `pip install numpy opencv-python lupa`, then `bash tests/all.sh` 
 exe but never changes it).
 
 `bash tests/scenes.sh` shows what changed since the last release on scenes captured from the game (about 2 minutes, real graphics card). A
-clean-up must change nothing; a fix shows its pictures in the pull request. The captures hold game data, so they are not in this repo: set
-`SCENES=...` in `local.env`.
+clean-up must change nothing (`tests/hlsl_check.py NEW OLD` shows whether two shaders compile to the same code); a fix shows its
+pictures in the pull request. The captures hold game data, so they are not in this repo: set `SCENES=...` in `local.env`.
 
 | Folder | Content |
 |---|---|
