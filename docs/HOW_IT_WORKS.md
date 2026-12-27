@@ -45,6 +45,7 @@ finished pictures are averaged instead. The rules, and what the tests in `tests/
 | Disc shape: round, blades, oval, cat-eye | 20 % error | 8.7 to 14.9 % |
 | A light that gets brighter during the photo gives no ring | centre 0.9 to 1.1 of the rim | 1.05 |
 | Edge of a blurred object in front of a light | 0.25 px off a straight line | 0.08 px |
+| Share of the background a blurred person in front covers, against a calculated lens | 3 % off live, 2 % photo | 2.4 %, 1.1 % |
 | Light on a blurred object in front | 94 to 106 % of the live view | 98 % |
 | Light much nearer than the focus: full round disc | 250 everywhere in it | 255 |
 | Glow over a person in front of lights, against the game's own | 0.8 to 1.1 times | 0.99 to 1.02 (without the correction 6 to 12) |

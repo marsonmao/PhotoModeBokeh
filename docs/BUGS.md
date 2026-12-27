@@ -34,6 +34,8 @@ exact files of a release. `unchecked`: never looked at in the game. `tests/relea
 | gold-sparkle | Photo only: golden sparkles on light, blurred hair tips at Highlight boost 8. Also in 1.3.1. Left as it is: hardly visible at the default look, and a stricter spark limit darkens real small lamps | | | open |
 | lamp-discs | Photo only: small lamps on a blurred person become bright white discs; gone with Highlight boost 0. Also in 1.3.1 | | | open |
 | cyan-patch | A blurred person in front of a wall and a bright sign further away: a patch in the colour of the sign on the shoulder, live and in the photo (1.3.1: only live) | strands: sign above a wall; foreground: blurred object in front of a wall | near-head | fixed |
+| near-share | Photo with something at a slightly different distance beside a strongly blurred person in front: up to 15 % of the background shows through solid parts, with faint steps | | | open |
+| near-order | Ground, a wall or a fence that is a little blurred itself shines through a strongly blurred person in front of it: a dark hole between arm and body, a visible outline. Live worse than the photo | person: in front of slightly blurred ground | near-photo | fixed |
 | sign-over-face | A bright sign right behind the head of a strongly blurred person shines over the face, much more in the photo than live. Seen in one view, upscaler off. Also in 1.3.1 | | | open |
 | rail-edge | Photo at Big discs and Night lights: a slightly blurred railing in front of a bright sign has a hard, jagged edge. Fine at Highlight boost 0; live and 1.3.1 not checked | | | open |
 | people | Other characters and male V: autofocus only tested offline | | | unchecked |

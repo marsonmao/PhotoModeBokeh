@@ -36,6 +36,7 @@ Each pass gets 256 bytes, of which the game uses 14 floats:
   CoC, and each layer takes only its own samples.
 - **Gather:** rings of 61, 91 or 127 taps, compiled in (a loop of unknown length takes a third longer). One texel per tap: a filtered tap mixes
   sharp and blurred. Behind the focus every pixel blurs with its own size.
+  In front of the focus the nearest things fill the lens first. What is further away gets only the part they leave open, not its full share.
 - **Fill:** a disc of one lattice cell closes the gaps between taps, weighted by the light each neighbour collected.
 - **Composite:** live, depth is coarser than colour and jittered, so its mask is scaled up along the edges of the colour picture. Photo frames
   have full-resolution depth.

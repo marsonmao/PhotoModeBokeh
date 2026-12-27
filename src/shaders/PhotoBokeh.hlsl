@@ -405,7 +405,8 @@ void GatherNearSpread(uint2 px)
     float2 layerSize;
     g_colorCoc.GetDimensions(layerSize.x, layerSize.y);
     float3 fg = 0.0, bg = 0.0;
-    float  fw = 0.0, bw = 0.0, cov = 0.0, mean = 0.0, behind = 0.0;
+    float  fw = 0.0, bw = 0.0, cov = 0.0, mean = 0.0, behind = 0.0, hiddenCov = 0.0;
+    float4 hidden = 0.0;
     [branch] if (Shares > 0.5 && R <= 3.0)
     {
         uint ring = 0, slot = 0;
@@ -451,17 +452,23 @@ void GatherNearSpread(uint2 px)
             const float  w    = saturate(tapR - dist + 1.0) * OwnMask(tap.a) * ShareOf(tap.a) * min(R * R / ((float)RING_TAPS * tapR * tapR), 1.0)
                               * DiscProfile(float2(c, s) * (dist / tapR), uv, tapR);
             const float  hw   = w * (1.0 + HlGain * max(Luma(tap.rgb) - HlFrom, 0.0));
-            fg += tap.rgb * FringeTint2(float2(c, s) * (dist / tapR)) * hw; fw += hw; cov += w; if (IsBehind(tap.a)) behind += w;
+            const float3 lit  = tap.rgb * FringeTint2(float2(c, s) * (dist / tapR)) * hw;
+            fg += lit; fw += hw; cov += w; if (IsBehind(tap.a)) behind += w;
+            const float  back = (1.0 - tapR / R) * (1.0 - tapR / R);
+            hidden += float4(lit, hw) * back; hiddenCov += w * back;
             const float  b    = g_tileCoc.SampleLevel(g_smp, suv, 0.0).x > 0.0 ? 0.0 : 1.0 - 0.8 * r01;
             bg += tap.rgb * b; bw += b;
         }
     }
     behind = behind > 0.5 * cov ? 1.0 : 0.0;
 #if CELLS
-    cov = saturate(cov / (s_cells ? max(mean / (float)RING_TAPS, 1e-3) : DiscMean(uv)));
+    const float whole = s_cells ? max(mean / (float)RING_TAPS, 1e-3) : DiscMean(uv);
 #else
-    cov = saturate(cov / DiscMean(uv));
+    const float whole = DiscMean(uv);
 #endif
+    hidden *= saturate((cov - whole) / max(hiddenCov, 1e-4));
+    fg -= hidden.rgb; fw -= hidden.w;
+    cov = saturate(cov / whole);
     fg  = fw > 1e-6 ? fg / fw : centre.rgb;
     bg  = bw > 1e-3 ? bg / bw : fg;
     bg  = lerp(centre.rgb, bg, saturate((tileR - 2.0) / 4.0));

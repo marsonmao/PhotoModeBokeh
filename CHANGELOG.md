@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.4 (not released)
+- Fixed: ground, walls or fences close behind a strongly blurred person no longer shine through, for example as a dark hole beside an arm.
+
 ## 1.3.3
 - Fixed: a bright sign no longer leaves a patch of its colour on the shoulder of a blurred person in front of it.
 - The mod now builds its shaders after the game has finished preparing its own, so it no longer slows down that part of the start.
