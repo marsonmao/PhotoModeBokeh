@@ -258,6 +258,13 @@ static float photo_focus(const MvSettings &s, const DofInfo &d, const int pos[3]
 struct ViewState { uint8_t *view; int org[3], last[3]; float orgShift[2], lastShift[2], orgJit[2], lastJit[2]; };
 static ViewState g_views[8];
 static std::atomic<bool> g_run{ false };
+enum class PhotoCamera { Still, Moving };
+struct PhotoStart { bool renderedAgain, wanted, shadersReady, focusKnown; };
+static PhotoCamera photo_camera(const PhotoStart &p)
+{
+	if (p.renderedAgain) return PhotoCamera::Still;
+	return p.wanted && p.shadersReady && p.focusKnown ? PhotoCamera::Moving : PhotoCamera::Still;
+}
 static bool g_lit = false;
 static ULONGLONG g_runAt = 0;
 static int g_runFrames = 0, g_lastSample = 0;
@@ -325,11 +332,11 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 		g_runFrames = 0; g_lightFrames = 0; g_lightFail = false;
 		g_lit = g_mv.hdr && g_mv.light && cells_on(g_mv) && g_lightReady.load(std::memory_order_acquire);
 		g_photoFocus = 0; g_frames.num = g_frames.passes = 0; g_frames.at = 0; g_frames.log[0] = 0;
-		const bool secondPass = newPhoto && g_run, fresh = g_dofAt && now - g_dofAt < 3000;
-		g_run = !secondPass && g_mv.on && active() && g_photoSet.load(std::memory_order_acquire) && fresh;
+		const PhotoStart start = { newPhoto && g_run, g_mv.on && active(), g_photoSet.load(std::memory_order_acquire), g_dofAt && now - g_dofAt < 3000 };
+		g_run = photo_camera(start) == PhotoCamera::Moving;
 		g_photoOver = now - g_nearAt < 3000 ? g_nearOver.load() : 0;
 		if (!g_run) { g_photoAt = 0; photo_step(0); }
-		if (g_mv.on) logf("moving camera: photo starts%s, %s (mod active %d, photo shaders %d, focus known %d)", secondPass ? " again (second pass), camera stands still" : "", g_run ? "on" : "off", (int)active(), (int)g_photoSet.load(), (int)fresh);
+		if (g_mv.on) logf("moving camera: photo starts%s, %s (mod active %d, photo shaders %d, focus known %d)", start.renderedAgain ? " again (second pass), camera stands still" : "", g_run ? "on" : "off", (int)active(), (int)start.shadersReady, (int)start.focusKnown);
 	}
 	g_runAt = now;
 	if (!g_run) { if (active()) store_live_cam(v); return; }

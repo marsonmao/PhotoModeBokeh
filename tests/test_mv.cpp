@@ -140,6 +140,13 @@ int main(int argc, char **argv)
 			const bool ok = !bad && (!t.runs || (all == kLens && shows == 3 && fabsf(jx / kLens + 0.4f) < 0.001f && fabsf(jy / kLens - 0.4f) < 0.001f));
 			F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); CHECK(ok && !memcmp(pos, home, 12) && F(kOffJitter)[0] == 1 && !photo_running(), "real light, %s: %d lens points, %d frames show the average, mean sub-pixel offset %.2f %.2f (%d wrong)", t.what, all, shows, jx / kLens, jy / kLens, bad);
 		}
+		const struct { const char *what; PhotoStart start; PhotoCamera camera; } scenarios[] = {
+			{ "photo rendered once (AMD, NVIDIA without ray reconstruction)", { false, true, true, true }, PhotoCamera::Moving },
+			{ "photo rendered twice (NVIDIA with ray reconstruction), kept round", { true, true, true, true }, PhotoCamera::Still },
+			{ "real lens blur switched off", { false, false, true, true }, PhotoCamera::Still },
+			{ "photo shaders not ready", { false, true, false, true }, PhotoCamera::Still },
+			{ "focus distance not known", { false, true, true, false }, PhotoCamera::Still } };
+		for (auto &t : scenarios) CHECK(photo_camera(t.start) == t.camera, "%s: camera %s", t.what, t.camera == PhotoCamera::Moving ? "moves" : "stands still");
 		struct { const char *what; int took; bool on; } twice[] = { { "quick rehearsal", 500, true }, { "slow rehearsal", 20000, true }, { "mod switched off in between", 20000, false } };
 		for (auto &t : twice)
 		{

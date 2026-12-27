@@ -25,6 +25,14 @@ another point of the lens and shifts the view so that the focus plane stays stil
 share of the disc, so the average has the same disc as the live view (`src/MultiView.h`). The last 3 frames
 show the finished average, and only those go into the photo.
 
+`photo_camera` alone decides whether the camera moves. A still camera gives the photo the live view's blur.
+
+| Photo | Camera |
+|---|---|
+| Rendered once: AMD, NVIDIA without ray reconstruction | moves |
+| Rendered twice, the game keeps the second: NVIDIA with ray reconstruction | stands still in the second ([why](decisions/20261227-ray-reconstruction-camera.md)) |
+| "Real lens blur" off, photo shaders not ready, or focus unknown | stands still |
+
 **Exposure.** The game sets the exposure from the average (logarithmic) brightness of the picture after the blur. Large light discs cover
 dark areas, so the average goes up and the picture gets darker. The plugin draws the picture without blur into a small copy
 first, and the game's exposure pass measures that one (`src/Meter.h`).
