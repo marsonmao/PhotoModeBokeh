@@ -268,16 +268,17 @@ static ID3D12Resource *light_buffer(ID3D12Device *dev, UINT64 size, bool upload)
 	D3D12_RESOURCE_DESC d = {}; d.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; d.Width = size; d.Height = d.DepthOrArraySize = d.MipLevels = 1; d.SampleDesc.Count = 1; d.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR; if (!upload) d.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
 	ID3D12Resource *r = nullptr; dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, upload ? D3D12_RESOURCE_STATE_GENERIC_READ : D3D12_RESOURCE_STATE_COMMON, nullptr, __uuidof(ID3D12Resource), (void **)&r); return r;
 }
-static std::vector<std::pair<ID3D12Resource *, ULONGLONG>> g_lightOld;
+static std::mutex g_oldMx; static std::vector<std::pair<ID3D12Resource *, ULONGLONG>> g_old;
+static void retire(ID3D12Resource *&r) { if (r) { std::lock_guard<std::mutex> lk(g_oldMx); g_old.push_back({ r, GetTickCount64() }); r = nullptr; } }
+static void free_retired() { std::lock_guard<std::mutex> lk(g_oldMx); while (!g_old.empty() && GetTickCount64() - g_old.front().second > 2000) { g_old.front().first->Release(); g_old.erase(g_old.begin()); } }
 static void light_drop()
 {
-	const ULONGLONG now = GetTickCount64(); const bool wait = now - g_light.used.load() < 2000;
-	for (ID3D12Resource **r : { &g_light.pic, &g_light.sum, &g_light.grid }) { if (*r) { if (wait) g_lightOld.push_back({ *r, now }); else (*r)->Release(); } *r = nullptr; }
+	retire(g_light.pic); retire(g_light.sum); retire(g_light.grid);
 	g_light.picSize = g_light.sumSize = 0; g_light.gridCpu = nullptr;
 }
 static void light_idle()
 {
-	std::lock_guard<std::mutex> lk(g_lightMx); while (!g_lightOld.empty() && GetTickCount64() - g_lightOld.front().second > 2000) { g_lightOld.front().first->Release(); g_lightOld.erase(g_lightOld.begin()); }
+	std::lock_guard<std::mutex> lk(g_lightMx);
 	const ULONGLONG u = g_light.used.load(); if (!u || photo_running() || GetTickCount64() - u < 10000) return;
 	light_drop(); g_light.used = 0;
 }

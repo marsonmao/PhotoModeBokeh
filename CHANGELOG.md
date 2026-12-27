@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.4 (not released)
+- Fixed: with Highlight boost above 0, a photo could free graphics memory for the glow while the graphics card was still using it. The glow of a
+  photo is now also right from its first frame, not only after a second.
+
 ## 1.3.3
 - Fixed: a bright sign no longer leaves a patch of its colour on the shoulder of a blurred person in front of it.
 - The mod now builds its shaders after the game has finished preparing its own, so it no longer slows down that part of the start.

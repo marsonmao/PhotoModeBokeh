@@ -130,7 +130,7 @@ template <class C> static void bloom_build(ID3D12Device *dev, C compile)
 static void bloom_idle()
 {
 	std::lock_guard<std::mutex> lk(g_bloomMx); Bloom &b = g_bloom; const ULONGLONG u = b.used.load(); if (!u || GetTickCount64() - u < 10000) return;
-	for (ID3D12Resource **r : { &b.pic, &b.work }) { if (*r) (*r)->Release(); *r = nullptr; }
+	retire(b.pic); retire(b.work);
 	b.picSize = 0; b.used = 0; b.W = b.H = b.top = 0;
 }
 
@@ -178,8 +178,7 @@ static void bloom_take(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *whole
 	const UINT64 size = (UINT64)r.pitch * r.H; bool first = !b.work;
 	if (b.picSize != size || !b.work)
 	{
-		if (b.pic) { if (GetTickCount64() - b.used < 1000) return; b.pic->Release(); b.pic = nullptr; }
-		b.pic = light_buffer(g_device.load(), size, false); if (!b.work) b.work = light_buffer(g_device.load(), kBloomWork, false); b.picSize = size;
+		retire(b.pic); b.pic = light_buffer(g_device.load(), size, false); if (!b.work) b.work = light_buffer(g_device.load(), kBloomWork, false); b.picSize = size;
 		if (!b.pic || !b.work) { b.broken = true; return bloom_no("picture not read", "no memory"); }
 	}
 	b.used = GetTickCount64(); if (b.W != r.W || b.H != r.H) b.top = 0; b.W = r.W; b.H = r.H; b.reach = fminf(fmaxf(texels * 2 / r.W * 64 * 0.8f, 2), 6);
