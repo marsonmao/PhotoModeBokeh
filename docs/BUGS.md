@@ -36,6 +36,7 @@ exact files of a release. `unchecked`: never looked at in the game. `tests/relea
 | cyan-patch | A blurred person in front of a wall and a bright sign further away: a patch in the colour of the sign on the shoulder, live and in the photo (1.3.1: only live) | strands: sign above a wall; foreground: blurred object in front of a wall | near-head | fixed |
 | near-share | Photo with something at a slightly different distance beside a strongly blurred person in front: up to 15 % of the background shows through solid parts, with faint steps | | | open |
 | near-order | Ground, a wall or a fence that is a little blurred itself shines through a strongly blurred person in front of it: a dark hole between arm and body, a visible outline. Live worse than the photo | person: in front of slightly blurred ground | near-photo | fixed |
+| near-wash | Photo of a person close to the camera: a bright sign behind washes over the head, pale patches on the body | person: just below the blur limit, sign behind | near-photo | fixed |
 | sign-over-face | A bright sign right behind the head of a strongly blurred person shines over the face, much more in the photo than live. Seen in one view, upscaler off. Also in 1.3.1 | | | open |
 | rail-edge | Photo at Big discs and Night lights: a slightly blurred railing in front of a bright sign has a hard, jagged edge. Fine at Highlight boost 0; live and 1.3.1 not checked | | | open |
 | people | Other characters and male V: autofocus only tested offline | | | unchecked |
@@ -67,7 +68,7 @@ Closed without a cause: soft grey smears in the bangs of one photo (grey-smear),
 - **with-reshade:** ReShade as `dxgi.dll`: the game starts, log "working on the device beneath it", live view and photo as without ReShade.
 - **photo-vanilla:** the same place with the mod off: every preset differs clearly from it.
 - **close-up:** face at about 20 cm, autofocus on: eyes sharp in the photo. Log: "on an eye".
-- **near-photo:** focus 8 m, V at 1, 2 and 3 m, lights behind: photo like live, no petals, no signs through V. V sharp with a wall near the camera:
+- **near-photo:** focus 8 m, V at 1, 2 and 3 m, lights behind: discs as wide as live, no petals, the head clearer than live. V sharp with a wall near the camera:
   hair edge as without the wall.
 - **live-hair:** thin hair in front of a bright light, upscaler at its lowest quality and off, face and full body: not worse than vanilla or the last
   release.

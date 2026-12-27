@@ -71,7 +71,7 @@ int main(int argc, char **a)
 	auto look = [&](int q, float *o) { float n[2]; light_near(ls.data(), W, H, q % W, q / W, kReach * RL, n); ls[q].get(o, n[0], n[1]); };
 	int N = 0; for (int i = 3; i < argc; ++i) if (!strcmp(a[i], "@ref")) N = 800; std::vector<std::thread> th; const int from = g_hair ? 100 : 0; for (int t = 0; t < 6; ++t) th.emplace_back([&, t] { double hs = 0; for (int y = from + t; y < H - from; y += 6) for (int xx = 0; xx < W; ++xx) for (int j = 0; j < N; ++j)
 	{
-		const double l = sqrt((j + 0.5) / N), an = j * 2.399963229728653; const float sx = (float)(cos(an) * l * RL), sy = (float)(sin(an) * l * RL), cn = cz(ZN) + ZONEW, cb0 = cz(ZF), cf = cb0 > ZONEW ? (cb0 - ZONEW) / (1 - ZONEW) : 0; float q[3]; if (!j) hs = 0;
+		const double l = sqrt((j + 0.5) / N), an = j * 2.399963229728653; const float sx = (float)(cos(an) * l * RL), sy = (float)(sin(an) * l * RL), cn = fmaxf(cz(ZN) + ZONEW, -2 * maxR / RL), cb0 = cz(ZF), cf = cb0 > ZONEW ? (cb0 - ZONEW) / (1 - ZONEW) : 0; float q[3]; if (!j) hs = 0;
 		if (!g_hair && inside(xx - sx * cn, y - sy * cn)) front(xx - sx * cn, y - sy * cn, q); else back(xx - sx * cf, y - sy * cf, q);
 		const double hw = 1 + gain * fmax(fmin(0.2126 * q[0] + 0.7152 * q[1] + 0.0722 * q[2], 4) - 0.2, 0); hs += hw;
 		for (int c = 0; c < 3; ++c) ref[(y * W + xx) * 3 + c] += lc.fwd(q[c] > 1 ? 1 : lin_to_srgb(q[c])) / N, lin[(y * W + xx) * 3 + c] += q[c] * hw;

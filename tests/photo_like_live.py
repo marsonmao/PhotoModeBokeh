@@ -22,10 +22,9 @@ def disc(g): m = g > 0.25 * np.percentile(g, 99.5); return np.sqrt(m.sum() / np.
 a, b = R('fg_over_live_d')[..., 1], R('fg_over_d')[..., 1]; (la, fa), (lb, fb) = disc(a), disc(b)
 check(abs(lb / la - 1) < 0.05 and fb / lb < 1.12, f'photo, light on an object far over the blur limit: disc of {lb:.0f} px, live {la:.0f}, farthest point {fb / lb:.2f} of that')
 check(b.min() > a.min() - 3, f'same, behind the object: darkest {b.min():.0f}, live {a.min():.0f}')
-a, b = R('fg_over_live_l'), R('fg_over_l'); m = np.hypot(xx - 560, yy - 380) > 260; e = np.abs(b - a)[m]
-check(np.sqrt((e ** 2).mean()) < 12, f'same, lights behind the object: off by {np.sqrt((e ** 2).mean()):.1f} rms, mean {(b - a)[m].mean():+.1f}')
-a, b = (R(n)[395:425, 255:290].mean() for n in ('fg_below_live', 'fg_below'))
-check(abs(b - a) < 10, f'photo, object just below the blur limit: it hides the lights behind it as in the live view, {b:.0f}, live {a:.0f} (v1.3.1: 203)')
+for n, where in (('fg_below', 'below'), ('fg_far_over', 'far over')):
+    lens = np.fromfile(f'{D}/{n}.f32', np.float32).reshape(3, H, W, 3)[2] * 255; e = np.sqrt(((R(n) - lens)[100:540, 60:900] ** 2).mean())
+    check(e < 6, f'photo, object {where} the blur limit, lights behind it: off by {e:.1f} rms from a calculated lens (v1.3.3: 15 to 17)')
 a, b = (R(n)[360:440, 640:760].mean() for n in ('fg_wall_live', 'fg_wall'))
 check(abs(b - a) < 5, f'photo, blurred object in front of a wall, lights above the wall: no patch of the lights on the wall, {b:.0f}, live {a:.0f} (v1.3.2: 186)')
 def weave(n, x0, x1, y0, y1):

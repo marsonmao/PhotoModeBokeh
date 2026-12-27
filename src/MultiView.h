@@ -30,12 +30,7 @@ struct MvSettings
 static std::mutex g_mvMx;
 static MvSettings g_mv;
 static float g_photoOver = 0; static std::atomic<float> g_nearOver{ 0 }; static std::atomic<ULONGLONG> g_nearAt{ 0 };
-constexpr float kNearWider = 0.04f, kNearFrom = 0.2f, kNearTo = 0.8f, kNearMove = 0.15f;
-static float near_move(float over)
-{
-	const float x = fminf(fmaxf((over - kNearFrom) / (kNearTo - kNearFrom), 0), 1), m = 1 - (1 - kNearMove) * x * x * (3 - 2 * x);
-	return over > 1 ? fminf(m, kNearWider / (over - 1)) : m;
-}
+static float near_move(float over) { return 1 / fmaxf(over, 1); }
 static void photo_move(MvSettings &s, float over)
 {
 	float *p = s.look[1]; if (s.move == 1) { s.whole[0] = s.gap; s.whole[1] = p[LOOK_STRENGTH]; s.whole[2] = p[LOOK_MAX_RADIUS]; s.whole[3] = p[LOOK_HELD]; }

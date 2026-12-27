@@ -2,6 +2,7 @@
 
 ## 1.3.4 (not released)
 - Fixed: ground, walls or fences close behind a strongly blurred person no longer shine through, for example as a dark hole beside an arm.
+- Fixed: in photos, bright signs behind a person close to the camera no longer wash over the head, and pale patches on the body are gone.
 
 ## 1.3.3
 - Fixed: a bright sign no longer leaves a patch of its colour on the shoulder of a blurred person in front of it.

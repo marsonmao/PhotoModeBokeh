@@ -27,7 +27,7 @@ static float near_over(const uint32_t *is, const uint32_t *was)
 {
 	uint32_t all = 0, top = 0; for (UINT i = 0; i < kNearSlots; ++i) all += is[i] - was[i];
 	if (!all) return 0;
-	for (UINT i = kNearSlots; i-- > 1;) if ((top += is[i] - was[i]) > all * kNearShare) return (i + 0.5f) / 8;
+	for (UINT i = kNearSlots; i-- > 1;) if ((top += is[i] - was[i]) > all * kNearShare) return (i + 1) / 8.f;
 	return 0;
 }
 

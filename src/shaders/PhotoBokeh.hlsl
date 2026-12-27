@@ -107,9 +107,6 @@
 #ifndef GAP
 #define GAP 0.5
 #endif
-#ifndef UNSEEN
-#define UNSEEN 0.25
-#endif
 #ifndef MOVE
 #define MOVE 1.0
 #endif
@@ -170,11 +167,6 @@ static int    Blades = BLADES;
 static float  BladeRot = BLADE_ROT, Anamorphic = ANAMORPHIC, CatEye = CAT_EYE;
 static float  DiscEdge = DISC_EDGE, Fringe = FRINGE, LookEdge = LOOK_EDGE, Gap = GAP;
 static float  Move = MOVE;
-#if LENS_COC
-bool LikeLive() { return Move < 1.0; }
-#else
-bool LikeLive() { return true; }
-#endif
 static bool   FocusView = FOCUS_VIEW != 0;
 static float  Frame = 0.0;
 static float2 Squash = 1.0;
@@ -279,6 +271,7 @@ float RingAngle(uint j, uint i) { return TWO_PI * ((float)i + ((j & 1) ? 0.5 : 0
 #if CELLS
 static bool   s_cells = false;
 static float2 s_point = 0.0;
+static float  s_move = 1.0, s_gap = 1.0;
 #define LENS_ORDER(n) ((POINTS == 22 ? (n) * 3 + 5 : (n) * 7 + 6) % POINTS)
 float2 LensPointAt(uint n)
 {
@@ -296,6 +289,7 @@ void CellFrame()
     const uint n1 = (uint)(Frame + 0.5);
     s_cells = n1 >= 1 && n1 <= POINTS;
     s_point = LensPointAt(max(n1, 1) - 1);
+    s_move = Move; s_gap = Gap;
 }
 float2 CellPlace(float2 q, out float2 x)
 {
@@ -323,6 +317,16 @@ float CellProfile(float2 q, float2 uv, float tapR)
     return w;
 }
 #endif
+float CellReach(float a)
+{
+#if !CELLS
+    return 1.0;
+#else
+    const float k = clamp(a * Strength / MaxRadius, 1.0, 1.0 / s_move);
+    s_point *= s_move * k / Move; Move = s_move * k; Gap = 1.0 - (1.0 - s_gap) * k;
+    return Gap / s_gap;
+#endif
+}
 
 float DiscProfile(float2 q, float2 uv, float tapR)
 {
@@ -378,9 +382,9 @@ void GatherNearSpread(uint2 px)
     const float2 texel  = TEXEL;
     const float2 uv     = (float2(px) + 0.5) * texel;
     const float4 centre = g_colorCoc.Load(int3(px, 0));
-    const float  tileR  = min(g_tileCoc.SampleLevel(g_smp, uv, 0.0).x * Strength, MaxRadius);
+    const float  tile   = g_tileCoc.SampleLevel(g_smp, uv, 0.0).x, tileR = min(tile * Strength, MaxRadius);
 
-    float R = tileR;
+    float wide = tileR, nearest = tile, R = tileR * CellReach(tile);
     {
         uint ring = 1, slot = 0;
         [loop]
@@ -390,8 +394,8 @@ void GatherNearSpread(uint2 px)
             float s, c;
             sincos(RingAngle(ring, slot), s, c);
             if (++slot == 6 * ring) { slot = 0; ++ring; }
-            const float r = min(g_tileCoc.SampleLevel(g_smp, saturate(uv + float2(c, s) * dist * texel), 0.0).x * Strength, MaxRadius);
-            if (r + MaxRadius / 4.5 >= dist) R = max(R, r);
+            const float a = g_tileCoc.SampleLevel(g_smp, saturate(uv + float2(c, s) * dist * texel), 0.0).x, r = min(a * Strength, MaxRadius);
+            if (r + MaxRadius / 4.5 >= dist) { wide = max(wide, r); nearest = max(nearest, a); R = max(R, r * CellReach(a)); }
         }
     }
     [branch]
@@ -421,11 +425,12 @@ void GatherNearSpread(uint2 px)
             const float  dist = r01 * R;
             const float2 suv  = saturate(uv + float2(c, s) * Squash * (dist * ShapeScale(ang)) * texel);
             const float4 tap  = g_colorCoc.Load(int3(min(int2(suv * layerSize), int2(layerSize) - 1), 0));
-            const float  tapR = RadiusOf(tap.a, R);
+            const float  most = RadiusOf(tap.a, wide);
     #if CELLS
-            mean += DiscProfile(float2(c, s) * r01, uv, R);
+            const float own = CellReach(nearest); mean += DiscProfile(float2(c, s) * r01, uv, wide * own) * own * own;
     #endif
-            const float  w    = saturate(tapR - dist + 1.0) * OwnMask(tap.a) * ShareOf(tap.a) * min(R * R / ((float)37 * tapR * tapR), 1.0)
+            const float  tapR = most * CellReach(tap.a);
+            const float  w    = saturate(tapR - dist + 1.0) * OwnMask(tap.a) * ShareOf(tap.a) * min(R * R / ((float)37 * most * most), 1.0)
                               * DiscProfile(float2(c, s) * (dist / tapR), uv, tapR);
             const float  hw   = w * (1.0 + HlGain * max(Luma(tap.rgb) - HlFrom, 0.0));
             fg += tap.rgb * FringeTint2(float2(c, s) * (dist / tapR)) * hw; fw += hw; cov += w; if (IsBehind(tap.a)) behind += w;
@@ -445,16 +450,17 @@ void GatherNearSpread(uint2 px)
             const float  dist = r01 * R;
             const float2 suv  = saturate(uv + float2(c, s) * Squash * (dist * ShapeScale(ang)) * texel);
             const float4 tap  = g_colorCoc.Load(int3(min(int2(suv * layerSize), int2(layerSize) - 1), 0));
-            const float  tapR = RadiusOf(tap.a, R);
+            const float  most = RadiusOf(tap.a, wide);
     #if CELLS
-            mean += DiscProfile(float2(c, s) * r01, uv, R);
+            const float own = CellReach(nearest); mean += DiscProfile(float2(c, s) * r01, uv, wide * own) * own * own;
     #endif
-            const float  w    = saturate(tapR - dist + 1.0) * OwnMask(tap.a) * ShareOf(tap.a) * min(R * R / ((float)RING_TAPS * tapR * tapR), 1.0)
+            const float  tapR = most * CellReach(tap.a);
+            const float  w    = saturate(tapR - dist + 1.0) * OwnMask(tap.a) * ShareOf(tap.a) * min(R * R / ((float)RING_TAPS * most * most), 1.0)
                               * DiscProfile(float2(c, s) * (dist / tapR), uv, tapR);
             const float  hw   = w * (1.0 + HlGain * max(Luma(tap.rgb) - HlFrom, 0.0));
             const float3 lit  = tap.rgb * FringeTint2(float2(c, s) * (dist / tapR)) * hw;
             fg += lit; fw += hw; cov += w; if (IsBehind(tap.a)) behind += w;
-            const float  back = (1.0 - tapR / R) * (1.0 - tapR / R);
+            const float  back = (1.0 - most / wide) * (1.0 - most / wide);
             hidden += float4(lit, hw) * back; hiddenCov += w * back;
             const float  b    = g_tileCoc.SampleLevel(g_smp, suv, 0.0).x > 0.0 ? 0.0 : 1.0 - 0.8 * r01;
             bg += tap.rgb * b; bw += b;
@@ -508,7 +514,7 @@ void Gather(uint2 px)
         uint ring = 1, slot = 0;
         float first = -1.0;
         const float reach = nearR + 3.0;
-        const float wider = HAIR ? 1.2 * nearR / reach : 0.0;
+        const float wider = 1.2 * nearR / reach;
         [loop]
         for (uint i = 1; i < 127; ++i)
         {
@@ -519,9 +525,9 @@ void Gather(uint2 px)
             [branch] if (Shares > 0.5 && first >= 0.0 && r01 > first + 0.34) break;
             const float2 suv = saturate(uv + float2(c, s) * (r01 * reach) * texel);
             const float over = g_tileCoc.SampleLevel(g_smp, suv, 0.0).x;
-            if (LikeLive() ? over * Strength > 0.5 * nearR : over > 0.0) continue;
+            if (over * Strength > 0.5 * nearR) continue;
             const float4 tap = g_colorCoc.Load(int3(min(int2(suv * ls), int2(ls) - 1), 0));
-            if (tap.a < 0.0 && !(LikeLive() && over > 0.0)) continue;
+            if (tap.a < 0.0 && over <= 0.0) continue;
             if (first < 0.0) first = r01;
             const float  w   = exp2(-BEHIND_NEAR * (r01 - first));
             if (tap.a > 0.0) { const float f = w / (1.0 + tap.a * Strength); fCol += tap.rgb * f; fCoc += tap.a * f; fW += f; fAll += w; }
@@ -537,11 +543,11 @@ void Gather(uint2 px)
     if (!(tile > 0.0))
     {
 #if SMOOTH_BEHIND && FIELD
-        if (LikeLive() && hidden <= 0.0 && nearR > 0.5 && centre.a < 0.0) { g_outReal[px] = float4(centre.rgb, 0.0); PutKnown(px, ONLY_BEHIND, true); return; }
+        if (hidden <= 0.0 && nearR > 0.5 && centre.a < 0.0) { g_outReal[px] = float4(centre.rgb, 0.0); PutKnown(px, ONLY_BEHIND, true); return; }
 #endif
 #if SPREAD && FIELD
 #if SMOOTH_BEHIND
-        if (bW > 0.0) { g_outReal[px] = float4(bCol / bW, 0.0); PutKnown(px, LikeLive() ? ONLY_BEHIND : 0.0); return; }
+        if (bW > 0.0) { g_outReal[px] = float4(bCol / bW, 0.0); PutKnown(px, ONLY_BEHIND); return; }
 #else
         if (bW > 0.0) { g_outReal[px] = float4(bCol / bW, 0.0); PutImag(px, 0.0); return; }
 #endif
@@ -671,8 +677,8 @@ void Gather(uint2 px)
 #endif
 #if SOLID_DISC
 #if SMOOTH_BEHIND && FIELD
-    if (LikeLive() && hidden > 0.0 && wsum < BEHIND_FEW * (float)RING_TAPS) wsum = (wsum / (BEHIND_FEW * (float)RING_TAPS) - 1.0) * (float)RING_TAPS / BEHIND_UNIT;
-    const bool lone = LikeLive() && centre.a < 0.0 && hidden <= 0.0 && wsum <= 1e-3;
+    if (hidden > 0.0 && wsum < BEHIND_FEW * (float)RING_TAPS) wsum = (wsum / (BEHIND_FEW * (float)RING_TAPS) - 1.0) * (float)RING_TAPS / BEHIND_UNIT;
+    const bool lone = centre.a < 0.0 && hidden <= 0.0 && wsum <= 1e-3;
     if (lone) wsum = ONLY_BEHIND * (float)RING_TAPS;
 #else
     const bool lone = false;
@@ -913,7 +919,7 @@ float2 NearFar(float z)
     const float farC = lerp(lens, (z - f0) * GAME_FAR_SLOPE, saturate(F - 1.0));
     nf = float2((n0 - z) * GAME_NEAR_SLOPE, farC);
     }
-    return clamp(nf, 0.0, float2(OWN_LENS ? max(MAX_COC, MaxRadius / max(Strength * COC_TEXELS, 1e-3)) : MAX_COC, MAX_COC));
+    return clamp(nf, 0.0, float2(OWN_LENS ? max(MAX_COC, MaxRadius / max(Strength * COC_TEXELS * Move, 1e-3)) : MAX_COC, MAX_COC));
 }
 float4 NearC4(float4 z) { return float4(NearFar(z.x).x, NearFar(z.y).x, NearFar(z.z).x, NearFar(z.w).x) * COC_TEXELS; }
 float4 FarC4(float4 z)  { return float4(NearFar(z.x).y, NearFar(z.y).y, NearFar(z.z).y, NearFar(z.w).y) * COC_TEXELS; }
@@ -1043,7 +1049,7 @@ float4 BlurD(float4 d)
 {
     [branch] if (!OWN_LENS) return Blur4(ViewZ(d));
     const float4 c = 1.0 - LENS_FOCUS * clamp((d * g12[26].x + g12[26].y) * g12[25].x + g12[25].y, 1e-7, 50.0);
-    const float  top = max(MAX_COC, MaxRadius / max(Strength * COC_TEXELS, 1e-3));
+    const float  top = max(MAX_COC, MaxRadius / max(Strength * COC_TEXELS * Move, 1e-3));
     return (clamp((c - ZONE) / (1.0 - ZONE) * LENS_BLUR, 0.0, MAX_COC) - clamp((-c - ZONE) * LENS_BLUR, 0.0, top)) * (COC_TEXELS * Strength);
 }
 float2 WideBlur(Texture2D<float> depth, float2 uv, float reach)
@@ -1684,7 +1690,7 @@ float4 main_composite(CompVSOut i) : SV_Target
 #elif PART == 3
     return float4(fg.rgb, 1.0);
 #else
-    return float4(m.x * big, fg.a, max(farA.a, UNSEEN * saturate(4.0 - 4.0 * Move)), 1.0);
+    return float4(m.x * big, fg.a, farA.a, 1.0);
 #endif
 #endif
     float3 o = lerp(scene, farL, m.x);

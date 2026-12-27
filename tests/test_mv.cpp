@@ -82,7 +82,7 @@ int main(int argc, char **argv)
 		CHECK(stub_check(v.data()) == 1 && !memcmp(pos, home, 12), "normal frame: untouched, registers kept");
 		const float R = lens_radius(g_mv, g_dofInfo, 15); printf("      lens radius %.4f m (hand-tuned in the game test: 0.0335)\n", R);
 		CHECK(fabsf(R - 0.0292f) < 0.001f, "lens radius");
-		{ float jump = 0, wide = 0; bool falls = true; for (float o = 0; o < 8; o += 0.01f) { const float m = near_move(o), n = near_move(o + 0.01f); jump = fmaxf(jump, m - n); falls &= n <= m + 1e-6f; if (o > 1) wide = fmaxf(wide, m * (o - 1)); } CHECK(near_move(0.2f) == 1 && falls && jump < 0.03f && wide < 0.041f, "near things slow the camera down without a jump: at most %.3f a step, photo at most %.0f %% wider than live", jump, wide * 100); }
+		{ float jump = 0, off = 0; for (float o = 0; o < 8; o += 0.01f) jump = fmaxf(jump, fabsf(near_move(o) - near_move(o + 0.01f))), off = fmaxf(off, fabsf(near_move(o) * o - fminf(o, 1))); CHECK(near_move(1) == 1 && jump < 0.0101f && off < 1e-6f, "the camera moves the nearest thing as far as the live blur reaches, no jump at the limit: at most %.3f a step, off by %.6f", jump, off); }
 		double worst = 0, farPx = 0, sx = 0, sy = 0; bool regs = true;
 		for (int i = 0; i < 33; ++i)
 		{
@@ -106,7 +106,7 @@ int main(int argc, char **argv)
 		F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); CHECK(!memcmp(pos, home, 12), "camera restored again");
 		for (const bool during : { false, true })
 		{
-			const uint64_t stamp = g_readStamp; const MvSettings keep = g_mv; g_mv.gap = 0.5f; g_readStamp = file_stamp(g_settingsPath); g_workerOn = g_canPhoto = true; g_photoSet = false; g_nearOver = 0.81f; g_nearAt = g_dofAt = GetTickCount64(); g_runAt = 0;
+			const uint64_t stamp = g_readStamp; const MvSettings keep = g_mv; g_mv.gap = 0.5f; g_readStamp = file_stamp(g_settingsPath); g_workerOn = g_canPhoto = true; g_photoSet = false; g_nearOver = 8; g_nearAt = g_dofAt = GetTickCount64(); g_runAt = 0;
 			std::thread slow([&] { Sleep(3300); if (during) { std::lock_guard<std::mutex> lk(g_mvMx); g_nearAt = g_dofAt = GetTickCount64(); } g_photoSet = true; }); F(kOffJitter)[0] = F(kOffJitter)[1] = 0; stub_check(v.data()); slow.join();
 			CHECK(photo_running() && g_mv.move < 0.2f, "something near is remembered when a photo waits 3.3 s for its shaders%s: camera moves %.0f %%", during ? ", measured again meanwhile" : "", g_mv.move * 100);
 			F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); g_workerOn = g_canPhoto = false; g_readStamp = stamp; g_nearAt = 0; g_nearOver = 0; g_mv = keep;
@@ -144,7 +144,7 @@ int main(int argc, char **argv)
 		for (auto &t : twice)
 		{
 			auto sample = [&](int n) { F(kOffJitter)[0] = -0.2f * (n % 5); F(kOffJitter)[1] = 0.2f * (n / 5); stub_check(v.data()); return hypotf((pos[0] - home[0]) / 131072.f, (pos[2] - home[2]) / 131072.f); };
-			g_mv.on = true; memcpy(pos, home, 12); F(kOffShift)[0] = F(kOffShift)[1] = 0; F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); g_nearOver = 0.81f; g_nearAt = g_dofAt = GetTickCount64();
+			g_mv.on = true; memcpy(pos, home, 12); F(kOffShift)[0] = F(kOffShift)[1] = 0; F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); g_nearOver = 8; g_nearAt = g_dofAt = GetTickCount64();
 			for (int i = 0; i < 33; ++i) sample(i < 8 ? 0 : i - 8);
 			const bool gaveUp = !g_lit; const float slowed = g_mv.move; { g_nearAt -= t.took; g_dofAt -= t.took; g_runAt -= 100; } g_mv.on = t.still; g_lightFrames = 0;
 			int moved = 0; for (int n = 0; n < 25; ++n) { moved += sample(n) > 0.001f; g_lightFrames = n + 1; }
@@ -223,7 +223,7 @@ int main(int argc, char **argv)
 		for (float gap : { 0.f, 0.35f, 0.5f, 0.8f, 1.f }) for (int blades : { 0, 6 })
 		{
 			MvSettings a; a.gap = gap; a.blades = blades; a.hdr = true; for (int i = 0; i < LOOK_SIZE; ++i) a.look[1][i] = 0.37f * (i + 1); a.look[1][LOOK_GAP] = gap; a.look[1][LOOK_HELD] = 0; MvSettings b = a;
-			for (float over : { 0.f, 0.1f, 0.2f }) { photo_move(b, over); other += b.gap != a.gap || b.move != 1 || memcmp(b.look[1], a.look[1], sizeof a.look[1]); for (int n = 0; n < kLens; ++n) { const LensPoint x = lens_point(a, n), y = lens_point(b, n); other += memcmp(&x, &y, sizeof x) != 0; } }
+			for (float over : { 0.f, 0.5f, 1.f }) { photo_move(b, over); other += b.gap != a.gap || b.move != 1 || memcmp(b.look[1], a.look[1], sizeof a.look[1]); for (int n = 0; n < kLens; ++n) { const LensPoint x = lens_point(a, n), y = lens_point(b, n); other += memcmp(&x, &y, sizeof x) != 0; } }
 			photo_move(b, 3); photo_move(b, 0); back &= b.gap == a.gap && b.move == 1 && !memcmp(b.look[1], a.look[1], sizeof a.look[1]);
 		}
 		for (float over = 0; over < 6; over += 0.05f) { const float m = near_move(over); slower &= m <= last && m > 0; last = m; }
