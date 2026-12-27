@@ -117,8 +117,8 @@ int main(int argc, char **argv)
 	{ const Haze clean = haze(got); g_bloom.keep = 0.5f; frame(1); const Haze half = haze(got); g_bloom.keep = 1; frame(1); const Haze full = haze(got); double a = 0, b = 0, c2 = 0; for (int i = 0; i < 4; ++i) for (int c = 0; c < 3; ++c) a += clean.c[i][c], b += half.c[i][c], c2 += full.c[i][c]; test(fabs((b - a) / (c2 - a) - 0.5) < 0.02, "a photo gets the same share as the live view"); g_bloom.keep = 0; }
 	for (const int wait : { 0, 1100 })
 	{
-		ID3D12Resource *old = g_bloom.pic; old->AddRef(); frame(1); const std::vector<float> good = got; g_bloom.picSize = 1; g_bloom.used = GetTickCount64() - wait; frame(1); old->AddRef();
-		test(g_bloom.pic != old && got == good, "another picture size: the glow is right from the first frame"); test(old->Release() == 2, "the old buffer lives on until the graphics card is done with it"); old->Release();
+		ID3D12Resource *old = g_bloom.pic; const ULONG held = old->AddRef(); frame(1); const std::vector<float> good = got; g_bloom.picSize = 1; g_bloom.used = GetTickCount64() - wait; frame(1); old->AddRef();
+		test(g_bloom.pic != old && got == good, "another picture size: the glow is right from the first frame"); test(old->Release() == held, "the old buffer lives on until the graphics card is done with it"); old->Release();
 	}
 	if (iq) { int e = 0; for (UINT64 i = 0; i < iq->GetNumStoredMessages(); ++i) { SIZE_T n = 0; iq->GetMessage(i, nullptr, &n); std::vector<char> b(n); auto *m = (D3D12_MESSAGE *)b.data(); iq->GetMessage(i, m, &n); if (m->Severity <= D3D12_MESSAGE_SEVERITY_ERROR && e++ < 8) puts(m->pDescription); } test(!e, "no Direct3D errors"); }
 	puts(bad ? "FAILED" : "ALL PASS"); fflush(stdout); TerminateProcess(GetCurrentProcess(), bad ? 1 : 0);
