@@ -1,4 +1,5 @@
 #include "../src/PhotoBokeh.cpp"
+#include "guard.h"
 #include <dxgi1_4.h>
 static const int W = 333, H = 77;
 static const char *kHlsl = R"(
@@ -48,7 +49,7 @@ int main()
 	ID3D12CommandQueue *q = nullptr; D3D12_COMMAND_QUEUE_DESC qd = {}; d->CreateCommandQueue(&qd, __uuidof(ID3D12CommandQueue), (void **)&q); ID3D12CommandAllocator *al = nullptr; d->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, __uuidof(ID3D12CommandAllocator), (void **)&al);
 	ID3D12GraphicsCommandList *cl = nullptr; d->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, al, nullptr, __uuidof(ID3D12GraphicsCommandList), (void **)&cl); cl->Close(); ID3D12Fence *fe = nullptr; d->CreateFence(0, D3D12_FENCE_FLAG_NONE, __uuidof(ID3D12Fence), (void **)&fe); UINT64 fv = 0;
 	auto run = [&] { cl->Close(); ID3D12CommandList *l = cl; q->ExecuteCommandLists(1, &l); q->Signal(fe, ++fv); while (fe->GetCompletedValue() < fv) Sleep(0); al->Reset(); cl->Reset(al, nullptr); };
-	g_device = d; if (!light_build(d, comp)) return 1; int bad = 0; ID3D12Resource *cnt = light_buffer(d, 256, false);
+	g_device = d; guard::install(d); if (!light_build(d, comp)) return 1; int bad = 0; ID3D12Resource *cnt = light_buffer(d, 256, false);
 	g_photoAt = GetTickCount64(); cl->Reset(al, nullptr);
 	D3D12_HEAP_PROPERTIES rb = {}; rb.Type = D3D12_HEAP_TYPE_READBACK; D3D12_RESOURCE_DESC bd = cnt->GetDesc(); bd.Flags = D3D12_RESOURCE_FLAG_NONE; bd.Width = 4096 * H; ID3D12Resource *back = nullptr; d->CreateCommittedResource(&rb, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, __uuidof(ID3D12Resource), (void **)&back);
 	uint32_t expect = 0;
@@ -102,5 +103,5 @@ int main()
 		g_lit = true; o_AccFinish = [](Acc *, void *, void *, void *) { return true; }; g_photoAspect = 16 / 9.f; for (int n = 0; n < 25; ++n) { for (size_t i = 0; i < pic.size(); ++i) pic[i] = (uint8_t)(n < kLens ? i * 7 + n * 31 : i % 200 + (n == 23 ? 50 : n == 22 ? 1 : 0)); h_AccAdd(&A, h); } h_AccFinish(&A, 0, 0, 0);
 		double w = 0; for (size_t i = 0; i < pic.size(); ++i) w = fmax(w, fabs(acc[i] / 25 * 255 - i % 200 - 1)); const bool ok = w < 0.01; printf("%s  the photo is the middle value of the last three pictures: off by %.3f\n", ok ? "ok  " : "FAIL", w); bad += !ok;
 	}
-	puts(bad ? "FAILED" : "ALL PASS"); fflush(stdout); TerminateProcess(GetCurrentProcess(), bad != 0);
+	bad += !guard::report(); puts(bad ? "FAILED" : "ALL PASS"); fflush(stdout); TerminateProcess(GetCurrentProcess(), bad != 0);
 }

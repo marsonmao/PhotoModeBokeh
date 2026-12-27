@@ -1,4 +1,5 @@
 #include "../src/PhotoBokeh.cpp"
+#include "guard.h"
 #include <dxgi1_4.h>
 #include <algorithm>
 static void must(HRESULT hr, const char *what) { if (FAILED(hr)) { printf("%s: %08lx\n", what, (unsigned long)hr); exit(1); } }
@@ -9,7 +10,7 @@ int main(int argc, char **argv)
 	HMODULE dd = GetModuleHandleA("d3d12.dll"), dx = LoadLibraryA("dxgi.dll"); g_compile = (PFN_Compile)GetProcAddress(LoadLibraryA("d3dcompiler_47.dll"), "D3DCompile");
 	ID3D12Debug *dbg = nullptr; if (!gpu) { if (SUCCEEDED(((PFN_D3D12_GET_DEBUG_INTERFACE)GetProcAddress(dd, "D3D12GetDebugInterface"))(__uuidof(ID3D12Debug), (void **)&dbg)) && dbg) dbg->EnableDebugLayer(); else puts("(no debug layer)"); }
 	IDXGIFactory4 *f = nullptr; ((HRESULT(WINAPI *)(REFIID, void **))GetProcAddress(dx, "CreateDXGIFactory1"))(__uuidof(IDXGIFactory4), (void **)&f); IDXGIAdapter *ad = nullptr; if (card) f->EnumAdapters(0, &ad); else f->EnumWarpAdapter(__uuidof(IDXGIAdapter), (void **)&ad);
-	ID3D12Device *d = nullptr; must(((PFN_D3D12_CREATE_DEVICE)GetProcAddress(dd, "D3D12CreateDevice"))(ad, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), (void **)&d), "device"); g_device = d;
+	ID3D12Device *d = nullptr; must(((PFN_D3D12_CREATE_DEVICE)GetProcAddress(dd, "D3D12CreateDevice"))(ad, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), (void **)&d), "device"); g_device = d; guard::install(d);
 	ID3D12InfoQueue *iq = nullptr; d->QueryInterface(__uuidof(ID3D12InfoQueue), (void **)&iq);
 	D3D12_DESCRIPTOR_RANGE r[3] = { { D3D12_DESCRIPTOR_RANGE_TYPE_CBV, 1, 6, 0, 0 }, { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 0, 0, 1 }, { D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 3, 0, 0, 4 } }; D3D12_ROOT_PARAMETER p[2] = {};
 	p[0].DescriptorTable = { 3, r }; p[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV; p[1].Descriptor.ShaderRegister = 12; D3D12_STATIC_SAMPLER_DESC ss[3] = {};
@@ -88,5 +89,5 @@ int main(int argc, char **argv)
 	{ Set s = make(384, 256, 2); frame(s, &m); const Look l = say("back", look(s, m)); test(l.packed == 1 && l.noise > 0.8 * one.noise, "back with an upscaler it starts again"); }
 	{ ID3D12RootSignature *odd = signature(false); ID3D12PipelineState *o0 = pipeline(0, PREP, odd); auto *was = g_slots[4].orig.load(); g_slots[4].orig = o0; ID3D12PipelineState *keep = orig[0]; orig[0] = o0; g_slots[4].rootSig = odd; g_slots[4].twin[0] = pipeline(0, PREP, odd); frame(s, &m); frame(s, &m); test(g_past.broken && look(s, m).packed == 0, "an unknown root signature: every frame alone"); orig[0] = keep; g_slots[4].orig = was; }
 	if (iq) { int e = 0; for (UINT64 i = 0; i < iq->GetNumStoredMessages(); ++i) { SIZE_T n = 0; iq->GetMessage(i, nullptr, &n); std::vector<char> b(n); auto *g = (D3D12_MESSAGE *)b.data(); iq->GetMessage(i, g, &n); if (g->Severity <= D3D12_MESSAGE_SEVERITY_ERROR && e++ < 8) puts(g->pDescription); } test(!e, "no Direct3D errors"); }
-	puts(bad ? "FAILED" : "ALL PASS"); fflush(stdout); TerminateProcess(GetCurrentProcess(), bad ? 1 : 0);
+	bad += !guard::report(); puts(bad ? "FAILED" : "ALL PASS"); fflush(stdout); TerminateProcess(GetCurrentProcess(), bad ? 1 : 0);
 }

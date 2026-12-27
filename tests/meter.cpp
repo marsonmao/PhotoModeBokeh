@@ -1,4 +1,5 @@
 #include "../src/PhotoBokeh.cpp"
+#include "guard.h"
 #include <dxgi1_4.h>
 static const int W = 1920, H = 1080;
 static const char *kHlsl = R"(
@@ -28,7 +29,7 @@ int main(int argc, char **argv)
 	HMODULE dd = GetModuleHandleA("d3d12.dll"), dx = LoadLibraryA("dxgi.dll"); auto comp = (PFN_Compile)GetProcAddress(LoadLibraryA("d3dcompiler_47.dll"), "D3DCompile");
 	ID3D12Debug *dbg = nullptr; if (SUCCEEDED(((PFN_D3D12_GET_DEBUG_INTERFACE)GetProcAddress(dd, "D3D12GetDebugInterface"))(__uuidof(ID3D12Debug), (void **)&dbg)) && dbg) dbg->EnableDebugLayer(); else puts("(no debug layer)");
 	IDXGIFactory4 *f = nullptr; ((HRESULT(WINAPI *)(REFIID, void **))GetProcAddress(dx, "CreateDXGIFactory1"))(__uuidof(IDXGIFactory4), (void **)&f); IDXGIAdapter *ad = nullptr; f->EnumWarpAdapter(__uuidof(IDXGIAdapter), (void **)&ad);
-	ID3D12Device *d = nullptr; must(((PFN_D3D12_CREATE_DEVICE)GetProcAddress(dd, "D3D12CreateDevice"))(ad, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), (void **)&d), "device"); g_device = d;
+	ID3D12Device *d = nullptr; must(((PFN_D3D12_CREATE_DEVICE)GetProcAddress(dd, "D3D12CreateDevice"))(ad, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), (void **)&d), "device"); g_device = d; guard::install(d);
 	ID3D12InfoQueue *iq = nullptr; d->QueryInterface(__uuidof(ID3D12InfoQueue), (void **)&iq);
 	auto code = [&](const char *entry, const char *prof, const char *pic) { const D3D_SHADER_MACRO m[] = { { pic ? "PICTURE" : "X", pic ? pic : "1" }, { nullptr, nullptr } }; ID3DBlob *c = nullptr, *e = nullptr; if (FAILED(comp(kHlsl, strlen(kHlsl), "t", m, nullptr, entry, prof, 0, 0, &c, &e))) { puts((char *)e->GetBufferPointer()); exit(1); } return std::vector<uint8_t>((uint8_t *)c->GetBufferPointer(), (uint8_t *)c->GetBufferPointer() + c->GetBufferSize()); };
 	D3D12_DESCRIPTOR_RANGE r[2] = { { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 4, 0, 0, 0 }, { D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, 0 } }; D3D12_ROOT_PARAMETER p[4] = {};
@@ -87,5 +88,5 @@ int main(int argc, char **argv)
 	test(blurred - vanilla > 0.5, "the test picture shows the defect"); test(fabs(fixed - vanilla) < 0.03, "ours measures the sharp picture"); test(z2 == z0 && z0 > 0, "the game's mask is kept");
 	test(fabs(stale - blurred) < 1e-6 && fabs(off - blurred) < 1e-6, "without a sharp picture, or switched off: the game's pass"); test(fabs(again - blurred) < 1e-6 && z5 == z1, "the game's root arguments are back");
 	if (iq) { int e = 0; for (UINT64 i = 0; i < iq->GetNumStoredMessages(); ++i) { SIZE_T n = 0; iq->GetMessage(i, nullptr, &n); std::vector<char> b(n); auto *m = (D3D12_MESSAGE *)b.data(); iq->GetMessage(i, m, &n); if (m->Severity <= D3D12_MESSAGE_SEVERITY_ERROR && e++ < 8) puts(m->pDescription); } test(!e, "no Direct3D errors"); }
-	(void)worst; puts(bad ? "FAILED" : "ALL PASS"); fflush(stdout); TerminateProcess(GetCurrentProcess(), bad ? 1 : 0);
+	(void)worst; bad += !guard::report(); puts(bad ? "FAILED" : "ALL PASS"); fflush(stdout); TerminateProcess(GetCurrentProcess(), bad ? 1 : 0);
 }

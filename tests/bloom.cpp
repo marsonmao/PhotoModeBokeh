@@ -1,4 +1,5 @@
 #include "../src/PhotoBokeh.cpp"
+#include "guard.h"
 #include <dxgi1_4.h>
 static int W = 1920, H = 1080, BW = 960, BH = 540, K = 1;
 static const char *kHlsl = R"(
@@ -28,7 +29,7 @@ int main(int argc, char **argv)
 	HMODULE dd = GetModuleHandleA("d3d12.dll"), dx = LoadLibraryA("dxgi.dll"); auto comp = (PFN_Compile)GetProcAddress(LoadLibraryA("d3dcompiler_47.dll"), "D3DCompile");
 	ID3D12Debug *dbg = nullptr; if (SUCCEEDED(((PFN_D3D12_GET_DEBUG_INTERFACE)GetProcAddress(dd, "D3D12GetDebugInterface"))(__uuidof(ID3D12Debug), (void **)&dbg)) && dbg) dbg->EnableDebugLayer(); else puts("(no debug layer)");
 	IDXGIFactory4 *f = nullptr; ((HRESULT(WINAPI *)(REFIID, void **))GetProcAddress(dx, "CreateDXGIFactory1"))(__uuidof(IDXGIFactory4), (void **)&f); IDXGIAdapter *ad = nullptr; f->EnumWarpAdapter(__uuidof(IDXGIAdapter), (void **)&ad);
-	ID3D12Device *d = nullptr; must(((PFN_D3D12_CREATE_DEVICE)GetProcAddress(dd, "D3D12CreateDevice"))(ad, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), (void **)&d), "device"); g_device = d;
+	ID3D12Device *d = nullptr; must(((PFN_D3D12_CREATE_DEVICE)GetProcAddress(dd, "D3D12CreateDevice"))(ad, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), (void **)&d), "device"); g_device = d; guard::install(d);
 	ID3D12InfoQueue *iq = nullptr; d->QueryInterface(__uuidof(ID3D12InfoQueue), (void **)&iq);
 	auto code = [&](const char *entry, const char *prof, const char *pic) { const D3D_SHADER_MACRO m[] = { { pic ? "PICTURE" : "X", pic ? pic : "1" }, { nullptr, nullptr } }; ID3DBlob *c = nullptr, *e = nullptr; if (FAILED(comp(kHlsl, strlen(kHlsl), "t", m, nullptr, entry, prof, 0, 0, &c, &e))) { puts((char *)e->GetBufferPointer()); exit(1); } return std::vector<uint8_t>((uint8_t *)c->GetBufferPointer(), (uint8_t *)c->GetBufferPointer() + c->GetBufferSize()); };
 	static char hash[2][13]; auto name = [&](const std::vector<uint8_t> &c, int k) { for (int i = 0; i < 6; ++i) snprintf(hash[k] + 2 * i, 3, "%02x", c[4 + i]); return hash[k]; };
@@ -116,5 +117,5 @@ int main(int argc, char **argv)
 	double lo3, hi3; span(haze(got), game, lo3, hi3); printf("photo, a spark in the last frame: %.2f to %.2f\n", lo3, hi3); test(hi3 < 1.1 && lo3 > 0.8, "a photo uses the average of its frames");
 	{ const Haze clean = haze(got); g_bloom.keep = 0.5f; frame(1); const Haze half = haze(got); g_bloom.keep = 1; frame(1); const Haze full = haze(got); double a = 0, b = 0, c2 = 0; for (int i = 0; i < 4; ++i) for (int c = 0; c < 3; ++c) a += clean.c[i][c], b += half.c[i][c], c2 += full.c[i][c]; test(fabs((b - a) / (c2 - a) - 0.5) < 0.02, "a photo gets the same share as the live view"); g_bloom.keep = 0; }
 	if (iq) { int e = 0; for (UINT64 i = 0; i < iq->GetNumStoredMessages(); ++i) { SIZE_T n = 0; iq->GetMessage(i, nullptr, &n); std::vector<char> b(n); auto *m = (D3D12_MESSAGE *)b.data(); iq->GetMessage(i, m, &n); if (m->Severity <= D3D12_MESSAGE_SEVERITY_ERROR && e++ < 8) puts(m->pDescription); } test(!e, "no Direct3D errors"); }
-	puts(bad ? "FAILED" : "ALL PASS"); fflush(stdout); TerminateProcess(GetCurrentProcess(), bad ? 1 : 0);
+	bad += !guard::report(); puts(bad ? "FAILED" : "ALL PASS"); fflush(stdout); TerminateProcess(GetCurrentProcess(), bad ? 1 : 0);
 }

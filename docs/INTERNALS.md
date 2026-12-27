@@ -102,3 +102,5 @@ For tests, added by hand to `settings.json`:
 | `log_frame_time` | 1 = log the mean frame time |
 
 `METER_SHADER` in `local.env` can point to the game's own exposure shader, then `tests/meter.sh` checks against that one too.
+
+`tests/guard.h` checks the Direct3D calls of the `bloom`, `light`, `meter` and `history` tests: states, barriers, copies, ends of buffers.
