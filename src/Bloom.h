@@ -1,6 +1,5 @@
 #pragma once
 
-static const char *kBloomHash = "e06807a9ae99";
 static const char *kBloomShader = R"(
 cbuffer C : register(b0) { uint W, H, Pitch, Fmt, Mode; float Fresh, Reach, Cap, From, Keep; };
 RWByteAddressBuffer pic : register(u0);

@@ -26,6 +26,7 @@ exact files of a release. `unchecked`: never looked at in the game. `tests/relea
 | mixed-shaders | After a change of Quality, Clean edges or Solid discs the live view mixes old hair passes with new ones (never released) | wait: the old hair passes are off until the new ones fit | quality-photo | fixed |
 | near-after-wait | A photo that waits over 3 s for its shaders, or is rendered twice, has the patterned discs again (never released) | run: something near is remembered when a photo waits | near-after-wait | fixed |
 | near-head | Live: a close, blurred person in front of bright lights has a dark core with a stepped edge in the head | strands: blurred head in front of signs | near-head | fixed |
+| wrong-shaders | Game code known, but its blur shaders are not: the panel asks to open Photo Mode, also inside it (never seen in the game) | run: shaders of another game version | | fixed |
 | hair-squares | Live with an upscaler, camera moving: tiny square outlines at the thinnest hair tips | | | open |
 | live-sparkle | Live with path tracing: a one-frame spark flashes as a light disc (1 in 24 frames) | | | open |
 | rim-glint | Tiny glint (about 30 px at 4K) where a rim light meets the edge of a slightly blurred object | | | open |
@@ -47,6 +48,7 @@ exact files of a release. `unchecked`: never looked at in the game. `tests/relea
 - **photo-twice:** the photo rendered twice, first round over 3 s, as with ray reconstruction. Log: "photo starts again (second pass), on". Same
   picture as photo-normal.
 - **texts:** every text and tooltip of the panel fits the game's own aperture slider.
+- **game-2.31:** the same zip on 2.31. Log: "ready, game 2.31", both composites, the exposure and glow pass. photo-normal and close-up are good there.
 - **plugin-off:** the mod used once, then a start without the DLL: after about 20 s the panel says "Plugin not running".
 - **many-photos:** 80 photos in one visit of at least 25 minutes, two characters known, aperture 4: all as strong as the live view. Not in the log:
   "not known", "older than the photo", "still not ready", "game 1.000 m" by itself.

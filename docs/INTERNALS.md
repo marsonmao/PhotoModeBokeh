@@ -99,4 +99,5 @@ For tests, added by hand to `settings.json`:
 | `hair` | 0 = the hair mask comes from one frame |
 | `log_frame_time` | 1 = log the mean frame time |
 
-`METER_SHADER` in `local.env` can point to the game's own exposure shader, then `tests/meter.sh` checks against that one too.
+`METER_SHADER_25` and `METER_SHADER_231` in `local.env` can point to the exposure shaders of the two game versions, then `tests/meter.sh` checks
+against those too. `GAME_231_EXE` and `GAME_251_EXE` point to the program files of 2.31 (supported) and 2.51 (must be refused) for `tests/run.sh`.

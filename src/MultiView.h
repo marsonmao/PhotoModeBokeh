@@ -261,7 +261,7 @@ static std::atomic<bool> g_run{ false };
 static bool g_lit = false;
 static ULONGLONG g_runAt = 0;
 static int g_runFrames = 0, g_lastSample = 0;
-constexpr int kOffPos = 0x2c50, kOffQuat = 0x2c60, kOffFov = 0x2c70, kOffAspect = 0x2c78, kOffShift = 0x2c80, kOffJitter = 0x25c8;
+static int kOffPos = 0x2c50, kOffQuat = 0x2c60, kOffFov = 0x2c70, kOffAspect = 0x2c78, kOffShift = 0x2c80, kOffJitter = 0x25c8;
 
 static int photo_sample(float jx, float jy)
 {
@@ -378,11 +378,12 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 	g_photoAt = now;
 }
 
-extern "C" { __attribute__((used)) void *pb_view_tramp = nullptr; void pb_view_stub(); }
+extern "C" { __attribute__((used)) void *pb_view_tramp = nullptr; void pb_view_stub(); void pb_view_stub_rbx(); }
 asm(R"(
 	.text
-	.globl pb_view_stub
-pb_view_stub:
+	.macro view_stub name, view
+	.globl \name
+\name:
 	pushfq
 	pushq %rax
 	pushq %rcx
@@ -392,6 +393,7 @@ pb_view_stub:
 	pushq %r10
 	pushq %r11
 	pushq %rbx
+	movq \view, %rcx
 	movq %rsp, %rbx
 	subq $0x80, %rsp
 	andq $-16, %rsp
@@ -402,7 +404,6 @@ pb_view_stub:
 	movups %xmm4, 0x60(%rsp)
 	movups %xmm5, 0x70(%rsp)
 	cld
-	movq %rdi, %rcx
 	callq pb_view_hit
 	movups 0x20(%rsp), %xmm0
 	movups 0x30(%rsp), %xmm1
@@ -421,6 +422,9 @@ pb_view_stub:
 	popq %rax
 	popfq
 	jmpq *pb_view_tramp(%rip)
+	.endm
+	view_stub pb_view_stub, %rdi
+	view_stub pb_view_stub_rbx, %rbx
 )");
 
 struct AccImage { float *data; uint64_t pad; uint32_t rows; uint32_t pad2[3]; uint16_t pitch; };
@@ -696,15 +700,41 @@ static uint8_t *find_unique(const uint8_t *b, size_t n, const std::vector<uint8_
 	return count == 1 ? const_cast<uint8_t *>(hit) : nullptr;
 }
 
-struct MvSites { uint8_t *view, *add, *fin; };
-static bool find_sites(const uint8_t *text, size_t size, MvSites &o)
+struct Game
 {
-	o.view = find_unique(text, size, { 0xf3, 0x0f, 0x10, 0x8f, 0xc8, 0x25, 0, 0, 0x41, 0x0f, 0x2e, 0xca, 0x74, 0x3b, 0xf3, 0x0f, 0x10, 0x87, 0xcc, 0x25, 0, 0 }, "view update");
+	const char *name, *prep, *composite, *meter, *glow; bool mask; int pos, jitter; void (*stub)(); std::vector<uint8_t> view, cam; int camFrom, camTo;
+};
+static const Game kGames[] = {
+	{ "2.5", "0fe0b2d65057", "91c33fe72e0c", "5e8aceca7cd4", "e06807a9ae99", true, 0x2c50, 0x25c8, pb_view_stub,
+		{ 0xf3, 0x0f, 0x10, 0x8f, 0xc8, 0x25, 0, 0, 0x41, 0x0f, 0x2e, 0xca, 0x74, 0x3b, 0xf3, 0x0f, 0x10, 0x87, 0xcc, 0x25, 0, 0 },
+		{ 0x48, 0x8d, 0xb7, 0x50, 0x2c, 0, 0 }, -0x3ff, -1 },
+	{ "2.31", "2b25d9f3a298", "6418c77f9fcb", "69631b1de7ec", "a24a49f017b4", false, 0x1e20, 0x17e8, pb_view_stub_rbx,
+		{ 0xf3, 0x0f, 0x10, 0x8b, 0xe8, 0x17, 0, 0, 0x48, 0x8b, 0xd1, 0x83, 0xe2, 0x20, 0x4c, 0x8b, 0xc1, 0x4c, 0x8b, 0xc9 },
+		{ 0xf3, 0x0f, 0x59, 0x8b, 0x40, 0x1e, 0, 0, 0x8b, 0x83, 0x28, 0x1e, 0, 0, 0xf2, 0x0f, 0x10, 0x93, 0x20, 0x1e, 0, 0, 0x0f, 0x10, 0x83, 0x30, 0x1e, 0, 0 }, 0x128, 0x128 },
+};
+static const char *kMeterHash = kGames[0].meter, *kBloomHash = kGames[0].glow;
+static bool kMeterMask = kGames[0].mask;
+
+struct MvSites { uint8_t *view, *add, *fin; };
+static const Game *find_sites(const uint8_t *text, size_t size, MvSites &o)
+{
 	o.add = find_unique(text, size, { 0x83, 0x79, 0x34, 0, 0x75, 3, 0x32, 0xc0, 0xc3, 0x8b, 0x41, 0x34, 0x4c, 0x8b, 0x49, 0x28, 0xff, 0xc8, 0x4c, 0x8b, 0x5a, 8, 0x4c, 0x8d, 4, 0x40 }, "frame adder");
 	o.fin = find_unique(text, size, { 0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 8, 0x48, 0x89, 0x70, 0x10, 0x48, 0x89, 0x78, 0x18, 0x55, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8d,
 		0xa8, 0x58, 0xfe, 0xff, 0xff, 0x48, 0x81, 0xec, 0x80, 2, 0, 0, 0x48, 0x8b, 0xd9, 0x4d, 0x8b, 0xe1 }, "finish");
-	const uint8_t *cam = find_unique(text, size, { 0x48, 0x8d, 0xb7, 0x50, 0x2c, 0, 0 }, "camera");
-	return o.view && o.add && o.fin && cam && cam < o.view && o.view - cam < 0x400;
+	if (!o.add || !o.fin) return nullptr;
+	for (auto &g : kGames)
+	{
+		logf("moving camera: is this game %s?", g.name);
+		o.view = find_unique(text, size, g.view, "view update"); const uint8_t *cam = o.view ? find_unique(text, size, g.cam, "camera") : nullptr;
+		if (cam && cam - o.view >= g.camFrom && cam - o.view <= g.camTo) return &g;
+	}
+	return nullptr;
+}
+static void use_game(const Game &g)
+{
+	kOffPos = g.pos; kOffQuat = g.pos + 0x10; kOffFov = g.pos + 0x20; kOffAspect = g.pos + 0x28; kOffShift = g.pos + 0x30; kOffJitter = g.jitter;
+	for (auto &t : kTargets) if (t.kind == PREP) t.hashPrefix = g.prep; else if (t.kind == COMPOSITE) t.hashPrefix = g.composite;
+	kMeterHash = g.meter; kMeterMask = g.mask; kBloomHash = g.glow;
 }
 
 static void install_multiview()
@@ -712,16 +742,17 @@ static void install_multiview()
 	uint8_t *base = reinterpret_cast<uint8_t *>(GetModuleHandleW(nullptr));
 	const auto *nt = reinterpret_cast<const IMAGE_NT_HEADERS64 *>(base + reinterpret_cast<const IMAGE_DOS_HEADER *>(base)->e_lfanew);
 	const auto *sec = IMAGE_FIRST_SECTION(nt);
-	MvSites s = {}; bool found = false;
+	MvSites s = {}; const Game *found = nullptr;
 	for (int i = 0; i < nt->FileHeader.NumberOfSections && !found; ++i)
 		if (!memcmp(sec[i].Name, ".text", 6)) found = find_sites(base + sec[i].VirtualAddress, sec[i].Misc.VirtualSize, s);
 	if (!found) { logf("not made for this game version: code not found, nothing is changed"); return; }
-	if (MH_CreateHook(s.view, (void *)pb_view_stub, &pb_view_tramp) != MH_OK || MH_CreateHook(s.add, (void *)h_AccAdd, (void **)&o_AccAdd) != MH_OK ||
+	use_game(*found);
+	if (MH_CreateHook(s.view, (void *)found->stub, &pb_view_tramp) != MH_OK || MH_CreateHook(s.add, (void *)h_AccAdd, (void **)&o_AccAdd) != MH_OK ||
 		MH_CreateHook(s.fin, (void *)h_AccFinish, (void **)&o_AccFinish) != MH_OK || MH_EnableHook(s.add) != MH_OK || MH_EnableHook(s.fin) != MH_OK || MH_EnableHook(s.view) != MH_OK)
 	{
 		for (void *p : { (void *)s.view, (void *)s.add, (void *)s.fin }) { MH_DisableHook(p); MH_RemoveHook(p); }
 		logf("moving camera: hooks failed, not available"); return;
 	}
 	g_mvReady = true;
-	logf("moving camera: ready (view +%llx, adder +%llx, finish +%llx)", (unsigned long long)(s.view - base), (unsigned long long)(s.add - base), (unsigned long long)(s.fin - base));
+	logf("moving camera: ready, game %s (view +%llx, adder +%llx, finish +%llx)", found->name, (unsigned long long)(s.view - base), (unsigned long long)(s.add - base), (unsigned long long)(s.fin - base));
 }

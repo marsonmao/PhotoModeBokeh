@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.3
+- Works on game version 2.31 too, next to 2.5.
+- On a game version the mod does not know, it no longer touches the graphics functions at all.
+
 ## 1.3.2
 - New default look, close to a real fast lens: Strength 1.5 and no Highlight boost. Lights keep their colour, a person close to the camera
   stays recognisable, and the photo is closer to the live view. Your saved settings stay as they are: click "Default" to get the new look.

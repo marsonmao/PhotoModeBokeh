@@ -750,7 +750,7 @@ static const char *state_text(const Settings &s)
 	if (!g_enabled) return "off";
 	if (!g_gate) return "closed";
 	if (!g_mvReady) return "unsupported";
-	if (g_shaders < kNumShaders) return "waiting";
+	if (g_shaders < kNumShaders) return s.photoMode > 0 ? "unsupported" : "waiting";
 	if (!g_complete || (s.movingCamera && !g_photoSet)) return "building";
 	{ std::lock_guard<std::mutex> lk(g_mvMx); if (GetTickCount64() - g_dofAt > 1000 && !photo_frozen()) return "no_dof"; }
 	return "ready";
@@ -957,10 +957,10 @@ extern "C" __declspec(dllexport) bool Main(HMODULE self, uint8_t reason, const v
 
 		if (MH_Initialize() != MH_OK) { logf("MinHook init failed"); return true; }
 		install_multiview();
-		install_d3d12_hooks();
+		if (g_mvReady) install_d3d12_hooks();
 		write_status("waiting");
 		g_worker = std::thread(worker);
-		cover::start();
+		if (g_mvReady) cover::start();
 	}
 	else if (reason == 1)
 	{

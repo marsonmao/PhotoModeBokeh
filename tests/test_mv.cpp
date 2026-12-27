@@ -9,6 +9,7 @@ static bool fake_finish(Acc *a, void *, void *, void *) { for (uint32_t i = 0; i
 static bool fake_add(Acc *a, void *s) { auto &e = a->entries[a->num - 1]; const uint8_t *b = *(const uint8_t **)((uint8_t *)s + 8); for (size_t n = (size_t)e.img->rows * e.img->pitch / 4, i = 0; i < n; ++i) e.img->data[i] += b[i] / 255.0f; ++e.count; return true; }
 
 extern "C" int stub_check(void *view);
+extern "C" { __attribute__((used)) void *stub_fn = (void *)pb_view_stub; __attribute__((used)) int stub_rbx = 0; }
 extern "C" void back_here();
 asm(R"(
 	.text
@@ -19,6 +20,7 @@ stub_check:
 	pushq %rbx
 	subq $0x28, %rsp
 	movq %rcx, %rdi
+	movq %rcx, 0x20(%rsp)
 	movq $0x11, %rax
 	movq $0x22, %rbx
 	movq $0x33, %rdx
@@ -28,10 +30,18 @@ stub_check:
 	movq $0x77, %r11
 	movq %rax, %xmm0
 	movq %r11, %xmm5
-	stc
-	jmp pb_view_stub
+	cmpl $0, stub_rbx(%rip)
+	je 3f
+	xchgq %rdi, %rbx
+3:	stc
+	jmpq *stub_fn(%rip)
 back_here:
 	jnc 1f
+	cmpl $0, stub_rbx(%rip)
+	je 4f
+	xchgq %rdi, %rbx
+4:	cmpq 0x20(%rsp), %rdi
+	jne 1f
 	cmpq $0x11, %rax
 	jne 1f
 	cmpq $0x22, %rbx
@@ -61,16 +71,57 @@ back_here:
 	retq
 )");
 
+static uint8_t *game_code(const char *exe, HMODULE &m, std::vector<uint8_t> &copy)
+{
+	m = LoadLibraryExA(exe, nullptr, DONT_RESOLVE_DLL_REFERENCES); if (!m) return nullptr;
+	auto *base = reinterpret_cast<uint8_t *>(m); auto *nt = reinterpret_cast<IMAGE_NT_HEADERS64 *>(base + reinterpret_cast<IMAGE_DOS_HEADER *>(base)->e_lfanew); const auto *sec = IMAGE_FIRST_SECTION(nt);
+	copy.assign(base + sec->VirtualAddress, base + sec->VirtualAddress + sec->Misc.VirtualSize); return base + sec->VirtualAddress;
+}
+
+static int g_calls = 0;
+static decltype(&h_AccAdd) o_countAdd = nullptr;
+static bool count_add(Acc *a, void *src) { ++g_calls; return o_countAdd(a, src); }
+
+static void known_game(const char *exe, const Game &game)
+{
+	HMODULE m = nullptr; std::vector<uint8_t> b; uint8_t *text = game_code(exe, m, b); CHECK(text, "game file loaded without running it: %s", exe); if (!text) return;
+	MvSites s = {}; const auto t = clk::now(); const Game *found = find_sites(text, b.size(), s); const uint8_t *base = (const uint8_t *)m;
+	CHECK(found == &game, "game %s recognised in %.0f ms: view +%llx add +%llx finish +%llx", game.name, ms(t), (unsigned long long)(s.view - base), (unsigned long long)(s.add - base), (unsigned long long)(s.fin - base)); if (found != &game) return;
+	FILE *log = g_log; g_log = nullptr; const size_t cam = find_unique(text, b.size(), game.cam, "") - text; int refused = 0, mixed = 0, others = 0;
+	for (size_t at : { (size_t)(s.view - text), (size_t)(s.add - text), (size_t)(s.fin - text), cam }) { MvSites z = {}; b[at + 2] ^= 1; refused += !find_sites(b.data(), b.size(), z); b[at + 2] ^= 1; }
+	for (auto &o : kGames) if (&o != &game) for (int k = 0; k < 2; ++k)
+	{
+		std::vector<uint8_t> x = b; MvSites z = {}; const auto &p = k ? o.cam : o.view; memcpy(&x[k ? cam : s.view - text], p.data(), p.size()); ++others; mixed += !find_sites(x.data(), x.size(), z);
+	}
+	g_log = log; CHECK(refused == 4, "each of the 4 places changed: refused (%d of 4)", refused); CHECK(mixed == others && others, "one place from another version: refused (%d of %d)", mixed, others);
+	uint8_t head[8]; memcpy(head, s.view, 8); void *view = nullptr;
+	CHECK(MH_CreateHook(s.view, (void *)game.stub, &view) == MH_OK && MH_CreateHook(s.add, (void *)count_add, (void **)&o_countAdd) == MH_OK && MH_CreateHook(s.fin, (void *)h_AccFinish, (void **)&o_AccFinish) == MH_OK && MH_EnableHook(s.view) == MH_OK && MH_EnableHook(s.add) == MH_OK && MH_EnableHook(s.fin) == MH_OK && !memcmp(view, head, 8), "all three hooks go in, the camera code we replace runs unchanged afterwards");
+	alignas(16) float sum[64 * 4] = {}; uint8_t px[64 * 4]; for (int i = 0; i < 256; ++i) px[i] = (uint8_t)(i * 7);
+	AccImage img = {}; img.data = sum; img.rows = 64; img.pitch = 16; AccEntry en = {}; en.img = &img; Acc acc = {}; acc.entries = &en; acc.cap = acc.num = 1; struct { void *a; const uint8_t *p; } src = { nullptr, px };
+	bool ran = true; for (int i = 0; i < 3; ++i) ran &= reinterpret_cast<decltype(&h_AccAdd)>(s.add)(&acc, &src);
+	float worst = 0; for (int i = 0; i < 256; ++i) worst = fmaxf(worst, fabsf(sum[i] - 3 * px[i] / 255.0f));
+	CHECK(ran && g_calls == 3 && en.count == 3 && worst < 1e-4f, "the game's own frame adder runs through our hook, photo data as expected (3 frames, error %.1e)", worst);
+	for (void *h : { (void *)s.view, (void *)s.add, (void *)s.fin }) { MH_DisableHook(h); MH_RemoveHook(h); }
+	o_AccFinish = nullptr;
+}
+
+static void known_shaders(const Game &game)
+{
+	auto kind = [](const char *hash) { uint8_t c[20] = { 'D', 'X', 'B', 'C' }; for (int i = 0; i < 6; ++i) { unsigned v; sscanf(hash + 2 * i, "%2x", &v); c[4 + i] = (uint8_t)v; } const int t = match_target(c, sizeof c); return t < 0 ? -1 : (int)kTargets[t].kind; };
+	bool own = kind(game.prep) == PREP && kind(game.composite) == COMPOSITE && kMeterHash == game.meter && kBloomHash == game.glow, other = true;
+	for (auto &o : kGames) if (&o != &game) other &= kind(o.prep) < 0 && kind(o.composite) < 0;
+	CHECK(own && other, "game %s: only its own shaders are taken", game.name);
+}
+
 int main(int argc, char **argv)
 {
 	g_mv.hdr = false; g_mvReady = true;
 	g_log = stdout;
-	{
-		FILE *f = fopen(argv[1], "rb"); fseek(f, 0, SEEK_END); std::vector<uint8_t> b(ftell(f)); rewind(f); fread(b.data(), 1, b.size(), f); fclose(f);
-		MvSites s = {}; const auto t = clk::now(); const bool ok = find_sites(b.data(), b.size(), s);
-		CHECK(ok, "game code recognised in %.0f ms: view +%llx add +%llx finish +%llx (file offsets + 0xa00)", ms(t), (unsigned long long)(s.view - b.data() + 0xa00), (unsigned long long)(s.add - b.data() + 0xa00), (unsigned long long)(s.fin - b.data() + 0xa00));
-		b[s.add - b.data()] ^= 1; MvSites z = {}; CHECK(!find_sites(b.data(), b.size(), z), "changed game code is refused");
-	}
+	const Game *game = nullptr; for (auto &g : kGames) if (!strcmp(g.name, argv[3])) game = &g;
+	use_game(*game); stub_fn = (void *)game->stub; stub_rbx = game->stub == pb_view_stub_rbx; MH_Initialize();
+	if (*argv[1]) known_game(argv[1], *game);
+	if (argc > 4) { FILE *log = g_log; g_log = nullptr; std::vector<uint8_t> t; HMODULE m = nullptr; MvSites s = {}; CHECK(game_code(argv[4], m, t) && !find_sites(t.data(), t.size(), s), "a game version not in the table is refused: %s", argv[4]); g_log = log; }
+	known_shaders(*game);
 	{
 		std::vector<uint8_t> v(0x4000); auto F = [&](int o) { return (float *)&v[o]; }; int *pos = (int *)&v[kOffPos];
 		const int home[3] = { -181434000, 166776000, 16353000 }; memcpy(pos, home, 12);
@@ -115,6 +166,7 @@ int main(int argc, char **argv)
 	{
 		Settings set; const bool ready = g_mvReady, gate = g_gate, on = g_enabled; const int had = g_shaders; auto now = [&](bool g, bool code, int found) { g_gate = g; g_mvReady = code; g_shaders = found; return std::string(state_text(set)); }; g_enabled = true;
 		CHECK(now(true, false, 4) == "unsupported" && now(true, false, kNumShaders) == "unsupported" && !active() && now(true, true, 4) == "waiting" && now(false, true, 0) == "closed" && now(false, false, 0) == "closed", "unknown game version: the panel says so inside Photo Mode");
+		{ Settings in; in.photoMode = 1; g_gate = g_mvReady = true; g_shaders = 4; CHECK(!strcmp(state_text(in), "unsupported"), "code known but shaders of another game version: the panel says so inside Photo Mode"); }
 		g_mvReady = ready; g_gate = gate; g_enabled = on; g_shaders = had;
 		wchar_t dir[MAX_PATH]; GetTempPathW(MAX_PATH, dir); const std::wstring keep = g_cetDir; g_cetDir = dir + std::wstring(L"pb_status_") + std::to_wstring(GetCurrentProcessId()) + L"_"; const std::wstring file = g_cetDir + L"status.json";
 		auto put = [&](const char *t) { FILE *f = _wfopen(file.c_str(), L"wb"); fputs(t, f); fclose(f); }; auto has = [&](const char *t) { char b[1024] = {}; FILE *f = _wfopen(file.c_str(), L"rb"); fread(b, 1, sizeof b - 1, f); fclose(f); return strstr(b, t) != nullptr; };
@@ -366,7 +418,7 @@ int main(int argc, char **argv)
 		g_mv = {}; g_run = false; CHECK(!g_top.px, "memory given back");
 	}
 	{
-		MH_Initialize(); g_mvReady = true; g_run = false; const bool ok = install_d3d12_hooks(); CHECK(ok, "D3D12 hooks");
+		g_mvReady = true; g_run = false; const bool ok = install_d3d12_hooks(); CHECK(ok, "D3D12 hooks");
 		ID3D12Device *dev = nullptr; auto create = (PFN_D3D12_CREATE_DEVICE)GetProcAddress(LoadLibraryW(L"d3d12.dll"), "D3D12CreateDevice"); create(nullptr, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), (void **)&dev);
 		D3D12_HEAP_PROPERTIES hp = {}; hp.Type = D3D12_HEAP_TYPE_UPLOAD; D3D12_RESOURCE_DESC d = {}; d.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; d.Width = 65536; d.Height = d.DepthOrArraySize = d.MipLevels = 1; d.SampleDesc.Count = 1; d.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
 		ID3D12Resource *up = nullptr; dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, __uuidof(ID3D12Resource), (void **)&up);

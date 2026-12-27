@@ -16,9 +16,10 @@ you frame the shot and in the photo you save. One mod, no ReShade, and photos ar
 
 ## Requirements
 
-- Cyberpunk 2077 **2.5** (PC). Other versions are not supported.
+- Cyberpunk 2077 **2.5** or **2.31** (PC). On other versions the mod changes nothing.
 - [RED4ext](https://github.com/WopsS/RED4ext) and
   [Cyber Engine Tweaks](https://github.com/maximegmd/CyberEngineTweaks) for that game version
+  (for 2.31: RED4ext 1.29.0 to 1.30.0, Cyber Engine Tweaks 1.37.0 or 1.37.1)
 
 Tested on an AMD Radeon RX 7900 XTX.
 

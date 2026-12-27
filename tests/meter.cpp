@@ -9,13 +9,18 @@ float4 vs(uint id : SV_VertexID) : SV_Position { const float2 p[3] = { float2(-1
 float4 ps(float4 q : SV_Position) : SV_Target { return PICTURE ? soft.Load(int3(q.xy, 0)) : scene.Load(int3(q.xy, 0)); }
 #else
 cbuffer COM : register(b6) { float2 Scale, Offset; float Warp, Gain; };
-Texture2D<float4> pic : register(t0); Texture2D<float> factor : register(t1); Texture2D<float> mask : register(t2);
+Texture2D<float4> pic : register(t0); Texture2D<float> factor : register(t1);
+#ifdef MASK
+Texture2D<float> mask : register(t2);
+#endif
 struct E { float a, b, c, d, e, f, g; }; StructuredBuffer<E> expo : register(t3); RWTexture2D<float> o : register(u0);
 [numthreads(64, 1, 1)] void cs(uint3 g : SV_GroupID, uint i : SV_GroupIndex)
 {
 	const uint2 id = g.xy * 8 + uint2(i >> 1 & 7, (i & 1) | (i >> 3 & 6)); const float2 p = (id * Scale + Offset) * 2 - 1;
 	const float2 uv = saturate((p * exp2(log2(sqrt(dot(p, p))) * Warp) + p) * 0.25 / sqrt(exp2(Warp * 0.5)) + 0.5);
+#ifdef MASK
 	if (mask.SampleLevel(smp, uv, 0) >= 0.9) { o[id] = 0; return; }
+#endif
 	const float3 c = pic.SampleLevel(smp, uv, 0, int2(-2, -1)).rgb + pic.SampleLevel(smp, uv, 0).rgb + pic.SampleLevel(smp, uv, 0, int2(2, 1)).rgb;
 	o[id] = max(0, Gain / 3 * factor.SampleLevel(smp, uv, 0) * dot(c, float3(0.2126, 0.7152, 0.0722))) * expo[0].d;
 }
@@ -24,19 +29,20 @@ struct E { float a, b, c, d, e, f, g; }; StructuredBuffer<E> expo : register(t3)
 static void must(HRESULT hr, const char *what) { if (FAILED(hr)) { printf("%s: %08lx\n", what, (unsigned long)hr); exit(1); } }
 int main(int argc, char **argv)
 {
+	for (auto &g : kGames) if (!strcmp(g.name, argv[1])) use_game(g);
 	g_log = stdout; g_mvReady = true; MH_Initialize(); { FILE *l = g_log; g_log = nullptr; const bool ok = install_d3d12_hooks(); g_log = l; if (!ok) { puts("hooks failed"); return 1; } }
 	HMODULE dd = GetModuleHandleA("d3d12.dll"), dx = LoadLibraryA("dxgi.dll"); auto comp = (PFN_Compile)GetProcAddress(LoadLibraryA("d3dcompiler_47.dll"), "D3DCompile");
 	ID3D12Debug *dbg = nullptr; if (SUCCEEDED(((PFN_D3D12_GET_DEBUG_INTERFACE)GetProcAddress(dd, "D3D12GetDebugInterface"))(__uuidof(ID3D12Debug), (void **)&dbg)) && dbg) dbg->EnableDebugLayer(); else puts("(no debug layer)");
 	IDXGIFactory4 *f = nullptr; ((HRESULT(WINAPI *)(REFIID, void **))GetProcAddress(dx, "CreateDXGIFactory1"))(__uuidof(IDXGIFactory4), (void **)&f); IDXGIAdapter *ad = nullptr; f->EnumWarpAdapter(__uuidof(IDXGIAdapter), (void **)&ad);
 	ID3D12Device *d = nullptr; must(((PFN_D3D12_CREATE_DEVICE)GetProcAddress(dd, "D3D12CreateDevice"))(ad, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), (void **)&d), "device"); g_device = d;
 	ID3D12InfoQueue *iq = nullptr; d->QueryInterface(__uuidof(ID3D12InfoQueue), (void **)&iq);
-	auto code = [&](const char *entry, const char *prof, const char *pic) { const D3D_SHADER_MACRO m[] = { { pic ? "PICTURE" : "X", pic ? pic : "1" }, { nullptr, nullptr } }; ID3DBlob *c = nullptr, *e = nullptr; if (FAILED(comp(kHlsl, strlen(kHlsl), "t", m, nullptr, entry, prof, 0, 0, &c, &e))) { puts((char *)e->GetBufferPointer()); exit(1); } return std::vector<uint8_t>((uint8_t *)c->GetBufferPointer(), (uint8_t *)c->GetBufferPointer() + c->GetBufferSize()); };
+	auto code = [&](const char *entry, const char *prof, const char *pic) { const D3D_SHADER_MACRO m[] = { { pic ? "PICTURE" : kMeterMask ? "MASK" : "X", pic ? pic : "1" }, { nullptr, nullptr } }; ID3DBlob *c = nullptr, *e = nullptr; if (FAILED(comp(kHlsl, strlen(kHlsl), "t", m, nullptr, entry, prof, 0, 0, &c, &e))) { puts((char *)e->GetBufferPointer()); exit(1); } return std::vector<uint8_t>((uint8_t *)c->GetBufferPointer(), (uint8_t *)c->GetBufferPointer() + c->GetBufferSize()); };
 	D3D12_DESCRIPTOR_RANGE r[2] = { { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 4, 0, 0, 0 }, { D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, 0 } }; D3D12_ROOT_PARAMETER p[4] = {};
 	for (int i = 0; i < 2; ++i) p[i].DescriptorTable = { 1, &r[i] };
 	p[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV; p[2].Descriptor.ShaderRegister = 6; p[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS; p[3].Constants = { 9, 0, 2 };
 	D3D12_STATIC_SAMPLER_DESC ss = {}; ss.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT; ss.AddressU = ss.AddressV = ss.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP; ss.MaxLOD = 100;
 	D3D12_ROOT_SIGNATURE_DESC rd = { 4, p, 1, &ss, D3D12_ROOT_SIGNATURE_FLAG_NONE }; ID3DBlob *sb = nullptr; must(((PFN_D3D12_SERIALIZE_ROOT_SIGNATURE)GetProcAddress(dd, "D3D12SerializeRootSignature"))(&rd, D3D_ROOT_SIGNATURE_VERSION_1, &sb, nullptr), "sig"); ID3D12RootSignature *sig = nullptr; must(d->CreateRootSignature(0, sb->GetBufferPointer(), sb->GetBufferSize(), __uuidof(ID3D12RootSignature), (void **)&sig), "sig");
-	std::vector<uint8_t> cs; if (argc > 1) if (FILE *q = fopen(argv[1], "rb")) { cs.resize(1 << 20); cs.resize(fread(cs.data(), 1, cs.size(), q)); fclose(q); }
+	std::vector<uint8_t> cs; if (argc > 2) if (FILE *q = fopen(argv[2], "rb")) { cs.resize(1 << 20); cs.resize(fread(cs.data(), 1, cs.size(), q)); fclose(q); }
 	static char hash[13]; const bool real = !cs.empty(); if (!real) { cs = code("cs", "cs_5_1", nullptr); for (int i = 0; i < 6; ++i) snprintf(hash + 2 * i, 3, "%02x", cs[4 + i]); kMeterHash = hash; }
 	D3D12_COMPUTE_PIPELINE_STATE_DESC cd = {}; cd.pRootSignature = sig; cd.CS = { cs.data(), cs.size() }; ID3D12PipelineState *expo = nullptr; must(d->CreateComputePipelineState(&cd, __uuidof(ID3D12PipelineState), (void **)&expo), "exposure pipeline"); if (g_meter.orig != expo) { puts("not recognised"); return 1; }
 	auto pso = [&](const char *pic) { D3D12_GRAPHICS_PIPELINE_STATE_DESC g = {}; g.pRootSignature = sig; auto v = code("vs", "vs_5_1", pic), q = code("ps", "ps_5_1", pic); g.VS = { v.data(), v.size() }; g.PS = { q.data(), q.size() }; g.BlendState.RenderTarget[0].RenderTargetWriteMask = 15; g.SampleMask = ~0u; g.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID; g.RasterizerState.CullMode = D3D12_CULL_MODE_NONE; g.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE; g.NumRenderTargets = 1; g.RTVFormats[0] = DXGI_FORMAT_R16G16B16A16_FLOAT; g.SampleDesc.Count = 1; ID3D12PipelineState *s = nullptr; must(d->CreateGraphicsPipelineState(&g, __uuidof(ID3D12PipelineState), (void **)&s), "pipeline"); g.VS = g.PS = {}; g_slots[5].g = g; return s; };
@@ -84,7 +90,7 @@ int main(int argc, char **argv)
 	for (int i = 0; i < 6; ++i) frame(false, 1); const double stale = level(z3);
 	frame(true, 1); g_meter.on = false; frame(false, 1); const double off = level(z4); g_meter.on = true; frame(true, 6); const double again = level(z5);
 	printf("%s shader; average brightness in stops against the sharp picture: blurred %+.2f, ours %+.3f, no picture %+.2f, off %+.2f, back to the game's pass %+.2f; same places %.1f %%\n", real ? "the game's" : "copied", blurred - vanilla, fixed - vanilla, stale - vanilla, off - vanilla, again - vanilla, same / 655.36);
-	test(blurred - vanilla > 0.5, "the test picture shows the defect"); test(fabs(fixed - vanilla) < 0.03, "ours measures the sharp picture"); test(z2 == z0 && z0 > 0, "the game's mask is kept");
+	test(blurred - vanilla > 0.5, "the test picture shows the defect"); test(fabs(fixed - vanilla) < 0.03, "ours measures the sharp picture"); test(z2 == z0 && (z0 > 0) == kMeterMask, kMeterMask ? "the game's mask is kept" : "this game has no mask");
 	test(fabs(stale - blurred) < 1e-6 && fabs(off - blurred) < 1e-6, "without a sharp picture, or switched off: the game's pass"); test(fabs(again - blurred) < 1e-6 && z5 == z1, "the game's root arguments are back");
 	if (iq) { int e = 0; for (UINT64 i = 0; i < iq->GetNumStoredMessages(); ++i) { SIZE_T n = 0; iq->GetMessage(i, nullptr, &n); std::vector<char> b(n); auto *m = (D3D12_MESSAGE *)b.data(); iq->GetMessage(i, m, &n); if (m->Severity <= D3D12_MESSAGE_SEVERITY_ERROR && e++ < 8) puts(m->pDescription); } test(!e, "no Direct3D errors"); }
 	(void)worst; puts(bad ? "FAILED" : "ALL PASS"); fflush(stdout); TerminateProcess(GetCurrentProcess(), bad ? 1 : 0);

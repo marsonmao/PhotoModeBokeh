@@ -1,7 +1,6 @@
 #pragma once
 
 constexpr UINT kMeterW = 960, kMeterH = 540, kMeterPitch = kMeterW * 8;
-static const char *kMeterHash = "5e8aceca7cd4";
 static const char *kMeterShader = R"(
 #define W 960
 #define H 540
@@ -23,7 +22,10 @@ float4 box(float4 pos : SV_Position) : SV_Target
 #else
 cbuffer COM : register(b6) { float2 Scale, Offset; float Warp, Gain; };
 SamplerState smp : register(s0);
-Texture2D<float> factor : register(t1); Texture2D<float> mask : register(t2);
+Texture2D<float> factor : register(t1);
+#ifdef MASK
+Texture2D<float> mask : register(t2);
+#endif
 struct Exposure { float a, b, c, d, e, f, g; }; StructuredBuffer<Exposure> expo : register(t3);
 RWTexture2D<float> o : register(u0);
 ByteAddressBuffer sharp : register(t0, space77);
@@ -31,7 +33,9 @@ ByteAddressBuffer sharp : register(t0, space77);
 {
 	const uint2 id = g.xy * 8 + uint2(i >> 1 & 7, (i & 1) | (i >> 3 & 6)); const float2 p = (id * Scale + Offset) * 2 - 1;
 	const float k = exp2(log2(sqrt(dot(p, p))) * Warp); const float2 uv = saturate((p * k + p) * 0.25 / sqrt(exp2(Warp * 0.5)) + 0.5);
+#ifdef MASK
 	if (mask.SampleLevel(smp, uv, 0) >= 0.9) { o[id] = 0; return; }
+#endif
 	const uint2 q = min(uint2(uv * float2(W, H)), uint2(W, H) - 1), v = sharp.Load2(q.y * W * 8 + q.x * 8);
 	const float3 c = float3(f16tof32(v.x), f16tof32(v.x >> 16), f16tof32(v.y));
 	o[id] = max(0, Gain * factor.SampleLevel(smp, uv, 0) * dot(c, float3(0.2126, 0.7152, 0.0722))) * expo[0].d;
@@ -97,7 +101,7 @@ template <class C> static void meter_build(ID3D12Device *dev, C compile)
 {
 	Meter &m = g_meter; if (!m.on || m.broken || !m.orig.load()) return;
 	auto code = [&](const char *entry, const char *target, bool draw) {
-		const D3D_SHADER_MACRO defs[] = { { draw ? "DRAW" : "MAP", "1" }, { nullptr, nullptr } }; ID3DBlob *c = nullptr, *e = nullptr;
+		const D3D_SHADER_MACRO defs[] = { { draw ? "DRAW" : kMeterMask ? "MASK" : "MAP", "1" }, { nullptr, nullptr } }; ID3DBlob *c = nullptr, *e = nullptr;
 		if (FAILED(compile(kMeterShader, strlen(kMeterShader), "meter", defs, nullptr, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &c, &e))) { logf("exposure: shader failed: %s", e ? (const char *)e->GetBufferPointer() : "?"); c = nullptr; }
 		if (e) e->Release(); return c; };
 	auto fail = [&](const char *why) { logf("exposure: %s, the game measures the blurred picture", why); m.broken = true; };
