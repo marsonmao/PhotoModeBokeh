@@ -2,6 +2,7 @@
 
 ## 1.3.3
 - The mod now builds its shaders after the game has finished preparing its own, so it no longer slows down that part of the start.
+- Fixed: in the live view with an upscaler, thin hair no longer has tiny square outlines around its tips.
 
 ## 1.3.2
 - New default look, close to a real fast lens: Strength 1.5 and no Highlight boost. Lights keep their colour, a person close to the camera
