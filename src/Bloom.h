@@ -219,7 +219,7 @@ static void bloom_put(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *game)
 	const D3D12_TEXTURE_COPY_LOCATION tex = r.tex(), buf = r.buf();
 	r.turn({ { r.rt, r.mip, RT, SRC }, { b.pic, 0, COM, DST }, { b.work, 0, COM, UA } }); cl->CopyTextureRegion(&buf, 0, 0, 0, &tex, nullptr); r.turn({ { b.pic, 0, DST, UA } });
 	r.bind(0); const UINT size_[3][2] = { { 8, 5 }, { 8, 5 }, { kMeterW / 8, (kMeterH + 7) / 8 } };
-	for (UINT k = 0; k < 3; ++k) { o_Const(cl, 0, k + 1, 4); o_Dispatch(cl, size_[k][0], size_[k][1], 1); r.turn({ { b.work, 0, UA, UA } }); }
+	for (UINT k = 0; k < 3; ++k) { o_Const(cl, 0, k + 1, 4); o_Dispatch(cl, size_[k][0], size_[k][1], 1); r.turn({ { b.work, 0, UA, UA }, { b.pic, 0, UA, UA } }); }
 	o_Const(cl, 0, 4, 4); o_Dispatch(cl, (r.W + 7) / 8, (r.H + 7) / 8, 1);
 	r.turn({ { r.rt, r.mip, SRC, DST }, { b.pic, 0, UA, SRC } }); cl->CopyTextureRegion(&tex, 0, 0, 0, &buf, nullptr);
 	r.turn({ { r.rt, r.mip, DST, RT }, { b.pic, 0, SRC, COM }, { b.work, 0, UA, COM } });
