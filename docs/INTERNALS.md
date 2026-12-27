@@ -72,11 +72,6 @@ Each pass gets 256 bytes, of which the game uses 14 floats:
 - Replaced pipelines are released later, the graphics card may still use them.
 - File times move in steps of up to 16 ms. A settings file younger than that is read again, or the second of two fast clicks is lost.
 - Averaging and exposure run between the game's own compute passes and put its root arguments back.
-- **Glow** (`Bloom.h`): the game makes smaller and smaller copies of the picture, 9 samples each, and limits the brightest channel
-  (`kBloomHash`), where a small lamp loses much light and a large disc does not. `bloom_take` compares the composite with a sharp copy
-  (`Meter.h`, in photos averaged over the lens points) under that limit. In cells of 15x15 it adds up what the discs gained and the lamps
-  lost, in a window as wide as the blur, and keeps only that share of the gain. `bloom_put` scales the largest of the game's copies.
-  Unblurred pixels stay exactly the same. If the game's shader is not found, only the glow correction is off, and the log says so once.
 - If averaging in real light fails, that photo uses the game's averaging. After three failures in a row it stays off until the next start.
 
 ## Panel
@@ -93,15 +88,15 @@ For tests, added by hand to `settings.json`:
 |---|---|
 | `debug_view` | 1 = own CoC, 2 = tile CoC, 3 = no blur |
 | `edge_fix`, `prep_split` | -1 = follow Clean edges, else 0 or 1 |
-| `gap_fill`, `gap_edge`, `gap_gain`, `gap_cells` | size, disc edge, highlight boost and disc sharing of a photo frame's own blur |
+| `gap_fill`, `gap_edge`, `gap_cells` | size, disc edge and disc sharing of a photo frame's own blur |
 | `mv_light` | 0 = the game's own averaging |
 | `mv_light_gpu` | 0 = average the finished pictures |
 | `mv_calm` | 0 = keep sparks |
 | `mv_lag` | frames that drawing runs behind the camera update |
-| `meter` | 0 = the game's exposure, and the glow is not corrected either |
+| `meter` | 0 = the game's exposure |
 | `hair` | 0 = the hair mask comes from one frame |
 | `log_frame_time` | 1 = log the mean frame time |
 
 `METER_SHADER` in `local.env` can point to the game's own exposure shader, then `tests/meter.sh` checks against that one too.
 
-`tests/guard.h` checks the Direct3D calls of the `bloom`, `light`, `meter` and `history` tests: states, barriers, copies, ends of buffers.
+`tests/guard.h` checks the Direct3D calls of the `light`, `meter` and `history` tests: states, barriers, copies, ends of buffers.

@@ -18,13 +18,11 @@ struct LightSum
 		}
 	} back, front;
 	float sharp[3] = {}, openW = 0, open = 0, share = 0, all = 0, frontA = 0;
-	static inline float gain = 0, from = 1; static constexpr float cap = 4;
 	static float top(const float *c) { return fmaxf(c[0], fmaxf(c[1], fmaxf(c[2], 0))); }
 	void add(const float *b, const float *s, const float *f, const float *m, float w)
 	{
-		const float o = 1 - m[1], q = o * (1 - m[0]) / (1 + top(s)), i = 1 / fmaxf(m[1], 1e-3f);
-		const float h = 1 + gain * fmaxf(fminf((0.2126f * f[0] + 0.7152f * f[1] + 0.0722f * f[2]) * i, cap) - from, 0), c1[3] = { f[0] * i, f[1] * i, f[2] * i };
-		back.add(b, w * o * m[2]); front.add(c1, w * h * m[1]); for (int c = 0; c < 3; ++c) sharp[c] += s[c] * q;
+		const float o = 1 - m[1], q = o * (1 - m[0]) / (1 + top(s)), i = 1 / fmaxf(m[1], 1e-3f), c1[3] = { f[0] * i, f[1] * i, f[2] * i };
+		back.add(b, w * o * m[2]); front.add(c1, w * m[1]); for (int c = 0; c < 3; ++c) sharp[c] += s[c] * q;
 		frontA += m[1] * w; openW += w * o; open += o; share += o * m[0]; all += w;
 	}
 	void get(float *o, float aroundB = 1e30f, float aroundF = 1e30f) const
@@ -48,7 +46,7 @@ static void light_near(const LightSum *l, int W, int H, int x, int y, float reac
 }
 
 static const char *kLightShader = R"(
-cbuffer C : register(b0) { uint W, H, Pitch, Fmt, Mode, First, GridAt; float Gain, From, Reach; };
+cbuffer C : register(b0) { uint W, H, Pitch, Fmt, Mode, First, GridAt; float Reach; };
 RWByteAddressBuffer pic : register(u0);
 RWByteAddressBuffer sum : register(u1);
 ByteAddressBuffer grid : register(t0);
@@ -90,8 +88,8 @@ float Part(float4 most, float next) { return Reach > 0 ? clamp(2 * next / max(To
 	if (Mode == 2) { const float w = Weight(p); const float3 c = Get(p); sum.Store2(a + 8, Half2(Un(sum.Load2(a + 8)) + float4(c * (o * (1 - m.x) / (1 + Top(c))), w * o) * n)); return; }
 	if (Mode == 3)
 	{
-		const float w = Weight(p); const float3 c = Get(p) / max(m.y, 1e-3); const float h = 1 + Gain * max(min(dot(c, float3(0.2126, 0.7152, 0.0722)), 4) - From, 0);
-		sum.Store(a + 52, Half2(float4(next.x, Add(a + 16, a + 44, c, w * h * m.y, next.y, true), 0, 0)).x);
+		const float w = Weight(p); const float3 c = Get(p) / max(m.y, 1e-3);
+		sum.Store(a + 52, Half2(float4(next.x, Add(a + 16, a + 44, c, w * m.y, next.y, true), 0, 0)).x);
 		const uint3 v = sum.Load3(a + 16); const uint b = sum.Load(a + 32); sum.Store(a + 20, Half2(float4(f16tof32(v.y), f16tof32(v.y >> 16) + o * n, 0, 0)).x);
 		sum.Store(a + 32, Half2(float4(f16tof32(b), f16tof32(b >> 16) + m.y * w * n, 0, 0)).x); sum.Store(a + 24, Half2(float4(f16tof32(v.z) + o * m.x * n, f16tof32(v.z >> 16) + w * n, 0, 0)).x); return;
 	}
@@ -250,7 +248,7 @@ static bool light_build2(ID3D12Device *dev, HRESULT(WINAPI *compile)(LPCVOID, SI
 	ID3DBlob *code = nullptr, *err = nullptr, *sig = nullptr; ID3D12PipelineState *cs = nullptr;
 	HRESULT hr = compile(kLightShader, strlen(kLightShader), "light", nullptr, nullptr, "main", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &err);
 	if (FAILED(hr)) { logf("light: shader failed: %s", err ? (const char *)err->GetBufferPointer() : "?"); return false; }
-	D3D12_ROOT_PARAMETER p[4] = {}; p[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS; p[0].Constants.Num32BitValues = 10;
+	D3D12_ROOT_PARAMETER p[4] = {}; p[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS; p[0].Constants.Num32BitValues = 8;
 	p[1].ParameterType = p[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV; p[2].Descriptor.ShaderRegister = 1; p[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
 	D3D12_ROOT_SIGNATURE_DESC rd = { 4, p, 0, nullptr, D3D12_ROOT_SIGNATURE_FLAG_NONE };
 	auto ser = (PFN_D3D12_SERIALIZE_ROOT_SIGNATURE)GetProcAddress(GetModuleHandleW(L"d3d12.dll"), "D3D12SerializeRootSignature");
@@ -329,9 +327,9 @@ static bool light_draw(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *const
 	const bool again = n > 0 && (n == g_light.last || n == kShow);
 	turn({ { g_light.pic, COM, DST }, { g_light.sum, COM, UA } });
 	const float reach = s.calm && n == kShow ? kReach * 0.5f * H * lens_texels(s, dof) * dof.ndcPerTexel : 0;
-	uint32_t c[10] = { W, H, pitch, (uint32_t)fmt, 0, n == 0, (uint32_t)((n < kFrames ? n : 0) * kGridBytes) }; const float light[3] = { s.boost, s.boostFrom, reach }; memcpy(c + 7, light, sizeof light);
+	uint32_t c[8] = { W, H, pitch, (uint32_t)fmt, 0, n == 0, (uint32_t)((n < kFrames ? n : 0) * kGridBytes) }; memcpy(c + 7, &reach, 4);
 	auto bind = [&](uint32_t mode) {
-		setPso(cl, g_light.cs.load()); o_RootSig(cl, g_light.rs); o_Consts(cl, 0, 10, c, 0); o_Const(cl, 0, mode, 4);
+		setPso(cl, g_light.cs.load()); o_RootSig(cl, g_light.rs); o_Consts(cl, 0, 8, c, 0); o_Const(cl, 0, mode, 4);
 		o_RootBuf[2](cl, 1, g_light.pic->GetGPUVirtualAddress()); o_RootBuf[2](cl, 2, g_light.sum->GetGPUVirtualAddress()); o_RootBuf[1](cl, 3, g_light.grid->GetGPUVirtualAddress()); };
 	static const int order[4] = { 3, 0, 1, 2 };
 	if (!again)

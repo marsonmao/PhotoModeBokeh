@@ -61,7 +61,7 @@ int main()
 		D3D12_HEAP_PROPERTIES hp = {}; hp.Type = D3D12_HEAP_TYPE_DEFAULT; D3D12_RESOURCE_DESC td = {}; td.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; td.Width = W; td.Height = H; td.DepthOrArraySize = td.MipLevels = 1; td.Format = fmt; td.SampleDesc.Count = 1; td.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET; ID3D12Resource *rt = nullptr; d->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr, __uuidof(ID3D12Resource), (void **)&rt);
 		ID3D12DescriptorHeap *rh = nullptr; D3D12_DESCRIPTOR_HEAP_DESC hd = {}; hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV; hd.NumDescriptors = 2; d->CreateDescriptorHeap(&hd, __uuidof(ID3D12DescriptorHeap), (void **)&rh); D3D12_CPU_DESCRIPTOR_HANDLE h0; h0 = rh->GetCPUDescriptorHandleForHeapStart(); D3D12_CPU_DESCRIPTOR_HANDLE h1 = { h0.ptr + d->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV) };
 		d->CreateRenderTargetView(rt, nullptr, h0); d->CopyDescriptorsSimple(1, h1, h0, D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
-		g_mv = MvSettings(); g_mv.gap = 0.5f; g_mv.catEye = cat; g_mv.hdr = true; g_mv.boost = LightSum::gain = 8; g_mv.boostFrom = LightSum::from = 0.2f; g_dofInfo = { 2, 10, 1, 0.055f, 0.25f }; g_mv.strength = 1; g_run = true; g_lightFails = 2; std::vector<LightSum> ls(W * H); std::vector<float> scene(W * H * 3);
+		g_mv = MvSettings(); g_mv.gap = 0.5f; g_mv.catEye = cat; g_mv.hdr = true; g_dofInfo = { 2, 10, 1, 0.055f, 0.25f }; g_mv.strength = 1; g_run = true; g_lightFails = 2; std::vector<LightSum> ls(W * H); std::vector<float> scene(W * H * 3);
 		for (int k = -3; k < kLens + 3; ++k)
 		{
 			const int n = k < 0 ? 0 : k < kLens ? k : kShow; g_photoAt = GetTickCount64(); g_frames.idx[g_frames.num++ & 63] = n;

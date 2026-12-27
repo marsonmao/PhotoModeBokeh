@@ -259,9 +259,9 @@ int main(int argc, char **argv)
 		AccImage im = {}; im.data = acc.data(); im.rows = H; im.pitch = W * 16 > 65535 ? 0 : W * 16; AccEntry e = { &im, 0, 0, 0 }; Acc A = {}; A.entries = &e; A.num = 1; A.cap = 1;
 		if (!im.pitch) { im.rows = W * H / 4; im.pitch = 64; }
 		uint8_t holder[16]; *(uint8_t **)(holder + 8) = src.data(); o_AccAdd = fake_add; o_AccFinish = fake_finish;
-		for (int test = 0; test < 3; ++test)
+		for (int test = 0; test < 2; ++test)
 		{
-			std::fill(acc.begin(), acc.end(), 0.f); e.count = 0; g_run = true; g_mv.gain = test == 0 ? 0 : 8; g_mv.fringe = test == 2 ? 1 : 0; g_mv.discEdge = test == 2 ? 1 : 0;
+			std::fill(acc.begin(), acc.end(), 0.f); e.count = 0; g_run = true; g_mv.fringe = g_mv.discEdge = (float)test;
 			double tAdd = 0;
 			for (int n = 0; n < 25; ++n)
 			{
@@ -287,7 +287,7 @@ int main(int argc, char **argv)
 			const double q = mid[0] / mid[1] / (rim[0] / rim[1]); CHECK(q > 0.9 && q < 1.1, "a light that gets brighter during the photo, %d points: centre of its disc at %.2f of the rim (centre-out order: 0.61)", N, q);
 		}
 		{
-			std::fill(acc.begin(), acc.end(), 0.f); e.count = 0; g_run = true; g_mv.gain = 8; g_mv.fringe = 1; g_mv.discEdge = 0; g_mv.catEye = 1; g_photoAspect = 16 / 9.f;
+			std::fill(acc.begin(), acc.end(), 0.f); e.count = 0; g_run = true; g_mv.fringe = 1; g_mv.discEdge = 0; g_mv.catEye = 1; g_photoAspect = 16 / 9.f;
 			const int R = 60, at[2][2] = { { 1920, 1080 }, { 3600, 200 } }; bool dir = true; double tAdd = 0;
 			for (int n = 0; n < 25; ++n)
 			{
@@ -301,7 +301,7 @@ int main(int argc, char **argv)
 			CHECK(g_cat.on && flat < 0.2 && dir, "cat-eye: even areas keep their colour everywhere (max error %.3f of 255), direction right", flat);
 			int in[2] = {}, wrong = 0; for (int k = 0; k < 2; ++k) for (int n = 0; n < 25; ++n)
 			{
-				const LensPoint p = lens_point(g_mv, n); const int x = at[k][0] + lroundf(p.x * R), y = at[k][1] + lroundf(-p.y * R); const bool lit = acc[((size_t)y * W + x) * 4 + 1] * 255 > 125; in[k] += lit;
+				const LensPoint p = lens_point(g_mv, n); const int x = at[k][0] + lroundf(p.x * R), y = at[k][1] + lroundf(-p.y * R); const bool lit = acc[((size_t)y * W + x) * 4 + 1] * 255 > 106; in[k] += lit;
 				const double sx = ((x + .5) / W - .5) * 1.743 * 1.1, sy = ((y + .5) / H - .5) * .981 * 1.1, d = hypot(p.qx - sx, p.qy - sy); wrong += (d < 0.75 && !lit) || (d > 1.25 && lit);
 			}
 			CHECK(in[0] >= 24 && in[1] > 6 && in[1] < 20 && !wrong, "cat-eye: %d of 25 points in the middle, %d near the corner, shape as in the live view", in[0], in[1]);
@@ -333,7 +333,7 @@ int main(int argc, char **argv)
 		{
 			for (int calm = 0; calm < 2; ++calm)
 			{
-				g_mv = {}; g_mv.hdr = false; g_mv.gap = 0.5f; g_mv.gain = 8; g_mv.catEye = cat; g_mv.calm = calm; g_run = true; std::fill(acc.begin(), acc.end(), 0.f); e.count = 0; double tAdd = 0;
+				g_mv = {}; g_mv.hdr = false; g_mv.gap = 0.5f; g_mv.catEye = cat; g_mv.calm = calm; g_run = true; std::fill(acc.begin(), acc.end(), 0.f); e.count = 0; double tAdd = 0;
 				for (int n = 0; n < 25; ++n)
 				{
 					memset(src.data(), 60, src.size()); const LensPoint p = lens_point(g_mv, n);

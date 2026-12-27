@@ -4,9 +4,7 @@ local DEFAULTS = {
     max_radius = 80,
     blades = 0,
     blade_rotation = 0,
-    highlight_gain = 0.0,
-    highlight_threshold = 0.2,
-    glow = 0.0,
+    highlights = 1.0,
     quality = 128,
     smooth = true,
     clean_edges = true,
@@ -34,16 +32,16 @@ local STATES = {
     stopped     = { "Plugin not running: is RED4ext installed?", NOTE },
 }
 
-local LOOK_KEYS = { "strength", "max_radius", "blades", "blade_rotation", "highlight_gain", "highlight_threshold", "glow",
+local LOOK_KEYS = { "strength", "max_radius", "blades", "blade_rotation", "highlights",
                     "cat_eye", "anamorphic", "disc_edge", "fringe" }
 local PRESETS = {
     { name = "Default",      hint = "Like a fast real lens: soft background, lights keep their colour.", v = {} },
     { name = "Portrait",     hint = "Creamier background, slight cat-eye, lights stay calm.",
       v = { strength = 2.5, cat_eye = 0.4, disc_edge = -0.5 } },
-    { name = "Big discs",    hint = "Big, bright, round discs, more than a real lens can do.\nThe default look up to 1.3.1.",
-      v = { strength = 4.0, highlight_gain = 8.0 } },
+    { name = "Big discs",    hint = "Big, bright, round discs, more than a real lens can do.",
+      v = { strength = 4.0, highlights = 2.5 } },
     { name = "Night lights", hint = "Maximum discs for neon and city lights.",
-      v = { strength = 5.0, max_radius = 96, highlight_gain = 8.0, cat_eye = 0.5 } },
+      v = { strength = 5.0, max_radius = 96, highlights = 2.5, cat_eye = 0.5 } },
     { name = "Cinema",       hint = "Tall oval discs, like an anamorphic film lens.",
       v = { strength = 2.5, anamorphic = 1.0, cat_eye = 0.3 } },
 }
@@ -85,7 +83,8 @@ local function load()
             for k, v in pairs(data) do
                 if DEFAULTS[k] == nil or type(v) == type(DEFAULTS[k]) then S[k] = v end
             end
-            S.photo_mode, S.focus_view, S.eyes, S.bodies, S.autofocus = nil, nil, nil, nil, nil
+            if type(S.highlight_gain) == "number" then S.highlights = 1 + S.highlight_gain * 1.5 / 8 end
+            S.photo_mode, S.focus_view, S.eyes, S.bodies, S.autofocus, S.highlight_gain, S.highlight_threshold, S.glow = nil, nil, nil, nil, nil, nil, nil, nil
         end
     end
 end
@@ -295,9 +294,7 @@ local HINTS = {
     limit       = "Caps the biggest discs; only matters when blur would exceed it.\nLower it if far lights look too big or grainy.",
     shape       = "Shape of the light discs.\nRound = modern lens; blades give polygon discs like a stopped-down lens.",
     rotation    = "Turns the polygon discs. Only for shapes with blades.",
-    hl_gain     = "Makes bright lights stay crisp, punchy discs instead of fading into the blur.\n0 = plain average.",
-    hl_thresh   = "How bright a light must be to get the boost.\nLower = more lights turn into bright discs.",
-    glow        = "Lets the light discs spread a soft haze over the picture, hair and face too.\n0 = clean, 1 = full haze. Needs some Highlight boost.",
+    highlights  = "How bright lights are in the picture, sharp or blurred.\n1 = like a real lens. More: brighter discs. Less: lights fade into the blur.",
     cat_eye     = "Squashes the discs towards the corners of the picture, like a fast lens wide open.",
     anamorphic  = "Tall oval discs, the look of anamorphic film lenses. 1 = half as wide as tall.",
     disc_edge   = "How each disc is filled.\nBelow 0: fades towards the rim (creamy). Above 0: bright rim (soap bubbles).",
@@ -352,11 +349,7 @@ registerForEvent("onDraw", function()
         ImGui.Spacing()
         ImGui.Text("Light discs")
         ImGui.Separator()
-        S.highlight_gain = stepper("Highlight boost", S.highlight_gain, 0.0, 8.0, 0.5, "%.1f", false, HINTS.hl_gain)
-        ImGui.BeginDisabled(S.highlight_gain == 0)
-        S.highlight_threshold = stepper("Highlight threshold", S.highlight_threshold, 0.2, 4.0, 0.1, "%.2f", false, HINTS.hl_thresh)
-        S.glow = stepper("Dreamy glow", S.glow, 0.0, 1.0, 0.05, "%.2f", false, HINTS.glow)
-        ImGui.EndDisabled()
+        S.highlights = stepper("Highlights", S.highlights, 0.0, 8.0, 0.1, S.highlights == 1 and "1.0 = real lens" or "%.1f", false, HINTS.highlights)
         S.blades = combo("Aperture shape", S.blades, SHAPES, SHAPE_VALUE, HINTS.shape)
         ImGui.BeginDisabled(S.blades == 0)
         S.blade_rotation = stepper("Blade rotation", S.blade_rotation, 0, 360, 5, "%.0f deg", false, HINTS.rotation)
