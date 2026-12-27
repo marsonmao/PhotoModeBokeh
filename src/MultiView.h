@@ -8,6 +8,8 @@ constexpr int kBodies = 8, kBodyParts = 10;
 constexpr double kHeadRadius = 0.11, kPartRadius[kBodyParts] = { 0.13, 0.12, 0.03, 0.03, 0.04, 0.04, 0.07, 0.07, 0.05, 0.05 };
 struct Body { double eye[2][3], head[3], ahead[3], part[kBodyParts][3]; };
 
+enum { LOOK_STRENGTH, LOOK_MAX_RADIUS, LOOK_GAIN, LOOK_GAIN_FROM, LOOK_BLADES, LOOK_BLADE_ROT, LOOK_ANAMORPHIC, LOOK_CAT_EYE,
+	LOOK_DISC_EDGE, LOOK_FRINGE, LOOK_EDGE, LOOK_GAP, LOOK_FOCUS_VIEW, LOOK_HELD, LOOK_ROOM, LOOK_VALID, LOOK_SIZE, LOOK_CHOSEN = LOOK_HELD };
 struct MvSettings
 {
 	bool on = false;
@@ -23,7 +25,7 @@ struct MvSettings
 	bool eyeFocus = true;
 	bool autoFocus = true;
 	int bodyNum = 0; Body bodies[kBodies] = {};
-	float look[2][16] = {};
+	float look[2][LOOK_SIZE] = {};
 };
 static std::mutex g_mvMx;
 static MvSettings g_mv;
@@ -36,9 +38,9 @@ static float near_move(float over)
 }
 static void photo_move(MvSettings &s, float over)
 {
-	float *p = s.look[1]; if (s.move == 1) { s.whole[0] = s.gap; s.whole[1] = p[0]; s.whole[2] = p[1]; s.whole[3] = p[13]; }
+	float *p = s.look[1]; if (s.move == 1) { s.whole[0] = s.gap; s.whole[1] = p[LOOK_STRENGTH]; s.whole[2] = p[LOOK_MAX_RADIUS]; s.whole[3] = p[LOOK_HELD]; }
 	const float g = s.whole[0], m = g > 0.05f ? near_move(over) : 1; const float own = m < 1 ? 1 - (1 - g) * m : g;
-	s.move = m; s.gap = own; p[0] = m < 1 ? s.whole[1] * own / g : s.whole[1]; p[1] = m < 1 ? s.whole[2] * own : s.whole[2]; p[13] = 1 - m; if (g > 0) p[11] = own;
+	s.move = m; s.gap = own; p[LOOK_STRENGTH] = m < 1 ? s.whole[1] * own / g : s.whole[1]; p[LOOK_MAX_RADIUS] = m < 1 ? s.whole[2] * own : s.whole[2]; p[LOOK_HELD] = 1 - m; if (g > 0) p[LOOK_GAP] = own;
 }
 static DofInfo g_dofInfo = {};
 static ULONGLONG g_dofAt = 0;
