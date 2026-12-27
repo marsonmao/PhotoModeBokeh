@@ -63,8 +63,8 @@ int main(int, char **argv)
 	auto code = [&](int kind, const char *entry, const char *prof) { const std::string k = std::to_string(kind); const D3D_SHADER_MACRO m[] = { { "KIND", k.c_str() }, { nullptr, nullptr } }; ID3DBlob *c = nullptr, *e = nullptr; if (FAILED(g_compile(kGame, strlen(kGame), "game", m, nullptr, entry, prof, 0, 0, &c, &e))) { puts((char *)e->GetBufferPointer()); end(1); } return c; };
 	ID3DBlob *cs[6], *vs = code(0, "vs", "vs_5_1"), *ps = code(6, "ps", "ps_5_1"); static char hash[7][13]; static const int slot[6] = { 1, 0, 3, 2, 4, 5 };
 	auto name = [&](int i, ID3DBlob *b) { for (int k = 0; k < 6; ++k) snprintf(hash[i] + 2 * k, 3, "%02x", ((uint8_t *)b->GetBufferPointer())[4 + k]); return hash[i]; };
-	for (int i = 0; i < 6; ++i) { cs[i] = code(i + 1, "cs", "cs_5_1"); const char *h = name(i, cs[i]); if (i < 5) kTargets[slot[i]].hashPrefix = h; else kMeterHash = h; }
-	{ const char *h = name(6, ps); for (int t = 0; t < kNumTargets; ++t) if (kTargets[t].kind == COMPOSITE) kTargets[t].hashPrefix = h; }
+	static Game own = kGames[0]; g_game = &own; for (int i = 0; i < 6; ++i) { cs[i] = code(i + 1, "cs", "cs_5_1"); const char *h = name(i, cs[i]); own.shader[i < 5 ? kTargets[slot[i]].shader : EXPOSURE] = h; }
+	own.shader[LAST_PASS] = name(6, ps);
 	auto signature = [&](ID3D12Device *d) {
 		D3D12_DESCRIPTOR_RANGE r[2] = { { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 4, 0, 0, 0 }, { D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, 0 } }; D3D12_ROOT_PARAMETER p[3] = {}; for (int i = 0; i < 2; ++i) p[i].DescriptorTable = { 1, &r[i] }; p[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV; p[2].Descriptor.ShaderRegister = 6;
 		D3D12_STATIC_SAMPLER_DESC ss = {}; ss.AddressU = ss.AddressV = ss.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP; const D3D12_ROOT_SIGNATURE_DESC rd = { 3, p, 1, &ss, D3D12_ROOT_SIGNATURE_FLAG_NONE }; ID3DBlob *b = nullptr; must(serialize(&rd, D3D_ROOT_SIGNATURE_VERSION_1, &b, nullptr), "serialize"); ID3D12RootSignature *s = nullptr; must(d->CreateRootSignature(0, b->GetBufferPointer(), b->GetBufferSize(), __uuidof(ID3D12RootSignature), (void **)&s), "signature"); return s; };

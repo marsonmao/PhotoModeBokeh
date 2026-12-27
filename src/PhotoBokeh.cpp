@@ -43,19 +43,20 @@ static void logf(const char *fmt, ...)
 
 static std::atomic<bool> g_photoSet{ false }, g_photoWhole{ false };
 enum Kind { GATHER = 0, FILL = 1, PREP = 2, COMPOSITE = 3 };
+#include "Games.h"
 constexpr int kNumTargets = 9;
 constexpr int kNumShaders = 6;
-struct Target { const char *hashPrefix; int field; Kind kind; const char *label; };
-static Target kTargets[kNumTargets] = {
-	{ "fa7e56eb5182", 1, GATHER, "far blur (h)" },
-	{ "186bf9fef815", 0, GATHER, "near blur (h)" },
-	{ "abe57525e34b", 1, FILL,   "far combine (v)" },
-	{ "7243773b51b6", 0, FILL,   "near combine (v)" },
-	{ "0fe0b2d65057", 0, PREP,   "downsample + CoC" },
-	{ "91c33fe72e0c", 0, COMPOSITE, "composite A" },
-	{ "91c33fe72e0c", 0, COMPOSITE, "composite B" },
-	{ "91c33fe72e0c", 0, COMPOSITE, "composite C" },
-	{ "91c33fe72e0c", 0, COMPOSITE, "composite D" },
+struct Target { Shader shader; int field; Kind kind; const char *label; };
+static const Target kTargets[kNumTargets] = {
+	{ FAR_BLUR, 1, GATHER, "far blur (h)" },
+	{ NEAR_BLUR, 0, GATHER, "near blur (h)" },
+	{ FAR_COMBINE, 1, FILL,   "far combine (v)" },
+	{ NEAR_COMBINE, 0, FILL,   "near combine (v)" },
+	{ FIRST_PASS, 0, PREP,   "downsample + CoC" },
+	{ LAST_PASS, 0, COMPOSITE, "composite A" },
+	{ LAST_PASS, 0, COMPOSITE, "composite B" },
+	{ LAST_PASS, 0, COMPOSITE, "composite C" },
+	{ LAST_PASS, 0, COMPOSITE, "composite D" },
 };
 
 struct Slot
@@ -95,7 +96,7 @@ static int match_target(const void *code, size_t size)
 	const uint8_t *p = static_cast<const uint8_t *>(code) + 4;
 	for (int i = 0; i < 6; ++i) { h[2 * i] = hx[p[i] >> 4]; h[2 * i + 1] = hx[p[i] & 15]; }
 	h[12] = 0;
-	for (int t = 0; t < kNumTargets; ++t) if (memcmp(h, kTargets[t].hashPrefix, 12) == 0) return t;
+	for (int t = 0; t < kNumTargets; ++t) if (memcmp(h, g_game->shader[kTargets[t].shader], 12) == 0) return t;
 	return -1;
 }
 
@@ -111,7 +112,7 @@ static void register_pipeline(int t, ID3D12Device *dev, ID3D12PipelineState *pso
 	s.rootSig = rs; s.nodeMask = nodeMask;
 	if (oldOrig) oldOrig->Release();
 	g_rebuildGen++;
-	logf("found %s (%s) via %s: pipeline %p", kTargets[t].label, kTargets[t].hashPrefix, via, (void *)pso);
+	logf("found %s (%s) via %s: pipeline %p", kTargets[t].label, g_game->shader[kTargets[t].shader], via, (void *)pso);
 }
 
 static void register_graphics(int t, ID3D12Device *dev, ID3D12PipelineState *pso, const D3D12_GRAPHICS_PIPELINE_STATE_DESC &d, const char *via)
@@ -122,7 +123,7 @@ static void register_graphics(int t, ID3D12Device *dev, ID3D12PipelineState *pso
 		int pick = -1;
 		for (int u = 0; u < kNumTargets; ++u)
 		{
-			if (strcmp(kTargets[u].hashPrefix, kTargets[t].hashPrefix) != 0) continue;
+			if (kTargets[u].shader != kTargets[t].shader) continue;
 			const Slot &q = g_slots[u];
 			if (q.orig.load() && q.g.RTVFormats[0] == d.RTVFormats[0]) { pick = u; break; }
 			if (!q.orig.load() && pick < 0) pick = u;
@@ -149,7 +150,7 @@ static void register_graphics(int t, ID3D12Device *dev, ID3D12PipelineState *pso
 	s.g.InputLayout = { s.il.empty() ? nullptr : s.il.data(), (UINT)s.il.size() };
 	if (oldOrig) oldOrig->Release();
 	g_rebuildGen++;
-	logf("found %s (%s) via %s: pipeline %p, RT0 format %d, %u RTs, input elements %u", kTargets[t].label, kTargets[t].hashPrefix, via,
+	logf("found %s (%s) via %s: pipeline %p, RT0 format %d, %u RTs, input elements %u", kTargets[t].label, g_game->shader[kTargets[t].shader], via,
 		(void *)pso, (int)d.RTVFormats[0], d.NumRenderTargets, d.InputLayout.NumElements);
 }
 
@@ -752,7 +753,7 @@ static const char *state_text(const Settings &s)
 	if (!g_enabled) return "off";
 	if (!g_gate) return "closed";
 	if (!g_mvReady) return "unsupported";
-	if (g_shaders < kNumShaders) return s.photoMode > 0 ? "unsupported" : "waiting";
+	if (g_shaders < kNumShaders) return g_shaders && s.photoMode > 0 ? "unsupported" : "waiting";
 	if (!g_complete || (s.movingCamera && !g_photoSet)) return "building";
 	{ std::lock_guard<std::mutex> lk(g_mvMx); if (GetTickCount64() - g_dofAt > 1000 && !photo_frozen()) return "no_dof"; }
 	return "ready";
@@ -782,7 +783,7 @@ static void worker()
 	std::string keys[kNumTargets]; ID3DBlob *parts[4] = {}; const bool light = v && light_on(cur) && light_build(dev, g_compile);
 	ID3D12PipelineState *origs[kNumTargets] = {};
 	ID3D12PipelineState *made[kNumTargets] = {}, *madePart[kNumTargets][4] = {}; HRESULT hrs[kNumTargets] = {};
-	std::vector<std::function<void()>> jobs; std::mutex errMx; std::map<std::string, int> first;
+	std::vector<std::function<void()>> jobs; std::mutex errMx; std::map<Shader, int> first;
 	auto compile = [&](ID3DBlob **to, int t, bool vertex, int part) { jobs.push_back([&, to, t, vertex, part] { std::string e; *to = compile_variant(src, cur, kTargets[t].field, kTargets[t].kind, e, vertex, part); if (!*to) { std::lock_guard<std::mutex> lk(errMx); err = e; fail = true; } }); };
 	for (int t = 0; t < kNumTargets; ++t)
 	{
@@ -790,7 +791,7 @@ static void worker()
 		if (!origs[t]) continue;
 		keys[t] = shader_key(cur);
 		{ std::lock_guard<std::mutex> lk(g_slotMx); if (!srcChanged && g_slots[t].twin[v].load() && g_slots[t].builtKey[v] == keys[t]) { origs[t] = nullptr; continue; } }
-		if (!first.emplace(kTargets[t].hashPrefix, t).second) continue;
+		if (!first.emplace(kTargets[t].shader, t).second) continue;
 		compile(&blobs[t], t, false, 0);
 		if (kTargets[t].kind == COMPOSITE) { compile(&vsBlobs[t], t, true, 0); if (light) for (int i = 0; i < 4; ++i) compile(&parts[i], t, false, i + 1); }
 	}
@@ -800,7 +801,7 @@ static void worker()
 		for (int t = 0; t < kNumTargets; ++t)
 		{
 			if (!origs[t]) continue;
-			const int c = first[kTargets[t].hashPrefix];
+			const int c = first[kTargets[t].shader];
 			if (kTargets[t].kind == COMPOSITE)
 			{
 				auto graphics = [&, t, c](ID3DBlob *ps, ID3D12PipelineState **to) {
@@ -837,7 +838,7 @@ static void worker()
 			const Slot &s = g_slots[t];
 			if (s.orig.load() && (!s.twin[v].load() || s.builtKey[v].empty())) all = false;
 			bool first = s.orig.load() != nullptr;
-			for (int u = 0; u < t; ++u) if (first && g_slots[u].orig.load() && !strcmp(kTargets[u].hashPrefix, kTargets[t].hashPrefix)) first = false;
+			for (int u = 0; u < t; ++u) if (first && g_slots[u].orig.load() && kTargets[u].shader == kTargets[t].shader) first = false;
 			if (first) ++shaders;
 		}
 		if (v) { bool parts4 = light; for (int t = 0; t < kNumTargets; ++t) if (kTargets[t].kind == COMPOSITE && g_slots[t].orig.load()) for (auto &p : g_slots[t].part) parts4 &= p.load() != nullptr; g_lightReady = parts4 && all; if (light && all && !parts4) g_lightBroken = true; }

@@ -261,7 +261,6 @@ static std::atomic<bool> g_run{ false };
 static bool g_lit = false;
 static ULONGLONG g_runAt = 0;
 static int g_runFrames = 0, g_lastSample = 0;
-static int kOffPos = 0x2c50, kOffQuat = 0x2c60, kOffFov = 0x2c70, kOffAspect = 0x2c78, kOffShift = 0x2c80, kOffJitter = 0x25c8;
 
 static int photo_sample(float jx, float jy)
 {
@@ -273,13 +272,13 @@ static int photo_sample(float jx, float jy)
 
 static void store_live_cam(const uint8_t *v)
 {
-	memcpy(g_liveCam.pos, v + kOffPos, 12); memcpy(g_liveCam.q, v + kOffQuat, 16); memcpy(&g_liveCam.fov, v + kOffFov, 4); memcpy(&g_liveCam.aspect, v + kOffAspect, 4);
+	memcpy(g_liveCam.pos, v + g_game->pos, 12); memcpy(g_liveCam.q, v + g_game->quat(), 16); memcpy(&g_liveCam.fov, v + g_game->fov(), 4); memcpy(&g_liveCam.aspect, v + g_game->aspect(), 4);
 	g_liveCam.at = GetTickCount64();
 }
 
 extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 {
-	float *jit = reinterpret_cast<float *>(v + kOffJitter);
+	float *jit = reinterpret_cast<float *>(v + g_game->jitter);
 	int n = photo_sample(jit[0], jit[1]);
 	const bool idle = n < 0 && !g_photoAt.load(std::memory_order_relaxed);
 	ULONGLONG waited = 0;
@@ -293,9 +292,9 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 	std::lock_guard<std::mutex> lk(g_mvMx);
 	const ULONGLONG now = GetTickCount64(); auto later = [&](ULONGLONG at) { return at && now - at > waited ? at + waited : at ? now : 0; };
 	if (waited) { g_dofAt = later(g_dofAt); g_nearAt = later(g_nearAt); }
-	int *pos = reinterpret_cast<int *>(v + kOffPos);
+	int *pos = reinterpret_cast<int *>(v + g_game->pos);
 	if (idle) { store_live_cam(v); return; }
-	float *shift = reinterpret_cast<float *>(v + kOffShift);
+	float *shift = reinterpret_cast<float *>(v + g_game->shift());
 	ViewState *s = nullptr, *spare = nullptr;
 	for (auto &e : g_views) { if (e.view == v) s = &e; else if (!e.view && !spare) spare = &e; }
 	if (s)
@@ -334,11 +333,11 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 	g_runAt = now;
 	if (!g_run) { if (active()) store_live_cam(v); return; }
 	if (!s) { if (!spare) return; s = spare; s->view = v; }
-	const float *q = reinterpret_cast<const float *>(v + kOffQuat);
-	const float fov = *reinterpret_cast<const float *>(v + kOffFov), aspect = *reinterpret_cast<const float *>(v + kOffAspect);
+	const float *q = reinterpret_cast<const float *>(v + g_game->quat());
+	const float fov = *reinterpret_cast<const float *>(v + g_game->fov()), aspect = *reinterpret_cast<const float *>(v + g_game->aspect());
 	memcpy(s->org, pos, 12); memcpy(s->orgShift, shift, 8); memcpy(s->orgJit, jit, 8);
 	const bool lost = !active(); const float norm = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
-	if (lost || !(fov > 0.5f && fov < 170.0f && aspect > 0.2f && aspect < 8.0f && fabsf(norm - 1.0f) < 0.01f)) { s->view = nullptr; g_run = false; g_photoAt = 0; photo_step(0); logf("moving camera: stopped, %s", lost ? "the game made a blur pass again" : "unexpected camera data"); return; }
+	if (lost || !(fov > 0.5f && fov < 170.0f && aspect > 0.2f && aspect < 8.0f && fabsf(norm - 1.0f) < 0.01f && fabsf(shift[0]) < 1 && fabsf(shift[1]) < 1)) { s->view = nullptr; g_run = false; g_photoAt = 0; photo_step(0); logf("moving camera: stopped, %s", lost ? "the game made a blur pass again" : "unexpected camera data"); return; }
 	int m = n;
 	if (g_lit && (g_lightFail || (g_runFrames >= 6 && !g_lightFrames))) { g_lit = false; logf("light: not running, photo averaged the old way"); }
 	if (g_lit)
@@ -378,7 +377,7 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 	g_photoAt = now;
 }
 
-extern "C" { __attribute__((used)) void *pb_view_tramp = nullptr; void pb_view_stub(); void pb_view_stub_rbx(); }
+extern "C" { __attribute__((used)) void *pb_view_tramp = nullptr; }
 asm(R"(
 	.text
 	.macro view_stub name, view
@@ -700,43 +699,20 @@ static uint8_t *find_unique(const uint8_t *b, size_t n, const std::vector<uint8_
 	return count == 1 ? const_cast<uint8_t *>(hit) : nullptr;
 }
 
-struct Game
-{
-	const char *name, *prep, *composite, *meter, *glow; bool mask; int pos, jitter; void (*stub)(); std::vector<uint8_t> view, cam; int camFrom, camTo;
-};
-static const Game kGames[] = {
-	{ "2.5", "0fe0b2d65057", "91c33fe72e0c", "5e8aceca7cd4", "e06807a9ae99", true, 0x2c50, 0x25c8, pb_view_stub,
-		{ 0xf3, 0x0f, 0x10, 0x8f, 0xc8, 0x25, 0, 0, 0x41, 0x0f, 0x2e, 0xca, 0x74, 0x3b, 0xf3, 0x0f, 0x10, 0x87, 0xcc, 0x25, 0, 0 },
-		{ 0x48, 0x8d, 0xb7, 0x50, 0x2c, 0, 0 }, -0x3ff, -1 },
-	{ "2.31", "2b25d9f3a298", "6418c77f9fcb", "69631b1de7ec", "a24a49f017b4", false, 0x1e20, 0x17e8, pb_view_stub_rbx,
-		{ 0xf3, 0x0f, 0x10, 0x8b, 0xe8, 0x17, 0, 0, 0x48, 0x8b, 0xd1, 0x83, 0xe2, 0x20, 0x4c, 0x8b, 0xc1, 0x4c, 0x8b, 0xc9 },
-		{ 0xf3, 0x0f, 0x59, 0x8b, 0x40, 0x1e, 0, 0, 0x8b, 0x83, 0x28, 0x1e, 0, 0, 0xf2, 0x0f, 0x10, 0x93, 0x20, 0x1e, 0, 0, 0x0f, 0x10, 0x83, 0x30, 0x1e, 0, 0 }, 0x128, 0x128 },
-};
-static const char *kMeterHash = kGames[0].meter, *kBloomHash = kGames[0].glow;
-static bool kMeterMask = kGames[0].mask;
-
 struct MvSites { uint8_t *view, *add, *fin; };
 static const Game *find_sites(const uint8_t *text, size_t size, MvSites &o)
 {
 	o.add = find_unique(text, size, { 0x83, 0x79, 0x34, 0, 0x75, 3, 0x32, 0xc0, 0xc3, 0x8b, 0x41, 0x34, 0x4c, 0x8b, 0x49, 0x28, 0xff, 0xc8, 0x4c, 0x8b, 0x5a, 8, 0x4c, 0x8d, 4, 0x40 }, "frame adder");
 	o.fin = find_unique(text, size, { 0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 8, 0x48, 0x89, 0x70, 0x10, 0x48, 0x89, 0x78, 0x18, 0x55, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8d,
 		0xa8, 0x58, 0xfe, 0xff, 0xff, 0x48, 0x81, 0xec, 0x80, 2, 0, 0, 0x48, 0x8b, 0xd9, 0x4d, 0x8b, 0xe1 }, "finish");
-	if (!o.add || !o.fin) return nullptr;
 	for (auto &g : kGames)
 	{
 		logf("moving camera: is this game %s?", g.name);
-		o.view = find_unique(text, size, g.view, "view update"); const uint8_t *cam = o.view ? find_unique(text, size, g.cam, "camera") : nullptr;
-		if (cam && cam - o.view >= g.camFrom && cam - o.view <= g.camTo) return &g;
+		o.view = find_unique(text, size, g.view, "view update"); const uint8_t *cam = find_unique(text, size, g.cam, "camera"), *lens = find_unique(text, size, g.lens, "lens shift");
+		if (o.add && o.fin && o.view && cam && lens && cam - o.view == g.camAt) return &g;
 	}
 	return nullptr;
 }
-static void use_game(const Game &g)
-{
-	kOffPos = g.pos; kOffQuat = g.pos + 0x10; kOffFov = g.pos + 0x20; kOffAspect = g.pos + 0x28; kOffShift = g.pos + 0x30; kOffJitter = g.jitter;
-	for (auto &t : kTargets) if (t.kind == PREP) t.hashPrefix = g.prep; else if (t.kind == COMPOSITE) t.hashPrefix = g.composite;
-	kMeterHash = g.meter; kMeterMask = g.mask; kBloomHash = g.glow;
-}
-
 static void install_multiview()
 {
 	uint8_t *base = reinterpret_cast<uint8_t *>(GetModuleHandleW(nullptr));
@@ -746,7 +722,7 @@ static void install_multiview()
 	for (int i = 0; i < nt->FileHeader.NumberOfSections && !found; ++i)
 		if (!memcmp(sec[i].Name, ".text", 6)) found = find_sites(base + sec[i].VirtualAddress, sec[i].Misc.VirtualSize, s);
 	if (!found) { logf("not made for this game version: code not found, nothing is changed"); return; }
-	use_game(*found);
+	g_game = found;
 	if (MH_CreateHook(s.view, (void *)found->stub, &pb_view_tramp) != MH_OK || MH_CreateHook(s.add, (void *)h_AccAdd, (void **)&o_AccAdd) != MH_OK ||
 		MH_CreateHook(s.fin, (void *)h_AccFinish, (void **)&o_AccFinish) != MH_OK || MH_EnableHook(s.add) != MH_OK || MH_EnableHook(s.fin) != MH_OK || MH_EnableHook(s.view) != MH_OK)
 	{

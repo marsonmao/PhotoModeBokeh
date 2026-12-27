@@ -99,7 +99,7 @@ static void bloom_see(const D3D12_SHADER_BYTECODE &ps, ID3D12PipelineState *pso)
 {
 	const uint8_t *p = (const uint8_t *)ps.pShaderBytecode; if (!p || ps.BytecodeLength < 20 || !pso || memcmp(p, "DXBC", 4)) return;
 	char h[13]; for (int i = 0; i < 6; ++i) snprintf(h + 2 * i, 3, "%02x", p[4 + i]);
-	if (memcmp(h, kBloomHash, 12)) return;
+	if (memcmp(h, g_game->shader[GLOW], 12)) return;
 	std::lock_guard<std::mutex> lk(g_bloomMx);
 	for (auto &g : g_bloom.game) { if (g.load() == pso) return; if (!g.load()) { pso->AddRef(); g = pso; logf("found the glow pass: pipeline %p", (void *)pso); return; } }
 }

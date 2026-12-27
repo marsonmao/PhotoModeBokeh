@@ -4,7 +4,7 @@ constexpr UINT kMeterW = 960, kMeterH = 540, kMeterPitch = kMeterW * 8;
 static const char *kMeterShader = R"(
 #define W 960
 #define H 540
-#ifdef DRAW
+#if DRAW
 Texture2D<float4> scene : register(t2);
 float4 vs(uint id : SV_VertexID) : SV_Position { const float2 p[3] = { float2(-1, 3), float2(3, -1), float2(-1, -1) }; return float4(p[id % 3], 0.5, 1); }
 float4 ps(float4 pos : SV_Position) : SV_Target
@@ -23,7 +23,7 @@ float4 box(float4 pos : SV_Position) : SV_Target
 cbuffer COM : register(b6) { float2 Scale, Offset; float Warp, Gain; };
 SamplerState smp : register(s0);
 Texture2D<float> factor : register(t1);
-#ifdef MASK
+#if MASK
 Texture2D<float> mask : register(t2);
 #endif
 struct Exposure { float a, b, c, d, e, f, g; }; StructuredBuffer<Exposure> expo : register(t3);
@@ -33,7 +33,7 @@ ByteAddressBuffer sharp : register(t0, space77);
 {
 	const uint2 id = g.xy * 8 + uint2(i >> 1 & 7, (i & 1) | (i >> 3 & 6)); const float2 p = (id * Scale + Offset) * 2 - 1;
 	const float k = exp2(log2(sqrt(dot(p, p))) * Warp); const float2 uv = saturate((p * k + p) * 0.25 / sqrt(exp2(Warp * 0.5)) + 0.5);
-#ifdef MASK
+#if MASK
 	if (mask.SampleLevel(smp, uv, 0) >= 0.9) { o[id] = 0; return; }
 #endif
 	const uint2 q = min(uint2(uv * float2(W, H)), uint2(W, H) - 1), v = sharp.Load2(q.y * W * 8 + q.x * 8);
@@ -68,7 +68,7 @@ static void meter_see(const D3D12_SHADER_BYTECODE &cs, ID3D12PipelineState *pso,
 {
 	const uint8_t *p = (const uint8_t *)cs.pShaderBytecode; if (!p || cs.BytecodeLength < 20 || !pso || !rs) return;
 	char h[13]; for (int i = 0; i < 6; ++i) snprintf(h + 2 * i, 3, "%02x", p[4 + i]);
-	if (memcmp(p, "DXBC", 4) || memcmp(h, kMeterHash, 12)) return;
+	if (memcmp(p, "DXBC", 4) || memcmp(h, g_game->shader[EXPOSURE], 12)) return;
 	std::lock_guard<std::mutex> lk(g_slotMx);
 	pso->AddRef(); rs->AddRef(); g_meter.orig = pso; g_meter.rootSig = rs; g_meter.nodeMask = nodeMask; g_meter.twin = nullptr; g_meter.gen++;
 	logf("found the exposure pass: pipeline %p", (void *)pso);
@@ -101,7 +101,7 @@ template <class C> static void meter_build(ID3D12Device *dev, C compile)
 {
 	Meter &m = g_meter; if (!m.on || m.broken || !m.orig.load()) return;
 	auto code = [&](const char *entry, const char *target, bool draw) {
-		const D3D_SHADER_MACRO defs[] = { { draw ? "DRAW" : kMeterMask ? "MASK" : "MAP", "1" }, { nullptr, nullptr } }; ID3DBlob *c = nullptr, *e = nullptr;
+		const D3D_SHADER_MACRO defs[] = { { "DRAW", draw ? "1" : "0" }, { "MASK", g_game->mask ? "1" : "0" }, { nullptr, nullptr } }; ID3DBlob *c = nullptr, *e = nullptr;
 		if (FAILED(compile(kMeterShader, strlen(kMeterShader), "meter", defs, nullptr, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &c, &e))) { logf("exposure: shader failed: %s", e ? (const char *)e->GetBufferPointer() : "?"); c = nullptr; }
 		if (e) e->Release(); return c; };
 	auto fail = [&](const char *why) { logf("exposure: %s, the game measures the blurred picture", why); m.broken = true; };
