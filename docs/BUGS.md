@@ -30,7 +30,7 @@ exact files of a release. `unchecked`: never looked at in the game. `tests/relea
 | hair-squares | Live with an upscaler: tiny square outlines at the thinnest hair tips, mostly while the camera moves | strands: uneven blur, posts as dark as the hair | live-hair, live-motion | fixed |
 | live-sparkle | Live with path tracing: a one-frame spark flashes as a light disc (1 in 24 frames) | | | open |
 | rim-glint | Tiny glint (about 30 px at 4K) where a rim light meets the edge of a slightly blurred object | | | open |
-| two-people | With two characters the autofocus takes V, also when the game focuses on the other one. Also in 1.3.1 | | | open |
+| scan-lines | Photo on an RTX 5070 Ti with 1.3.2: a row of coloured noise every 64 rows, already in the picture before the blur. Not seen on AMD, cause unknown | | | open |
 | gold-sparkle | Photo only: golden sparkles on light, blurred hair tips at Highlight boost 8. Also in 1.3.1. Left as it is: hardly visible at the default look, and a stricter spark limit darkens real small lamps | | | open |
 | lamp-discs | Photo only: small lamps on a blurred person become bright white discs; gone with Highlight boost 0. Also in 1.3.1 | | | open |
 | cyan-patch | A blurred person in front of a wall and a bright sign further away: a patch in the colour of the sign on the shoulder, live and in the photo (1.3.1: only live) | strands: sign above a wall; foreground: blurred object in front of a wall | near-head | fixed |
