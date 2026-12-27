@@ -512,9 +512,9 @@ void Gather(uint2 px)
             [branch] if (Shares > 0.5 && first >= 0.0 && r01 > first + 0.34) break;
             const float2 suv = saturate(uv + float2(c, s) * (r01 * reach) * texel);
             const float over = g_tileCoc.SampleLevel(g_smp, suv, 0.0).x;
-            if (HAIR ? over * Strength > 0.5 * nearR : over > 0.0) continue;
+            if (LikeLive() ? over * Strength > 0.5 * nearR : over > 0.0) continue;
             const float4 tap = g_colorCoc.Load(int3(min(int2(suv * ls), int2(ls) - 1), 0));
-            if (tap.a < 0.0 && !(HAIR && over > 0.0)) continue;
+            if (tap.a < 0.0 && !(LikeLive() && over > 0.0)) continue;
             if (first < 0.0) first = r01;
             const float  w   = exp2(-BEHIND_NEAR * (r01 - first));
             if (tap.a > 0.0) { const float f = w / (1.0 + tap.a * Strength); fCol += tap.rgb * f; fCoc += tap.a * f; fW += f; fAll += w; }

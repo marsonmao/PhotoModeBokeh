@@ -3,7 +3,7 @@
 static const int W = 960, H = 640; static const float RL = 57, ZONEW = 0.166f, F = 1.898f; static float ZN = 1.45f, ZF = 40;
 static float cz(float z) { return 1 - F / z; }
 static bool inside(float x, float y) { const float u = (x - 480) * 0.985f + (y - 380) * -0.174f, v = (x - 480) * 0.174f + (y - 380) * 0.985f; return (fabsf(u) < 260 && fabsf(v) < 90) || hypotf(x - 330, y - 480) < 70; }
-static float g_lamp = 0, g_near = 0, g_size = 8; static bool g_dark = false, g_neon = false;
+static float g_lamp = 0, g_near = 0, g_size = 8, g_wall = 0; static bool g_dark = false, g_neon = false;
 static void back(float x, float y, float *c)
 {
 	auto set = [&](float r, float g, float b) { c[0] = r; c[1] = g; c[2] = b; }; set(0.03f, 0.03f, 0.035f); if (g_neon && fmodf(x, 30) < 16 && fmodf(y, 45) < 20) { const int k = (int)(x / 30) * 7 + (int)(y / 45) * 13; if (k % 3 == 0) set(6, 1, 4); else if (k % 3 == 1) set(1, 5, 6); else set(4, 3, 0.6f); } if (g_dark) return;
@@ -23,7 +23,7 @@ int main(int argc, char **a)
 	bool light = false; for (int i = 3; i < argc; ++i) if (!strcmp(a[i], "@light")) light = true;
 	MvSettings m; for (int i = 3; i < argc; ++i) sscanf(a[i], "@move=%f", &m.move); m.gap = 1 - 0.5f * m.move; const float strength = 4, maxR = 79; float gain = 8; bool live = false; for (int i = 3; i < argc; ++i) { if (!strncmp(a[i], "@back=", 6)) ZF = (float)atof(a[i] + 6); if (!strncmp(a[i], "@front=", 7)) ZN = (float)atof(a[i] + 7); if (!strcmp(a[i], "@live")) live = true; if (!strcmp(a[i], "@hair")) g_hair = true; if (!strcmp(a[i], "@dark")) g_dark = true; if (!strcmp(a[i], "@neon")) g_dark = g_neon = true; } const float gap = live ? 1.f : m.gap; m.hdr = light; const int frames = live ? 1 : lens_points(m), ds = live ? 3 : 1; for (int i = 3; i < argc; ++i) if (!strncmp(a[i], "HL_GAIN=", 8)) gain = (float)atof(a[i] + 8);
 	for (int i = 3; i < argc; ++i) sscanf(a[i], "@lamp=%f", &g_lamp);
-	for (int i = 3; i < argc; ++i) sscanf(a[i], "@near=%f", &g_near); for (int i = 3; i < argc; ++i) sscanf(a[i], "@size=%f", &g_size);
+	for (int i = 3; i < argc; ++i) sscanf(a[i], "@near=%f", &g_near); for (int i = 3; i < argc; ++i) sscanf(a[i], "@size=%f", &g_size); for (int i = 3; i < argc; ++i) sscanf(a[i], "@wall=%f", &g_wall);
 	bool fly = false; for (int i = 3; i < argc; ++i) if (!strcmp(a[i], "@fly")) fly = true;
 	LightSum::gain = gain; LightSum::from = 0.2f;
 	bool by_value = false; float look_v[16] = {}; for (int i = 3; i < argc; ++i) if (!strcmp(a[i], "@look")) by_value = true;
@@ -49,13 +49,13 @@ int main(int argc, char **a)
 	const float coc = RL / 2 / (8.64f * strength);
 	for (int i = 0; i < frames; ++i)
 	{
-		g_frame = i; const LensPoint p = lens_point(m, i); const float sx = live ? 0 : p.x * RL, sy = live ? 0 : -p.y * RL, jx = light ? lens_jitter(i, 7) : (i % 5) * 0.2f, jy = light ? lens_jitter(i, 3) : (i / 5) * 0.2f;
+		g_frame = i; auto wall = [](float y) { return g_wall > 0 && y > 335; }; const LensPoint p = lens_point(m, i); const float sx = live ? 0 : p.x * RL, sy = live ? 0 : -p.y * RL, jx = light ? lens_jitter(i, 7) : (i % 5) * 0.2f, jy = light ? lens_jitter(i, 3) : (i / 5) * 0.2f;
 		for (int y = 0; y < H; ++y) for (int xx = 0; xx < W; ++xx)
 		{
-			const float X = xx + jx, Y = y + jy, nx = X - sx * cz(ZN), ny = Y - sy * cz(ZN); bool in = !g_hair && inside(nx, ny); float *q = &cv[(y * W + xx) * 4]; if (g_hair) in = hair(X, Y, xx, y, q); else if (in) front(nx, ny, q); if (in) {} else back(X - sx * cz(ZF), Y - sy * cz(ZF), q); q[3] = 1; if (!live) dv[y * W + xx] = 1 / (in ? g_hair ? F : ZN : ZF); if (g_hair && xx == 60 + i * 2 && y == 50) q[0] = q[1] = q[2] = 100, dv[y * W + xx] = 1 / F;
+			const float X = xx + jx, Y = y + jy, nx = X - sx * cz(ZN), ny = Y - sy * cz(ZN); const bool low = wall(Y - sy * cz(g_wall)); bool in = !g_hair && inside(nx, ny); float *q = &cv[(y * W + xx) * 4]; if (g_hair) in = hair(X, Y, xx, y, q); else if (in) front(nx, ny, q); if (in) {} else if (low) q[0] = q[1] = q[2] = 0.02f; else back(X - sx * cz(ZF), Y - sy * cz(ZF), q); q[3] = 1; if (!live) dv[y * W + xx] = 1 / (in ? g_hair ? F : ZN : low ? g_wall : ZF); if (g_hair && xx == 60 + i * 2 && y == 50) q[0] = q[1] = q[2] = 100, dv[y * W + xx] = 1 / F;
 		}
 		if (fly && (live || i == 7)) for (int y = 0; y < 2; ++y) for (int q = 0; q < 2; ++q) for (int c = 0; c < 3; ++c) cv[((y + 90) * W + 200 + q) * 4 + c] = 100;
-		if (live) for (int y = 0; y < H / ds; ++y) for (int xx = 0; xx < W / ds; ++xx) dv[y * (W / ds) + xx] = 1 / (inside(xx * ds + 1 + 0.9f, y * ds + 1 - 0.8f) ? ZN : ZF);
+		if (live) for (int y = 0; y < H / ds; ++y) for (int xx = 0; xx < W / ds; ++xx) dv[y * (W / ds) + xx] = 1 / (inside(xx * ds + 1 + 0.9f, y * ds + 1 - 0.8f) ? ZN : wall(y * ds + 1) ? g_wall : ZF);
 		x->UpdateSubresource(col.t, 0, nullptr, cv.data(), W * 16, 0); x->UpdateSubresource(dep.t, 0, nullptr, dv.data(), W / ds * 4, 0);
 		float k[32] = { 1.f / hw, 1.f / hh, 0, 0, sx / W, F, coc, sy / H, coc, 8.64f, ZONEW, live ? -1.f : -2.f - i, 1, 1, 1, 1 }; memcpy(k + kLookAt, look_v, 64); gpu.constants(6, k, 128);
 		pass(cp, { dep, col }, { pn, pf, pc }, hw, hh); pass(ct, { pc, pc }, { T{}, T{}, tc }, hw, hh);
