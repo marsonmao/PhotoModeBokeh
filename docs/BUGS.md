@@ -26,6 +26,7 @@ exact files of a release. `unchecked`: never looked at in the game. `tests/relea
 | mixed-shaders | After a change of Quality, Clean edges or Solid discs the live view mixes old hair passes with new ones (never released) | wait: the old hair passes are off until the new ones fit | quality-photo | fixed |
 | near-after-wait | A photo that waits over 3 s for its shaders, or is rendered twice, has the patterned discs again (never released) | run: something near is remembered when a photo waits | near-after-wait | fixed |
 | near-head | Live: a close, blurred person in front of bright lights has a dark core with a stepped edge in the head | strands: blurred head in front of signs | near-head | fixed |
+| launch-build | Our shaders were built while the game prepared its own at launch, which made that slower. Found while looking at a player's frozen launch; not shown to be its cause | wait: no shader of ours is built while the game prepares its own | launch-order | fixed |
 | hair-squares | Live with an upscaler: tiny square outlines at the thinnest hair tips, mostly while the camera moves | strands: uneven blur, posts as dark as the hair | live-hair, live-motion | fixed |
 | live-sparkle | Live with path tracing: a one-frame spark flashes as a light disc (1 in 24 frames) | | | open |
 | rim-glint | Tiny glint (about 30 px at 4K) where a rim light meets the edge of a slightly blurred object | | | open |
@@ -59,6 +60,8 @@ Closed without a cause: soft grey smears in the bangs of one photo (grey-smear),
 - **solid-off-near:** Solid discs off, upscaler on, V blurred in front: as blurred live as in the photo.
 - **near-after-wait:** V blurred at about 1 m, a quality never used, then a photo at once. Log: "waited" more than 3000 ms and "something near". No
   patterned discs.
+- **launch-order:** log: "the game draws" comes after every "found" of the start and before the first "built"; "photo: built" long before Photo
+  Mode can be opened.
 - **with-reshade:** ReShade as `dxgi.dll`: the game starts, log "working on the device beneath it", live view and photo as without ReShade.
 - **photo-vanilla:** the same place with the mod off: every preset differs clearly from it.
 - **close-up:** face at about 20 cm, autofocus on: eyes sharp in the photo. Log: "on an eye".

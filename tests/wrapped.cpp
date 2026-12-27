@@ -86,6 +86,7 @@ int main(int, char **argv)
 
 	ID3D12Device *d = device(); ID3D12RootSignature *s = signature(d); ID3D12PipelineLibrary *l = library(d, stored); ID3D12PipelineState *pso[7] = {};
 	for (int i = 0; i < 6; ++i) { auto c = compute(i, s); must(l->LoadComputePipeline(kNames[i], &c, __uuidof(ID3D12PipelineState), (void **)&pso[i]), "load"); } { auto g = draw(s); must(l->LoadGraphicsPipeline(kNames[6], &g, __uuidof(ID3D12PipelineState), (void **)&pso[6]), "load drawing"); }
+	{ ID3D12CommandAllocator *a = nullptr; ID3D12GraphicsCommandList *c = nullptr; must(d->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, __uuidof(ID3D12CommandAllocator), (void **)&a), "first allocator"); must(d->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, a, nullptr, __uuidof(ID3D12GraphicsCommandList), (void **)&c), "first list"); c->SetPipelineState(pso[0]); must(c->Close(), "first close"); c->Release(); a->Release(); }
 	auto until = [&](auto done, int ms) { for (int i = 0; i < ms / 10 && !done(); ++i) Sleep(10); return done(); };
 	if (!stays) { until([] { return g_complete && g_photoSet && g_meter.twin.load() && g_past.prep.twin.load(); }, 20000); } else Sleep(600);
 	int bad = 0; auto test = [&](bool ok, const char *what) { printf("%s %s\n", ok ? "ok  " : "FAIL", what); bad += !ok; };

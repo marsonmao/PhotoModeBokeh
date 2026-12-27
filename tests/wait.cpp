@@ -8,6 +8,9 @@ static std::string status() { FILE *f = _wfopen((g_cetDir + L"status.json").c_st
 static double now_ms() { LARGE_INTEGER c, q; QueryPerformanceCounter(&c); QueryPerformanceFrequency(&q); return 1000.0 * c.QuadPart / q.QuadPart; }
 static double ms(ULONGLONG t) { return (double)(GetTickCount64() - t); }
 static bool until(bool (*f)(), int limit) { const ULONGLONG t = GetTickCount64(); while (!f() && GetTickCount64() - t < (ULONGLONG)limit) Sleep(2); return f(); }
+static std::atomic<int> g_compiles{ 0 }; static PFN_Compile g_real;
+static HRESULT WINAPI counted_compile(LPCVOID a, SIZE_T b, LPCSTR c, const D3D_SHADER_MACRO *d, ID3DInclude *e, LPCSTR f, LPCSTR g, UINT h, UINT i, ID3DBlob **j, ID3DBlob **k) { ++g_compiles; return g_real(a, b, c, d, e, f, g, h, i, j, k); }
+static void STDMETHODCALLTYPE no_pipeline(ID3D12GraphicsCommandList *, ID3D12PipelineState *) {}
 int main(int, char **argv)
 {
 	g_log = stdout; g_mvReady = true; wchar_t p[MAX_PATH]; GetFullPathNameW(L"build\\wait\\", MAX_PATH, p, nullptr); CreateDirectoryW(p, nullptr); g_cetDir = g_dir = p; (void)argv;
@@ -23,7 +26,8 @@ int main(int, char **argv)
 	D3D12_GRAPHICS_PIPELINE_STATE_DESC g = {}; default_graphics_desc(g); g.pRootSignature = sig; g.DepthStencilState = {}; g.RasterizerState.CullMode = D3D12_CULL_MODE_NONE; g.NumRenderTargets = 1;
 	for (int t = 0; t < 7; ++t) { ID3D12PipelineState *o = nullptr; d->CreateComputePipelineState(&cd, __uuidof(ID3D12PipelineState), (void **)&o); if (kTargets[t].kind != COMPOSITE) register_pipeline(t, d, o, sig, 0, "test"); else { g.RTVFormats[0] = t == 5 ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R11G11B10_FLOAT; register_graphics(t, d, o, g, "test"); } }
 	int bad = 0; auto test = [&](bool ok, const char *n) { printf("%s %s\n", ok ? "ok  " : "FAIL", n); bad += !ok; };
-	write_settings(4); g_worker = std::thread(worker); test(until([] { return g_photoSet.load() && g_canPhoto; }, 30000), "both sets built");
+	write_settings(4); g_real = g_compile; g_compile = counted_compile; g_worker = std::thread(worker); Sleep(1000); test(!g_compiles && status() == "waiting", "no shader of ours is built while the game prepares its own");
+	o_SetPSO = no_pipeline; h_SetPSO(nullptr, nullptr); test(until([] { return g_compiles > 0; }, 1000), "the game draws: the build starts"); test(until([] { return g_photoSet.load() && g_canPhoto; }, 30000), "both sets built");
 	auto strength = [] { std::lock_guard<std::mutex> lk(g_mvMx); return g_mv.strength; };
 	auto shader_look = [](int photo) { std::lock_guard<std::mutex> lk(g_mvMx); return g_mv.look[photo][LOOK_STRENGTH]; };
 	auto wait_look = [&](float v) { const double t0 = now_ms(); while (shader_look(0) != v && now_ms() - t0 < 3000) Sleep(0); return now_ms() - t0; };

@@ -2,7 +2,7 @@
 
 **Swapping the blur.** The plugin hooks Direct3D 12 pipeline creation and recognises the game's depth-of-field passes by
 their shader hash. For each one it builds a twin with the same inputs and our own shader, and uses the twin while Photo
-Mode's blur runs. Nothing on disk is changed. If a hash is not found (another game version), the vanilla blur stays.
+Mode's blur runs. Building starts when the game first draws, so it doesn't slow down the game's own shader preparation. Nothing on disk is changed. If a hash is not found (another game version), the vanilla blur stays.
 
 **Settings.** The CET panel writes `settings.json`, the plugin reads it within a few hundredths of a second. The look (blur size, disc
 shape ...) is not compiled into the shader: the plugin writes it behind the game's own constants of the first and last pass (`set_look`),
