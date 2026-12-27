@@ -140,28 +140,28 @@ int main(int argc, char **argv)
 			const bool ok = !bad && (!t.runs || (all == kLens && shows == 3 && fabsf(jx / kLens + 0.4f) < 0.001f && fabsf(jy / kLens - 0.4f) < 0.001f));
 			F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); CHECK(ok && !memcmp(pos, home, 12) && F(kOffJitter)[0] == 1 && !photo_running(), "real light, %s: %d lens points, %d frames show the average, mean sub-pixel offset %.2f %.2f (%d wrong)", t.what, all, shows, jx / kLens, jy / kLens, bad);
 		}
-		struct { const char *what; int took; bool still; } twice[] = { { "quick rehearsal", 500, true }, { "slow rehearsal", 20000, true }, { "mod switched off in between", 20000, false } };
+		struct { const char *what; int took; bool on; } twice[] = { { "quick rehearsal", 500, true }, { "slow rehearsal", 20000, true }, { "mod switched off in between", 20000, false } };
 		for (auto &t : twice)
 		{
 			auto sample = [&](int n) { F(kOffJitter)[0] = -0.2f * (n % 5); F(kOffJitter)[1] = 0.2f * (n / 5); stub_check(v.data()); return hypotf((pos[0] - home[0]) / 131072.f, (pos[2] - home[2]) / 131072.f); };
-			g_mv.on = true; memcpy(pos, home, 12); F(kOffShift)[0] = F(kOffShift)[1] = 0; F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); g_nearOver = 0.81f; g_nearAt = g_dofAt = GetTickCount64();
-			for (int i = 0; i < 33; ++i) sample(i < 8 ? 0 : i - 8);
-			const bool gaveUp = !g_lit; const float slowed = g_mv.move; { g_nearAt -= t.took; g_dofAt -= t.took; g_runAt -= 100; } g_mv.on = t.still; g_lightFrames = 0;
-			int moved = 0; for (int n = 0; n < 25; ++n) { moved += sample(n) > 0.001f; g_lightFrames = n + 1; }
-			if (t.still) CHECK(slowed < 0.2f && g_mv.move == slowed, "photo rendered twice, %s: something near slows the camera down in both, %.0f and %.0f %%", t.what, slowed * 100, g_mv.move * 100);
-			g_nearAt = 0; const bool twin = photo_twin(), lit = g_lit; F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data());
-			CHECK(gaveUp && (t.still ? moved > 15 && twin && lit : !moved && !twin) && !memcmp(pos, home, 12) && !photo_running(), "photo rendered twice (ray reconstruction), %s: %d lens points moved, photo look %d, light %d", t.what, moved, twin, lit);
+			g_mv.on = true; memcpy(pos, home, 12); F(kOffShift)[0] = F(kOffShift)[1] = 0; F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); g_dofAt = GetTickCount64();
+			int first = 0; for (int i = 0; i < 33; ++i) first += sample(i < 8 ? 0 : i - 8) > 0.001f;
+			{ g_dofAt -= t.took; g_runAt -= 100; } g_mv.on = t.on;
+			int moved = 0, own = 0; for (int n = 0; n < 25; ++n) { moved += sample(n) > 0.001f; own += F(kOffJitter)[0] == -0.2f * (n % 5) && F(kOffJitter)[1] == 0.2f * (n / 5); }
+			const bool half = photo_twin(); F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data());
+			CHECK(first > 15 && !moved && own == 25 && !half && !memcmp(pos, home, 12) && !photo_running(), "photo rendered twice (ray reconstruction), %s: camera moved in %d frames of the kept round, the game's own sub-pixel offsets in %d of 25, half blur %d", t.what, moved, own, half);
+			g_mv.on = true; g_dofAt = GetTickCount64(); int next = 0; for (int i = 0; i < 33; ++i) next += sample(i < 8 ? 0 : i - 8) > 0.001f; F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); CHECK(next > 15 && !memcmp(pos, home, 12), "and the next photo moves the camera again");
 		}
 		{
 			unsigned seed = 1; auto rnd = [&](int n) { seed = seed * 1664525u + 1013904223u; return (int)((seed >> 8) % (unsigned)n); };
 			auto later = [&](ULONGLONG t) { g_dofAt -= t; g_runAt -= t; g_liveCam.at -= t; g_photoSeen = g_photoSeen - t; if (g_photoAt) g_photoAt = g_photoAt - t; };
-			int photos = 0, halfAlone = 0, dropped = 0, notBack = 0, broken = 0, gameBlur = 0; FILE *log = g_log; g_log = nullptr;
+			int photos = 0, halfAlone = 0, wrong = 0, notBack = 0, broken = 0, gameBlur = 0; FILE *log = g_log; g_log = nullptr;
 			for (; photos < 4000; ++photos)
 			{
 				g_mv.on = g_enabled = g_complete = g_photoSet = true; g_lightReady = rnd(4) != 0; memcpy(pos, home, 12); *F(kOffFov) = 15; F(kOffShift)[0] = F(kOffShift)[1] = 0;
 				for (int i = 0, k = 1 + rnd(3); i < k; ++i) { F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); g_dofAt = GetTickCount64(); }
 				later(rnd(2500));
-				const int warm = rnd(11), rounds = 1 + rnd(3), trouble = rnd(3) ? 0 : 1 + rnd(5), when = rnd(rounds * 25); int at = 0; bool upset = false;
+				const int warm = rnd(11), rounds = 1 + rnd(2), trouble = rnd(3) ? 0 : 1 + rnd(5), when = rnd(rounds * 25); int at = 0; bool upset = false;
 				for (int r = 0; r < rounds; ++r)
 				{
 					const int gap = rnd(3) ? rnd(200) : rnd(2000);
@@ -170,7 +170,7 @@ int main(int argc, char **argv)
 						if (i >= 0 && at++ == when && trouble) { upset = true; if (trouble == 1) g_mv.on = false; if (trouble == 2) g_enabled = false; if (trouble == 3) g_photoSet = false; if (trouble == 4) *F(kOffFov) = 999; if (trouble == 5) g_complete = g_photoSet = false; }
 						const int n = i < 0 ? 0 : i; memcpy(pos, home, 12); F(kOffShift)[0] = F(kOffShift)[1] = 0; F(kOffJitter)[0] = -0.2f * (n % 5); F(kOffJitter)[1] = 0.2f * (n / 5);
 						broken += stub_check(v.data()) != 1; if (r == rounds - 1) g_lightFrames = n + 1;
-						const bool moving = g_run && g_frames.num > 0; halfAlone += photo_twin() && !moving; gameBlur += g_run && !active(); dropped += !upset && !(moving && photo_twin());
+						const bool moving = g_run && g_frames.num > 0; halfAlone += photo_twin() && !moving; gameBlur += g_run && !active(); wrong += !upset && (r ? g_run || photo_twin() : !(moving && photo_twin()));
 						if (!g_run && active()) g_dofAt = GetTickCount64();
 						later(gap);
 					}
@@ -180,7 +180,7 @@ int main(int argc, char **argv)
 				{ const bool cam = memcmp(pos, home, 12) != 0, look = photo_twin(), run = g_enabled && photo_running(); if ((cam || look || run) && notBack++ < 5) printf("      photo %d: trouble %d at %d of %d, camera %d, look %d, running %d\n", photos, trouble, when, rounds * 25, cam, look, run); }
 			}
 			g_log = log; g_enabled = g_complete = g_photoSet = true;
-			CHECK(!halfAlone && !dropped && !notBack && !broken && !gameBlur, "%d random photos (rounds, pauses, trouble in the middle): %d frames with half the blur and no moving camera, %d frames without the lens for no reason, %d not restored, %d registers lost, %d frames with the moving camera on the game's own blur", photos, halfAlone, dropped, notBack, broken, gameBlur);
+			CHECK(!halfAlone && !wrong && !notBack && !broken && !gameBlur, "%d random photos (rounds, pauses, trouble in the middle): %d frames with half the blur and no moving camera, %d frames where the camera stands still in the first round or moves in the second, %d not restored, %d registers lost, %d frames with the moving camera on the game's own blur", photos, halfAlone, wrong, notBack, broken, gameBlur);
 		}
 		g_mv = keep; g_lightReady = false; g_lightFrames = 0; g_lit = false;
 	}

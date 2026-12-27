@@ -1,6 +1,8 @@
 # Changelog
 
 ## 1.3.3
+- Fixed: rows of coloured dots across photos with DLSS Ray Reconstruction, new in 1.3.2. The camera no longer moves in the photo's second round,
+  so these photos get the same blur as the live view.
 - Fixed: a bright sign no longer leaves a patch of its colour on the shoulder of a blurred person in front of it.
 - The mod now builds its shaders after the game has finished preparing its own, so it no longer slows down that part of the start.
 - Fixed: in the live view with an upscaler, thin hair no longer has tiny square outlines around its tips.

@@ -24,13 +24,13 @@ exact files of a release. `unchecked`: never looked at in the game. `tests/relea
 | solid-off-black | Solid discs off, nothing strongly blurred in front: the photo's far background is black | foreground: Solid discs off, lights far behind | solid-off | fixed |
 | solid-off-live | Solid discs off, upscaler on: near objects have a hard outline and a dotted body live, the photo is soft. Also in 1.3.1 | history: Solid discs off: nothing is stored | solid-off-near | open |
 | mixed-shaders | After a change of Quality, Clean edges or Solid discs the live view mixes old hair passes with new ones (never released) | wait: the old hair passes are off until the new ones fit | quality-photo | fixed |
-| near-after-wait | A photo that waits over 3 s for its shaders, or is rendered twice, has the patterned discs again (never released) | run: something near is remembered when a photo waits | near-after-wait | fixed |
+| near-after-wait | A photo that waits over 3 s for its shaders has the patterned discs again (never released) | run: something near is remembered when a photo waits | near-after-wait | fixed |
 | near-head | Live: a close, blurred person in front of bright lights has a dark core with a stepped edge in the head | strands: blurred head in front of signs | near-head | fixed |
 | launch-build | Our shaders were built while the game prepared its own at launch, which made that slower. Found while looking at a player's frozen launch; not shown to be its cause | wait: no shader of ours is built while the game prepares its own | launch-order | fixed |
 | hair-squares | Live with an upscaler: tiny square outlines at the thinnest hair tips, mostly while the camera moves | strands: uneven blur, posts as dark as the hair | live-hair, live-motion | fixed |
 | live-sparkle | Live with path tracing: a one-frame spark flashes as a light disc (1 in 24 frames) | | | open |
 | rim-glint | Tiny glint (about 30 px at 4K) where a rim light meets the edge of a slightly blurred object | | | open |
-| scan-lines | Photo on an RTX 5070 Ti with 1.3.2: a row of coloured noise every 64 rows, already in the picture before the blur. Not seen on AMD, cause unknown | | | open |
+| scan-lines | Photos with 1.3.2, two players (one RTX 5070 Ti): a row of coloured dots every 64 rows, already in the picture before the blur. Likely DLSS Ray Reconstruction with our moving camera in the photo's second round; 1.3.1 stood still there and had none | run: photo rendered twice | photo-twice | open: fix built, waits for a photo from an NVIDIA card |
 | gold-sparkle | Photo only: golden sparkles on light, blurred hair tips at Highlight boost 8. Also in 1.3.1. Left as it is: hardly visible at the default look, and a stricter spark limit darkens real small lamps | | | open |
 | lamp-discs | Photo only: small lamps on a blurred person become bright white discs; gone with Highlight boost 0. Also in 1.3.1 | | | open |
 | cyan-patch | A blurred person in front of a wall and a bright sign further away: a patch in the colour of the sign on the shoulder, live and in the photo (1.3.1: only live) | strands: sign above a wall; foreground: blurred object in front of a wall | near-head | fixed |
@@ -46,8 +46,8 @@ Closed without a cause: soft grey smears in the bangs of one photo (grey-smear),
 ## In-game checks
 
 - **photo-normal:** path tracing, 4K, live screenshot and photo from the same place: light discs of the same size.
-- **photo-twice:** the photo rendered twice, first round over 3 s, as with ray reconstruction. Log: "photo starts again (second pass), on". Same
-  picture as photo-normal.
+- **photo-twice:** the photo rendered twice, first round over 3 s, as with ray reconstruction. Log: "photo starts again (second pass), camera
+  stands still, off". Discs as large as in the live view.
 - **texts:** every text and tooltip of the panel fits the game's own aperture slider.
 - **plugin-off:** the mod used once, then a start without the DLL: after about 20 s the panel says "Plugin not running".
 - **many-photos:** 80 photos in one visit of at least 25 minutes, two characters known, aperture 4: all as strong as the live view. Not in the log:

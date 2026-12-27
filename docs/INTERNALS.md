@@ -57,6 +57,8 @@ Each pass gets 256 bytes, of which the game uses 14 floats:
 ## Photos
 
 - 8 warm-up frames, then 25 that count, up to 8 s apart. No lens points in the warm-up: the lights still settle.
+- With DLSS Ray Reconstruction the game renders the 25 frames twice and keeps the second round. There the camera stands still and the photo has the
+  live view's blur: a moving one most likely causes rows of coloured dots (`scan-lines` in [BUGS](BUGS.md)).
 - Must match: `lens_order` in `MultiView.h` and `LENS_ORDER` in the shader; `cell_samples` and `CellProfile`.
 - Every frame fills its own share of the disc, or 22 soft spots add up to a soft rim.
 - A frame's sharp zone is moved back into place (`ZoneUv`), or the moving camera blurs it.
