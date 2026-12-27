@@ -3,7 +3,7 @@ src = open("src/PhotoBokeh.cpp", encoding="utf-8").read(); bad = False
 def check(ok, what):
     global bad; print("ok   " if ok else "FAIL ", what); bad |= not ok
 ver = ".".join(re.search(r"#define PB_VERSION_%s (\d+)" % k, src)[1] for k in ("MAJOR", "MINOR", "PATCH"))
-top = re.search(r"^## (\S+)", open("CHANGELOG.md", encoding="utf-8").read(), re.M)[1]; check(top == ver, "changelog starts with %s (%s)" % (ver, top))
+top = re.search(r"^## (\d\S*)", open("CHANGELOG.md", encoding="utf-8").read(), re.M)[1]; check(top == ver, "newest version in the changelog is %s (%s)" % (ver, top))
 newest = max(os.path.getmtime(f) for f in glob.glob("src/**/*.cpp", recursive=True) + glob.glob("src/**/*.h", recursive=True))
 check(os.path.getmtime("build/PhotoBokeh.dll") >= newest, "the DLL is newer than its sources")
 R, C = "red4ext/plugins/PhotoBokeh/", "bin/x64/plugins/cyber_engine_tweaks/mods/PhotoBokeh/"

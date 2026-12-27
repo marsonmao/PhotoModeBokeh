@@ -23,7 +23,7 @@ struct R4PluginInfo { R4SemVer sdk; const wchar_t *name; const wchar_t *author; 
 static const wchar_t *kName = L"Photo Mode Bokeh";
 #define PB_VERSION_MAJOR 1
 #define PB_VERSION_MINOR 3
-#define PB_VERSION_PATCH 2
+#define PB_VERSION_PATCH 3
 
 static std::wstring g_dir;
 static std::wstring g_cetDir;
@@ -416,8 +416,10 @@ static void STDMETHODCALLTYPE h_Draw(ID3D12GraphicsCommandList *cl, UINT vc, UIN
 	else if (tl_bloom) bloom_put(cl, tl_orig);
 }
 
+static std::atomic<bool> g_gameDraws{ false };
 static void STDMETHODCALLTYPE h_SetPSO(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *pso)
 {
+	if (!g_gameDraws.load(std::memory_order_relaxed) && !g_gameDraws.exchange(true)) logf("the game draws: its shaders are ready, building ours");
 	tl_target = -1; tl_light = -1; tl_meter = -1; tl_orig = pso; tl_twin = nullptr; tl_expo = pso && pso == g_meter.orig.load(std::memory_order_relaxed); tl_bloom = bloom_is(pso);
 	if (pso)
 		for (int t = 0; t < kNumTargets; ++t)
@@ -892,7 +894,7 @@ static void worker()
 			std::lock_guard<std::mutex> lk(g_mvMx);
 			g_mv = cur.mv;
 		}
-		if (dev && !src.empty() && g_compile && (gen != builtGen || !haveBuilt || !same_shader_settings(cur, built)))
+		if (dev && g_gameDraws && !src.empty() && g_compile && (gen != builtGen || !haveBuilt || !same_shader_settings(cur, built)))
 		{
 			photo_unset(); g_past.on = photoBuilt = false; lastLiveBuild = std::chrono::steady_clock::now();
 			if (g_gate) write_status("building");

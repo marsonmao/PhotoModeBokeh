@@ -3,12 +3,13 @@
 #include <algorithm>
 static const int W = 960, H = 576, S = 5; static const float RL = 57, FOCUS = 1.898f, FAR_Z = 40;
 static float kHair[3] = { 0.022f, 0.016f, 0.014f }; static float g_lamp = 1; static bool g_blond = false;
-static int g_scene = 0; static bool g_same = false; static int g_frame = 0; static float g_shift = 0; static bool g_unlit = false; static int g_hard = -1; static bool g_sign = false; static float g_tint = -1;
+static int g_scene = 0; static bool g_same = false; static int g_frame = 0; static float g_shift = 0; static bool g_unlit = false; static int g_hard = -1; static bool g_sign = false; static float g_tint = -1; static bool g_posts = false;
 static int g_barrel = 0; static float g_wall = 0; static bool on_sign(float x, float y) { return g_barrel ? x > 520 && x < 720 && y > 200 && y < g_barrel : x > 600 && x < 740; }
 static void back(float x, float y, float *c)
 {
 	const float t = 1 + 0.35f * sinf(x * 0.05f + 2 * sinf(y * 0.031f)) * sinf(y * 0.043f) + 0.15f * sinf(x * 0.9f) * sinf(y * 0.8f); c[0] = 0.030f * t; c[1] = 0.032f * t; c[2] = 0.040f * t; if (g_same) for (int i = 0; i < 3; ++i) c[i] = kHair[i] * 1.3f * t;
 	if (g_unlit) return;
+	if (g_posts) { for (int i = 0; i < 3; ++i) c[i] = fmodf(x, 44) < 22 ? kHair[i] : 0.12f; return; }
 	if (g_sign) { if (on_sign(x, y)) c[0] = 12, c[1] = c[2] = 0.3f; return; }
 	if (g_scene == 4) { if (x < 470 && y > 40 && y < 330) c[0] = 9, c[1] = 11, c[2] = 10; if (x < 480 && y >= 260 && y < 420) c[0] = 12, c[1] = 7, c[2] = 12; if (hypotf(x - 640, y - 230) < 140) c[0] = 2.4f, c[1] = 1.1f, c[2] = 1.8f; return; }
 	const float base[3] = { c[0], c[1], c[2] };
@@ -57,7 +58,7 @@ int main(int argc, char **a)
 	for (int i = 2; i < argc; ++i)
 	{
 		if (sscanf(a[i], "@ds=%d", &ds) + sscanf(a[i], "@tile=%d", &tile) + sscanf(a[i], "@hard=%d", &g_hard) + sscanf(a[i], "@tint=%f", &g_tint) + sscanf(a[i], "@wall=%f", &g_wall) + sscanf(a[i], "@frames=%d", &frames) + sscanf(a[i], "@warm=%d", &warm) + sscanf(a[i], "@still=%d", &still) + sscanf(a[i], "@move=%d", &move) + sscanf(a[i], "@all=%d", &all) + sscanf(a[i], "@swing=%f", &swing) + sscanf(a[i], "@lights=%d", &lights) + sscanf(a[i], "@calm=%f", &calm) + sscanf(a[i], "@haze=%f,%f", haze, haze + 1) + sscanf(a[i], "@own=%f,%f", g_own, g_own + 1) + sscanf(a[i], "@radius=%f", &radius) + sscanf(a[i], "@lamp=%f", &g_lamp) + sscanf(a[i], "@strength=%f", &strength) + sscanf(a[i], "@gain=%f", &gain) > 0) continue;
-		if (!strcmp(a[i], "@vanilla")) vanilla = true; else if (!strcmp(a[i], "@same")) g_same = true; else if (!strcmp(a[i], "@light")) { g_blond = true; kHair[0] = 0.36f; kHair[1] = 0.31f; kHair[2] = 0.24f; } else if (!strcmp(a[i], "@body")) g_scene = 1; else if (!strcmp(a[i], "@ramp")) g_scene = 2; else if (!strcmp(a[i], "@fringe")) g_scene = 3; else if (!strcmp(a[i], "@head")) g_scene = 4; else if (!strcmp(a[i], "@sign")) g_scene = 4, g_sign = true; else if (sscanf(a[i], "@barrel=%d", &g_barrel) == 1) g_scene = 4, g_sign = true; else if (sscanf(a[i], "@max=%lf,%lf,%lf,%lf,%lf", top, top + 1, top + 2, top + 3, top + 4) > 0) {} else if (!strncmp(a[i], "@out=", 5)) out_name = a[i] + 5; else { std::string q = a[i]; const size_t e = q.find('='); if (e != std::string::npos && a[i][0] != '@') extra.push_back({ q.substr(0, e), q.substr(e + 1) }); }
+		if (!strcmp(a[i], "@vanilla")) vanilla = true; else if (!strcmp(a[i], "@same")) g_same = true; else if (!strcmp(a[i], "@posts")) g_posts = true; else if (!strcmp(a[i], "@light")) { g_blond = true; kHair[0] = 0.36f; kHair[1] = 0.31f; kHair[2] = 0.24f; } else if (!strcmp(a[i], "@body")) g_scene = 1; else if (!strcmp(a[i], "@ramp")) g_scene = 2; else if (!strcmp(a[i], "@fringe")) g_scene = 3; else if (!strcmp(a[i], "@head")) g_scene = 4; else if (!strcmp(a[i], "@sign")) g_scene = 4, g_sign = true; else if (sscanf(a[i], "@barrel=%d", &g_barrel) == 1) g_scene = 4, g_sign = true; else if (sscanf(a[i], "@max=%lf,%lf,%lf,%lf,%lf", top, top + 1, top + 2, top + 3, top + 4) > 0) {} else if (!strncmp(a[i], "@out=", 5)) out_name = a[i] + 5; else { std::string q = a[i]; const size_t e = q.find('='); if (e != std::string::npos && a[i][0] != '@') extra.push_back({ q.substr(0, e), q.substr(e + 1) }); }
 	}
 	for (int i = 2; i < argc; ++i) if (!strncmp(a[i], "@own=", 5)) { g_deep = true; if (!strchr(a[i], ',')) g_own[1] = g_own[0]; } g_disc = radius;
 	Gpu gpu; if (!gpu.open(true)) return 2; ID3D11DeviceContext *x = gpu.x;

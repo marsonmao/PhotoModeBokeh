@@ -1,8 +1,15 @@
 # Changelog
 
-## 1.3.3
+## Unreleased
 - Works on game version 2.31 too, next to 2.5.
 - On a game version the mod does not know, it no longer touches the graphics functions at all.
+
+## 1.3.3
+- Fixed: a bright sign no longer leaves a patch of its colour on the shoulder of a blurred person in front of it.
+- The mod now builds its shaders after the game has finished preparing its own, so it no longer slows down that part of the start.
+- Fixed: in the live view with an upscaler, thin hair no longer has tiny square outlines around its tips.
+- Known issue since 1.3.2, not fixed yet: some NVIDIA players get horizontal white lines in saved photos. Until then, untick
+  "Real lens blur in Space photos".
 
 ## 1.3.2
 - New default look, close to a real fast lens: Strength 1.5 and no Highlight boost. Lights keep their colour, a person close to the camera
