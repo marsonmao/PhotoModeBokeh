@@ -35,6 +35,9 @@
 #ifndef FAR_OWN
 #define FAR_OWN EDGE_FIX
 #endif
+#ifndef LENS_COC
+#define LENS_COC 0
+#endif
 #ifndef BEHIND_OUT
 #define BEHIND_OUT (FAR_OWN && LENS_COC)
 #endif
@@ -483,7 +486,7 @@ void Gather(uint2 px)
 #endif
 
 #if SPREAD && FIELD
-    float3 bCol = 0.0, fCol = 0.0; float bW = 0.0, fW = 0.0, fAll = 0.0, fCoc = 0.0;
+    float3 bCol = 0.0, fCol = 0.0; float bW = 0.0, fW = 0.0, fAll = 0.0, fCoc = 0.0; float4 own = float4(centre.rgb, 1.0);
     const float nearR = min(g_tileCoc.SampleLevel(g_smp, uv, 0.0).x * Strength, MaxRadius);
     [branch]
     if (nearR > 0.5 && !(centre.a > 0.0))
@@ -493,6 +496,7 @@ void Gather(uint2 px)
         float first = -1.0;
         const float reach = nearR + 3.0;
         const float wider = HAIR ? 1.2 * nearR / reach : 0.0;
+        const bool  average = LENS_COC && LikeLive();
         [loop]
         for (uint i = 1; i < 127; ++i)
         {
@@ -503,9 +507,10 @@ void Gather(uint2 px)
             [branch] if (Shares > 0.5 && first >= 0.0 && r01 > first + 0.34) break;
             const float2 suv = saturate(uv + float2(c, s) * (r01 * reach) * texel);
             const float over = g_tileCoc.SampleLevel(g_smp, suv, 0.0).x;
-            if (LikeLive() ? over * Strength > 0.5 * nearR : over > 0.0) continue;
+            const bool covered = LikeLive() ? over * Strength > 0.5 * nearR : over > 0.0;
+            if (covered && !average) continue;
             const float4 tap = g_colorCoc.Load(int3(min(int2(suv * ls), int2(ls) - 1), 0));
-            if (tap.a < 0.0 && !(LikeLive() && over > 0.0)) continue;
+            if (covered || (tap.a < 0.0 && !(LikeLive() && over > 0.0))) { if (average && r01 * reach <= nearR) own += float4(tap.rgb, 1.0); continue; }
             if (first < 0.0) first = r01;
             const float  w   = exp2(-BEHIND_NEAR * (r01 - first));
             if (tap.a > 0.0) { const float f = w / (1.0 + tap.a * Strength); fCol += tap.rgb * f; fCoc += tap.a * f; fW += f; fAll += w; }
@@ -513,6 +518,7 @@ void Gather(uint2 px)
         }
         if (fW > 0.0) tile = max(tile, fCoc / fW);
     }
+    own.rgb /= own.a;
     if (bW > 0.0) fAll = lerp(fAll, fW, saturate(3.0 * bW / (bW + fAll)));
     const float hidden = bW + fAll;
     if (bW > 0.0) bCol *= 1.0 / max(1.0 - BEHIND_CALM * Luma(bCol) / bW, 0.02);
@@ -520,15 +526,8 @@ void Gather(uint2 px)
     [branch]
     if (!(tile > 0.0))
     {
-#if SMOOTH_BEHIND && FIELD
-        if (LikeLive() && hidden <= 0.0 && nearR > 0.5 && centre.a < 0.0) { g_outReal[px] = float4(centre.rgb, 0.0); PutKnown(px, ONLY_BEHIND, true); return; }
-#endif
 #if SPREAD && FIELD
-#if SMOOTH_BEHIND
-        if (bW > 0.0) { g_outReal[px] = float4(bCol / bW, 0.0); PutKnown(px, LikeLive() ? ONLY_BEHIND : 0.0); return; }
-#else
-        if (bW > 0.0) { g_outReal[px] = float4(bCol / bW, 0.0); PutImag(px, 0.0); return; }
-#endif
+        if (nearR > 0.5) { g_outReal[px] = float4(bW > 0.0 ? bCol / bW : own.rgb, 0.0); PutKnown(px, LikeLive() ? ONLY_BEHIND : 0.0, LikeLive() && centre.a < 0.0 && !(bW > 0.0)); return; }
 #endif
         g_outReal[px] = float4(centre.rgb, 0.0);
         PutImag(px, float4(centre.rgb, 0.0));
@@ -597,7 +596,7 @@ void Gather(uint2 px)
     }
 
 #if SPREAD && FIELD
-    float3 outc = wsum > 1e-3 ? acc / wsum : fW > 0.0 ? fCol / fW : centre.rgb;
+    float3 outc = wsum > 1e-3 ? acc / wsum : fW > 0.0 ? fCol / fW : own.rgb;
 #else
     float3 outc = wsum > 1e-3 ? acc / wsum : centre.rgb;
 #endif
@@ -615,8 +614,8 @@ void Gather(uint2 px)
 #if SOLID_DISC
 #if SMOOTH_BEHIND && FIELD
     if (LikeLive() && hidden > 0.0 && wsum < BEHIND_FEW * (float)RING_TAPS) wsum = (wsum / (BEHIND_FEW * (float)RING_TAPS) - 1.0) * (float)RING_TAPS / BEHIND_UNIT;
-    const bool lone = LikeLive() && centre.a < 0.0 && hidden <= 0.0 && wsum <= 1e-3;
-    if (lone) wsum = ONLY_BEHIND * (float)RING_TAPS;
+    const bool none = LikeLive() && nearR > 0.5 && !(centre.a > 0.0) && hidden <= 0.0 && wsum <= 1e-3, lone = none && centre.a < 0.0;
+    if (none) wsum = ONLY_BEHIND * (float)RING_TAPS;
 #else
     const bool lone = false;
 #endif

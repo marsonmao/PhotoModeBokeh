@@ -32,6 +32,7 @@ exact files of a release. `unchecked`: never looked at in the game. `tests/relea
 | scan-lines | Photo on an RTX 5070 Ti with 1.3.2: a row of coloured noise every 64 rows, already in the picture before the blur. Not seen on AMD, cause unknown | | | open |
 | gold-sparkle | Photo only: golden sparkles on light, blurred hair tips at Highlight boost 8. Also in 1.3.1 | highlights: glints on hair | bright-lamps | fixed |
 | lamp-discs | Photo only: small lamps on a blurred person become bright white discs; gone with Highlight boost 0. Also in 1.3.1 | highlights: a small lamp on a blurred person | bright-lamps | fixed |
+| lamp-specks | Photo: faint dots inside the blur where a strongly blurred person wears tiny, very bright lamps. Hidden by the large discs of Highlight boost 8 before | highlights: tiny lamps on a strongly blurred person | bright-lamps | fixed |
 | cyan-patch | A blurred person in front of a wall and a bright sign further away: a patch in the colour of the sign on the shoulder, live and in the photo (1.3.1: only live) | strands: sign above a wall; foreground: blurred object in front of a wall | near-head | fixed |
 | near-share | Photo with something at a slightly different distance beside a strongly blurred person in front: up to 15 % of the background shows through solid parts, with faint steps | | | open |
 | near-order | Ground, a wall or a fence that is a little blurred itself shines through a strongly blurred person in front of it: a dark hole between arm and body, a visible outline. Live worse than the photo | person: in front of slightly blurred ground | near-photo | fixed |
@@ -73,7 +74,7 @@ Closed without a cause: soft grey smears in the bangs of one photo (grey-smear),
 - **live-motion:** the same view while V changes the pose, while the camera moves, and one second after: no traces of old hair, no square
   outlines at the tips.
 - **bright-lamps:** Big discs and Night lights, V with light hair blurred in front of and behind the focus, small lamps on and behind her: lamps as bright in
-  the photo as live, no white discs on V, no golden sparkles.
+  the photo as live, no white discs or fine dots on V, no golden sparkles.
 - **near-head:** live, V close and strongly blurred, neon signs behind, upscaler on and off: head smooth from rim to middle, no darker shape with an
   edge. With a dark thing between V and the focus (a barrel) and a sign above it: no patch of the sign on either,
   also in a photo at 4 / 8.

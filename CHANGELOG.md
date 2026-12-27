@@ -5,7 +5,8 @@
   discs, lower = dimmer ones. The same live and in the photo.
 - Your saved settings are converted: Highlight boost 0 becomes 1, boost 8 becomes 2.5. "Big discs" and "Night lights" use 2.5 and look a
   little different from before.
-- Fixed: small lamps on a blurred person no longer become white discs in photos, and light, blurred hair no longer gets golden sparkles.
+- Fixed in photos: small lamps on a blurred person no longer become white discs or leave faint dots, and light, blurred hair no longer gets
+  golden sparkles.
 - "Dreamy glow" is gone: the game's own glow now follows Highlights. Above 1, a face in front of bright lights can get some haze.
 - Fixed: ground, walls or fences close behind a strongly blurred person no longer shine through, for example as a dark hole beside an arm.
 

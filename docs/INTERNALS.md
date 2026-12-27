@@ -47,7 +47,8 @@ Each pass gets 256 bytes, of which the game uses 14 floats:
   really in front of the focus. The radius is then up to 3 % wrong, so radii that close to the largest nearby count as equal (`RadiusOf`), or the
   near layer never covers fully. `HairCover` = may not cover sharp pixels.
 - **Hidden background** under a near object: live, the far layer searches up to 2.2 times the near radius + 3 texels, but not much further than
-  the nearest it finds. Anything blurred at most half as much counts, also in front of the focus, or a sign behind it shines onto the person.
+  the nearest it finds. Anything blurred at most half as much counts, also in front of the focus, or a sign behind it shines onto the person. If it
+  finds none, the object's own colour stands in, averaged over its blur: sharp, tiny lamps on it would show through as dots.
   Photos: radius + 3, and in front of the focus only if the camera moves less because of something near; else its movement shows what is there.
   The less blurred counts more: a wall hides a sign further away. A few sharp samples alone change nothing. At the outline itself the
   background gets the blur right beside it.
