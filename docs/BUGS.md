@@ -26,12 +26,11 @@ exact files of a release. `unchecked`: never looked at in the game. `tests/relea
 | mixed-shaders | After a change of Quality, Clean edges or Solid discs the live view mixes old hair passes with new ones (never released) | wait: the old hair passes are off until the new ones fit | quality-photo | fixed |
 | near-after-wait | A photo that waits over 3 s for its shaders, or is rendered twice, has the patterned discs again (never released) | run: something near is remembered when a photo waits | near-after-wait | fixed |
 | near-head | Live: a close, blurred person in front of bright lights has a dark core with a stepped edge in the head | strands: blurred head in front of signs | near-head | fixed |
-| hair-squares | Live with an upscaler, camera moving: tiny square outlines at the thinnest hair tips | | | open |
+| hair-squares | Live with an upscaler: tiny square outlines at the thinnest hair tips, mostly while the camera moves | strands: uneven blur, posts as dark as the hair | live-hair, live-motion | fixed |
 | live-sparkle | Live with path tracing: a one-frame spark flashes as a light disc (1 in 24 frames) | | | open |
 | rim-glint | Tiny glint (about 30 px at 4K) where a rim light meets the edge of a slightly blurred object | | | open |
-| grey-smear | One photo had soft grey smears in the bangs, cause unknown | | | open |
 | two-people | With two characters the autofocus takes V, also when the game focuses on the other one. Also in 1.3.1 | | | open |
-| gold-sparkle | Photo only: golden sparkles on light, blurred hair tips. Also in 1.3.1 | | | open |
+| gold-sparkle | Photo only: golden sparkles on light, blurred hair tips at Highlight boost 8. Also in 1.3.1. Left as it is: hardly visible at the default look, and a stricter spark limit darkens real small lamps | | | open |
 | lamp-discs | Photo only: small lamps on a blurred person become bright white discs; gone with Highlight boost 0. Also in 1.3.1 | | | open |
 | cyan-patch | A person dissolved by very strong blur in front of a bright sign: a cyan patch with a hard lower edge, live and in the photo (1.3.1: only live) | | | open |
 | sign-over-face | A bright sign right behind the head of a strongly blurred person shines over the face, much more in the photo than live. Seen in one view, upscaler off. Also in 1.3.1 | | | open |
@@ -40,6 +39,8 @@ exact files of a release. `unchecked`: never looked at in the game. `tests/relea
 | close-up | Autofocus very close to the face aimed behind the eyes | run: close-up at 12 cm | close-up | fixed |
 | hotkeys | The three hotkeys: only tested offline | | | unchecked |
 | real-rr | A ray reconstruction photo on a real NVIDIA card: only imitated on AMD | | | unchecked |
+
+Closed without a cause: soft grey smears in the bangs of one photo (grey-smear), not seen since 1.2.3.
 
 ## In-game checks
 
@@ -65,7 +66,8 @@ exact files of a release. `unchecked`: never looked at in the game. `tests/relea
   hair edge as without the wall.
 - **live-hair:** thin hair in front of a bright light, upscaler at its lowest quality and off, face and full body: not worse than vanilla or the last
   release.
-- **live-motion:** the same view while V changes the pose, while the camera moves, and one second after: no traces of old hair.
+- **live-motion:** the same view while V changes the pose, while the camera moves, and one second after: no traces of old hair, no square
+  outlines at the tips.
 - **glow:** V in front of neon signs, Portrait and Default, live and photo: face as in vanilla, no visible haze on the hair, lamps keep a halo. Log:
   "glow: running". "Dreamy glow" at 0.5 and 1: the haze comes back, live and photo alike.
 - **near-head:** live, V close and strongly blurred, neon signs behind, upscaler on and off: head smooth from rim to middle, no darker shape with an

@@ -55,6 +55,8 @@ go "the hair moves, depth 1/3" @ds=3 $M @calm=8.5 @haze=0.8,2.1 @max=66,68,6,14,
 go "the hair moves, as dark as the night, depth 1/3" @ds=3 @same $M @calm=9.7 @haze=0.8,2.9 @max=82,69,4,26,9
 go "the hair moves, see-through edge, depth 1/3" @ds=3 @fringe $M @calm=2.2 @haze=0.8,0.9 @max=70,5,3,2,2
 go "the hair moves, blur 5, depth 1/3" @ds=3 @own=5 $M @calm=3.8 @haze=0.7,1.4 @max=34,45,5,2,3
+go "the hair moves, uneven blur, posts as dark as the hair behind it" @ds=3 @posts @own=1,3 @radius=30 @strength=1.5 @gain=0 $M @frames=2 @max=1,1,13,1,1
+go "the body moves, blur 5 in front of blur 16" @ds=3 @body @own=5 @radius=16 @strength=1.5 @gain=0 $M @frames=2 @max=95,1,8,6,42
 go "the body moves, depth 1/3" @ds=3 @body $M @calm=0.3 @haze=0.8,0.7 @max=114,3,7,4,60
 go "light hair moves, depth 1/2" @ds=2 $L $M @calm=9.4 @haze=0.8,1.8 @max=43,31,15,3,4
 go "light hair moves, depth 1/3" @ds=3 $L $M @calm=14.0 @haze=1.2,4.5 @max=49,36,21,9,6
