@@ -135,7 +135,7 @@ int main(int argc, char **argv)
 				bad += stub_check(v.data()) != 1; const int m = g_frames.idx[(g_frames.num - 1) & 63]; const float x = F(kOffJitter)[0], y = F(kOffJitter)[1];
 				const float a = (pos[0] - home[0]) / 131072.f / R, b = (pos[2] - home[2]) / 131072.f / R; const LensPoint p = m < kFrames ? lens_point(g_mv, m) : LensPoint{};
 				bad += hypotf(a - p.x, b - p.y) > 0.002f; if (!t.runs) { if (n > 0) bad += m != n || photo_sample(x, y) != n; continue; }
-				bad += m != (n < kLens ? n : kShow) || x < -0.91f || x > 0.11f || y < -0.11f || y > 0.91f; if (n == 0) g_lightFrames = 1, jx = x, jy = y, all = 1; else if (n < kLens) { ++all; jx += x; jy += y; g_lightFrames = n + 1; } else ++shows;
+				bad += m != (n < kLens ? n : kShow) || x < -0.8f || x > 0 || y < 0 || y > 0.8f; if (n == 0) g_lightFrames = 1, jx = x, jy = y, all = 1; else if (n < kLens) { ++all; jx += x; jy += y; g_lightFrames = n + 1; } else ++shows;
 			}
 			const bool ok = !bad && (!t.runs || (all == kLens && shows == 3 && fabsf(jx / kLens + 0.4f) < 0.001f && fabsf(jy / kLens - 0.4f) < 0.001f));
 			F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); CHECK(ok && !memcmp(pos, home, 12) && F(kOffJitter)[0] == 1 && !photo_running(), "real light, %s: %d lens points, %d frames show the average, mean sub-pixel offset %.2f %.2f (%d wrong)", t.what, all, shows, jx / kLens, jy / kLens, bad);

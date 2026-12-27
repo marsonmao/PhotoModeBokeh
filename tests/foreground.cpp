@@ -14,7 +14,7 @@ static void back(float x, float y, float *c)
 static bool g_hair = false; static int g_frame = 0;
 static uint32_t dot(int x, int y, int n) { uint32_t h = x * 374761393u + y * 668265263u + n * 2246822519u; h = (h ^ (h >> 13)) * 1274126177u; return (h ^ (h >> 16)) & 1023; }
 static float strand(float x, float y) { float c = 0; for (int i = 0; i < 40; ++i) { const float d = fabsf(x - (200 + i * 14.3f + 6 * sinf(i * 7.1f) + 9 * sinf(y * 0.013f + i))), r = 0.75f + 0.6f * (i % 3); c = fmaxf(c, r + 0.8f - d); } return c < 0 ? 0 : c > 1 ? 1 : c; }
-static bool neon(float x, float y) { return x > 100.2f && x < 102.8f && y > 100 && y < 300; }
+static bool neon(float x, float y) { return x > 100.2f && x < 102.8f && y > 100 && y < 300.5f; }
 static bool hair(float x, float y, int px, int py, float *q) { if (neon(x, y)) { q[0] = q[1] = q[2] = 20; return true; } if (strand(x, y) * 1024 <= dot(px, py, g_frame)) return false; q[0] = q[1] = q[2] = 0.01f; return true; }
 static void front(float x, float y, float *c) { const float t = 0.02f + 0.02f * (fmodf(x + 4000, 90) < 45); c[0] = t * 1.3f; c[1] = t; c[2] = t * 0.9f; if (g_near > 0 && hypotf(x - 560, y - 380) < g_size) { c[0] = g_near; c[1] = g_near * 0.8f; c[2] = g_near * 0.5f; } }
 static void raise(float *q, float s) { const float t = LightSum::top(q); if (t > 1) for (int c = 0; c < 3; ++c) q[c] *= (1 + (t - 1) * s) / t; }
@@ -81,7 +81,7 @@ int main(int argc, char **a)
 		std::vector<float> img(W * H * 9);
 		for (int y = 100; y < H - 100; ++y) for (int xx = 60; xx < W - 60; ++xx)
 		{
-			const int q = y * W + xx; float cov = 0, nn = 0, o[3], t[3]; if (g_hair) { const float X = xx - 0.1f, Y = y - 0.1f; nn = fmaxf(0, fminf(X + 1, 102.8f) - fmaxf(X, 100.2f)) * fmaxf(0, fminf(Y + 1, 300) - fmaxf(Y, 100)); for (int i = 0; i < 25; ++i) cov += strand(X + (i % 5 + 0.5f) / 5, Y + (i / 5 + 0.5f) / 5) / 25; }
+			const int q = y * W + xx; float cov = 0, nn = 0, o[3], t[3]; if (g_hair) { const float X = xx - 0.1f, Y = y - 0.1f; nn = fmaxf(0, fminf(X + 1, 102.8f) - fmaxf(X, 100.2f)) * fmaxf(0, fminf(Y + 1, 300.5f) - fmaxf(Y, 100)); for (int i = 0; i < 25; ++i) cov += strand(X + (i % 5 + 0.5f) / 5, Y + (i / 5 + 0.5f) / 5) / 25; }
 			float r[3], neon[3] = { 20, 20, 20 }; raise(neon, highlights); for (int c = 0; c < 3; ++c) r[c] = (float)pure[q * 3 + c]; const float tm = 1 / (1 + LightSum::top(r)); for (int c = 0; c < 3; ++c) t[c] = (1 - cov - nn) * r[c] * tm + cov * 0.01f / 1.01f + nn * neon[0] / (1 + neon[0]); const float ti = 1 / (1 - LightSum::top(t));
 			look(q, o); double eo = 0, el = 0; for (int c = 0; c < 3; ++c) { const double want = 255 * disp(t[c] * ti), old = 255 * lin_to_srgb(sum[q * 3 + c]), now = 255 * disp(o[c]); eo = fmax(eo, fabs(old - want)); el = fmax(el, fabs(now - want)); img[q * 3 + c] = (float)want / 255; img[(W * H + q) * 3 + c] = (float)old / 255; img[(2 * W * H + q) * 3 + c] = (float)now / 255; }
 			const int k = nn > 0 ? 3 : cov > 0.02f ? 2 : 1; for (int j : { 0, k }) { reg[j].o += eo * eo; reg[j].l += el * el; reg[j].k++; reg[j].ow = fmax(reg[j].ow, eo); reg[j].lw = fmax(reg[j].lw, el); }

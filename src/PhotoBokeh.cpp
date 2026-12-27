@@ -900,7 +900,7 @@ static void worker()
 		write_status(failed ? "error" : state_text(cur), g_blocked ? g_blocked.load() : buildErr);
 
 		const auto now = std::chrono::steady_clock::now();
-		light_idle();
+		light_idle(); free_retired();
 		if (dev && g_compile && g_complete) meter_build(dev, g_compile);
 		if (dev && g_compile && g_complete && haveBuilt && !failed && (g_photoSet || !g_mvReady || !cur.movingCamera))
 			past_build(dev, cur.hair && g_mvReady && g_gate && hair_memory(built), shader_key(built) + std::to_string(pastGen),
