@@ -55,7 +55,7 @@ check(json.loads(files.get("status.json", "{}")).get("state") == "asked", "a new
 PRESETS = ["Default", "Portrait", "Big discs", "Night lights", "Cinema"]
 frame(); frame(); check(not seen, "nothing on the screen while the overlay is closed")
 L.execute("events.onOverlayOpen()"); frame(); names = dict(seen); print("      %d controls: %s" % (len(names), ", ".join(n.lstrip("#") for n in names)))
-base = saved(); LIM = {"strength": (.25, 6), "max_radius": (16, 96), "blade_rotation": (0, 360), "highlights": (0, 8), "sharp_depth": (0, 40), "cat_eye": (0, 1), "anamorphic": (0, 1), "disc_edge": (-1, 1), "fringe": (0, 1)}
+base = saved(); LIM = {"strength": (.25, 6), "max_radius": (16, 96), "blade_rotation": (0, 360), "highlights": (0, 8), "bloom": (0, 8), "sharp_depth": (0, 40), "cat_eye": (0, 1), "anamorphic": (0, 1), "disc_edge": (-1, 1), "fringe": (0, 1)}
 def fine(s): return all(type(s[k]) is type(v) or {type(s[k]), type(v)} <= {int, float} for k, v in base.items()) and all(lo <= s[k] <= hi for k, (lo, hi) in LIM.items()) and s["blades"] in (0, 5, 6, 7, 8, 9) and s["quality"] in (48, 96, 128)
 do("Aperture shape", 2)
 dead = []
