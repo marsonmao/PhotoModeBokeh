@@ -1,11 +1,17 @@
 #pragma once
+
+#include "../base/Common.h"
+
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <variant>
 
 constexpr int kBodies = 8, kBodyParts = 10;
-struct Body { double eye[2][3], head[3], ahead[3], part[kBodyParts][3]; };
+struct Body
+{
+	double eye[2][3], head[3], ahead[3], part[kBodyParts][3];
+};
 
 struct Settings
 {
@@ -97,8 +103,16 @@ static bool json_number(const std::string &json, const char *key, double &out)
 {
 	const char *text = json_value(json, key);
 	if (!text) return false;
-	if (!strncmp(text, "true", 4)) { out = 1; return true; }
-	if (!strncmp(text, "false", 5)) { out = 0; return true; }
+	if (!strncmp(text, "true", 4))
+	{
+		out = 1;
+		return true;
+	}
+	if (!strncmp(text, "false", 5))
+	{
+		out = 0;
+		return true;
+	}
 	char *end = nullptr;
 	out = strtod(text, &end);
 	return end != text;
@@ -129,25 +143,34 @@ static Settings parse_settings(const std::string &json)
 	{
 		double number;
 		if (!json_number(json, one.key, number)) continue;
-		std::visit([&](auto member) {
-			using T = std::decay_t<decltype(s.*member)>;
-			if constexpr (std::is_same_v<T, bool>) s.*member = number != 0;
-			else s.*member = std::clamp((T)number, (T)one.lo, (T)one.hi);
-		}, one.value);
+		std::visit(
+			[&](auto member) {
+				using T = std::decay_t<decltype(s.*member)>;
+				if constexpr (std::is_same_v<T, bool>)
+					s.*member = number != 0;
+				else
+					s.*member = std::clamp((T)number, (T)one.lo, (T)one.hi);
+			},
+			one.value);
 	}
 	if (s.blades < 5) s.blades = 0;
 	read_bodies(json, s);
 	return s;
 }
 
-static bool read_settings_file(const std::wstring &path, std::string &json)
+static bool read_text_file(const std::wstring &path, std::string &text)
 {
 	FILE *file = _wfopen(path.c_str(), L"rb");
 	if (!file) return false;
-	json.clear();
-	char part[4096];
-	while (const size_t n = fread(part, 1, sizeof part, file)) json.append(part, n);
+	text.clear();
+	char part[8192];
+	while (const size_t n = fread(part, 1, sizeof part, file)) text.append(part, n);
 	fclose(file);
+	return true;
+}
+static bool read_settings_file(const std::wstring &path, std::string &json)
+{
+	if (!read_text_file(path, json)) return false;
 	const size_t last = json.find_last_not_of(" \t\r\n");
 	return last != std::string::npos && json[last] == '}';
 }

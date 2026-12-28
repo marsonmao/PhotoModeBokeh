@@ -35,7 +35,7 @@ with ThreadPoolExecutor(4) as pool: codes = list(pool.map(lambda j: bytecode(*j[
 for i, f in enumerate(fixed):
     same = codes[3 * i] is not None and len(set(codes[3 * i:3 * i + 3])) == 1; ok &= same
     print(f"{f[0]:20s} {f[2]}: {'OK   the same code at every quality' if same else 'FAIL quality changes this code: the plugin must not reuse it'}")
-cpp = open('src/PhotoBokeh.cpp', encoding='utf-8').read(); once = 'kind == GATHER || kind == FILL ? st.quality : 128' in cpp; ok &= once
+cpp = open('src/passes/Shaders.h', encoding='utf-8').read(); once = 'kind == GATHER || kind == FILL ? st.quality : 128' in cpp; ok &= once
 print(f"{'OK  ' if once else 'FAIL'} a new quality compiles only the shaders that use it")
 if len(sys.argv) > 2:
     old = open(sys.argv[2], 'rb').read()

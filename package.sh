@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail; cd "$(dirname "$0")"; . ./env.sh
-ver=$(sed -nE 's/#define PB_VERSION_(MAJOR|MINOR|PATCH) ([0-9]+)/\2/p' src/PhotoBokeh.cpp | paste -sd.)
+ver=$(sed -nE 's/#define PB_VERSION_(MAJOR|MINOR|PATCH) ([0-9]+)/\2/p' src/base/Version.h | paste -sd.)
 stage=build/stage; rm -rf "${stage:?}"
 R="$stage/red4ext/plugins/PhotoBokeh"; C="$stage/bin/x64/plugins/cyber_engine_tweaks/mods/PhotoBokeh"; mkdir -p "$R" "$C" dist
 join_shader; cp build/PhotoBokeh.dll build/PhotoBokeh.hlsl LICENSE "$R/"

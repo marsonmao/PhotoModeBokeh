@@ -1,12 +1,36 @@
 #pragma once
 
-struct DofInfo { float focus, coc, scale, ndcPerTexel, farSlope; bool lost = false; };
+#include "Settings.h"
+
+struct DofInfo
+{
+	float focus, coc, scale, ndcPerTexel, farSlope;
+	bool lost = false;
+};
 constexpr int kFrames = 25;
 constexpr int kLens = 22, kShow = kFrames;
 static std::atomic<bool> g_lightBroken{ false };
 
-enum { LOOK_STRENGTH, LOOK_MAX_RADIUS, LOOK_FREE, LOOK_HIGHLIGHTS, LOOK_BLADES, LOOK_BLADE_ROT, LOOK_ANAMORPHIC, LOOK_CAT_EYE,
-	LOOK_DISC_EDGE, LOOK_FRINGE, LOOK_EDGE, LOOK_GAP, LOOK_FOCUS_VIEW, LOOK_HELD, LOOK_ROOM, LOOK_VALID, LOOK_SIZE, LOOK_CHOSEN = LOOK_HELD };
+enum {
+	LOOK_STRENGTH,
+	LOOK_MAX_RADIUS,
+	LOOK_FREE,
+	LOOK_HIGHLIGHTS,
+	LOOK_BLADES,
+	LOOK_BLADE_ROT,
+	LOOK_ANAMORPHIC,
+	LOOK_CAT_EYE,
+	LOOK_DISC_EDGE,
+	LOOK_FRINGE,
+	LOOK_EDGE,
+	LOOK_GAP,
+	LOOK_FOCUS_VIEW,
+	LOOK_HELD,
+	LOOK_ROOM,
+	LOOK_VALID,
+	LOOK_SIZE,
+	LOOK_CHOSEN = LOOK_HELD
+};
 struct MvSettings : Settings
 {
 	bool photo = false;
