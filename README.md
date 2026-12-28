@@ -56,8 +56,11 @@ pictures in the pull request. The captures hold game data, so they are not in th
 
 | Folder | Content |
 |---|---|
-| `src/PhotoBokeh.cpp` | the plugin: finds the blur passes and swaps in ours |
-| `src/MultiView.h`, `src/DofConstants.h` | camera positions for photos, focus and aperture |
+| `src/plugin/`, `src/PhotoBokeh.cpp` | start and stop, log, status, the thread that reads settings and builds shaders |
+| `src/photo/` | a Space photo from the key press to the saved picture |
+| `src/passes/` | what we add to a frame: blur, hair, exposure, bloom, averaging in real light |
+| `src/lens/` | settings, lens maths, autofocus: no game and no graphics card |
+| `src/game/` | the game itself: its code, its shaders, its Direct3D calls |
 | `src/shaders/` | the blur itself, one file per job; the build joins them into `PhotoBokeh.hlsl`, compiled when the game runs |
 | `src/cet/init.lua` | the panel and the focus slider |
 | `tests/` | offline tests |
