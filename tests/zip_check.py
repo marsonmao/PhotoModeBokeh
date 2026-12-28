@@ -7,7 +7,7 @@ top = re.search(r"^## (\S+)", open("CHANGELOG.md", encoding="utf-8").read(), re.
 newest = max(os.path.getmtime(f) for f in glob.glob("src/**/*.cpp", recursive=True) + glob.glob("src/**/*.h", recursive=True))
 check(os.path.getmtime("build/PhotoBokeh.dll") >= newest, "the DLL is newer than its sources")
 R, C = "red4ext/plugins/PhotoBokeh/", "bin/x64/plugins/cyber_engine_tweaks/mods/PhotoBokeh/"
-want = {R + "PhotoBokeh.dll": "build/PhotoBokeh.dll", R + "PhotoBokeh.hlsl": "src/shaders/PhotoBokeh.hlsl", R + "LICENSE": "LICENSE", C + "init.lua": "src/cet/init.lua",
+want = {R + "PhotoBokeh.dll": "build/PhotoBokeh.dll", R + "PhotoBokeh.hlsl": "build/PhotoBokeh.hlsl", R + "LICENSE": "LICENSE", C + "init.lua": "src/cet/init.lua",
         R + "THIRD_PARTY_MinHook_LICENSE.txt": None, R + "THIRD_PARTY_MinGW-w64_LICENSE.txt": None}
 path = "dist/PhotoModeBokeh_v%s.zip" % ver
 if not os.path.exists(path): print("      no zip for %s yet" % ver); sys.exit(bad)

@@ -3,7 +3,7 @@ set -euo pipefail; cd "$(dirname "$0")"; . ./env.sh
 ver=$(sed -nE 's/#define PB_VERSION_(MAJOR|MINOR|PATCH) ([0-9]+)/\2/p' src/PhotoBokeh.cpp | paste -sd.)
 stage=build/stage; rm -rf "${stage:?}"
 R="$stage/red4ext/plugins/PhotoBokeh"; C="$stage/bin/x64/plugins/cyber_engine_tweaks/mods/PhotoBokeh"; mkdir -p "$R" "$C" dist
-cp build/PhotoBokeh.dll src/shaders/PhotoBokeh.hlsl LICENSE "$R/"
+join_shader; cp build/PhotoBokeh.dll build/PhotoBokeh.hlsl LICENSE "$R/"
 cp $MH/LICENSE.txt "$R/THIRD_PARTY_MinHook_LICENSE.txt"
 cp third_party/COPYING.MinGW-w64-runtime.txt "$R/THIRD_PARTY_MinGW-w64_LICENSE.txt"
 cp src/cet/init.lua "$C/"

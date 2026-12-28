@@ -44,7 +44,7 @@ if 'shader' in sys.argv:
     with open('build/zone_in.bin', 'wb') as f:
         f.write(np.int32([W, H, 25]).tobytes() + np.float32([F, S]).tobytes())
         for p in pts: c, z = shot(p, lambda c: c); f.write(np.float32([p[0]/W, p[1]/H]).tobytes() + np.float32(1/z).tobytes() + np.float32(np.dstack([c, np.ones((H, W))])).tobytes())
-    print(subprocess.run([__import__('os').path.abspath('build/zone.exe'), 'src/shaders/PhotoBokeh.hlsl', 'build/zone_in.bin', 'build/zone_out.bin'], capture_output=True, text=True).stdout.strip()[-300:])
+    print(subprocess.run([__import__('os').path.abspath('build/zone.exe'), 'build/PhotoBokeh.hlsl', 'build/zone_in.bin', 'build/zone_out.bin'], capture_output=True, text=True).stdout.strip()[-300:])
     kept = np.fromfile('build/zone_out.bin', np.float32).reshape(25, H, W, 4)[..., :3].mean(0); print('SHADER result:')
 sharp = shot((0, 0), lambda c: c)[0]
 m = dict(face=np.s_[60:240, 110:270], strands=np.s_[20:280, 300:430], face_edge=np.s_[90:210, 290:325], background=np.s_[20:280, 480:550])

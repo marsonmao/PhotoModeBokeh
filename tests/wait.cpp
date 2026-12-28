@@ -14,7 +14,7 @@ static void STDMETHODCALLTYPE no_pipeline(ID3D12GraphicsCommandList *, ID3D12Pip
 int main(int, char **argv)
 {
 	g_log = stdout; g_mvReady = true; wchar_t p[MAX_PATH]; GetFullPathNameW(L"build\\wait\\", MAX_PATH, p, nullptr); CreateDirectoryW(p, nullptr); g_cetDir = g_dir = p; (void)argv;
-	CopyFileW(L"src\\shaders\\PhotoBokeh.hlsl", (g_dir + L"PhotoBokeh.hlsl").c_str(), FALSE);
+	CopyFileW(L"build\\PhotoBokeh.hlsl", (g_dir + L"PhotoBokeh.hlsl").c_str(), FALSE);
 	HMODULE dd = LoadLibraryA("d3d12.dll"), dx = LoadLibraryA("dxgi.dll"); g_compile = (PFN_Compile)GetProcAddress(LoadLibraryA("d3dcompiler_47.dll"), "D3DCompile");
 	IDXGIFactory4 *f = nullptr; ((HRESULT(WINAPI *)(REFIID, void **))GetProcAddress(dx, "CreateDXGIFactory1"))(__uuidof(IDXGIFactory4), (void **)&f); IDXGIAdapter *ad = nullptr; f->EnumWarpAdapter(__uuidof(IDXGIAdapter), (void **)&ad);
 	ID3D12Device *d = nullptr; if (FAILED(((PFN_D3D12_CREATE_DEVICE)GetProcAddress(dd, "D3D12CreateDevice"))(ad, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), (void **)&d))) { puts("no software renderer"); return 1; }

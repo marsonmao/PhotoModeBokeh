@@ -58,7 +58,7 @@ pictures in the pull request. The captures hold game data, so they are not in th
 |---|---|
 | `src/PhotoBokeh.cpp` | the plugin: finds the blur passes and swaps in ours |
 | `src/MultiView.h`, `src/DofConstants.h` | camera positions for photos, focus and aperture |
-| `src/shaders/PhotoBokeh.hlsl` | the blur itself, compiled when the game runs |
+| `src/shaders/` | the blur itself, one file per job; the build joins them into `PhotoBokeh.hlsl`, compiled when the game runs |
 | `src/cet/init.lua` | the panel and the focus slider |
 | `tests/` | offline tests |
 
