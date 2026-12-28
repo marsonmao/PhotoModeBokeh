@@ -1,20 +1,77 @@
-local DEFAULTS = {
-    enabled = true,
-    strength = 1.5,
-    max_radius = 80,
-    blades = 0,
-    blade_rotation = 0,
-    highlights = 1.0,
-    bloom = 1.0,
-    quality = 128,
-    cat_eye = 0.0,
-    anamorphic = 0.0,
-    disc_edge = 0.0,
-    fringe = 0.0,
-    sharp_depth = 20,
-    moving_camera = true,
-    eye_focus = true,
+local SECTIONS = {
+    switch = {
+        { key = "enabled", default = true },
+    },
+    size = {
+        { key = "strength", default = 1.5, lo = 0.25, hi = 6.0, step = 0.25, format = "x%.2f", look = true },
+    },
+    focus = {
+        { key = "sharp_depth", default = 20, lo = 0, hi = 40, step = 5, format = "%.0f %%" },
+        { key = "focus_view", live = true },
+        { key = "eye_focus", default = true },
+        { key = "moving_camera", default = true },
+    },
+    discs = {
+        { key = "highlights", default = 1.0, lo = 0.0, hi = 8.0, step = 0.1, format = "%.1f", one = "1.0 = real lens", look = true },
+        { key = "bloom", default = 1.0, lo = 0.0, hi = 8.0, step = 0.1, format = "%.1f", one = "1.0 = the game", look = true },
+        { key = "blades", default = 0, values = { 0, 5, 6, 7, 8, 9 }, look = true },
+        { key = "blade_rotation", default = 0, lo = 0, hi = 360, step = 5, format = "%.0f deg", needs = "blades", look = true },
+        { key = "cat_eye", default = 0.0, lo = 0.0, hi = 1.0, step = 0.1, format = "%.1f", look = true },
+        { key = "anamorphic", default = 0.0, lo = 0.0, hi = 1.0, step = 0.1, format = "%.1f", look = true },
+        { key = "disc_edge", default = 0.0, lo = -1.0, hi = 1.0, step = 0.1, format = "%.1f", look = true },
+        { key = "fringe", default = 0.0, lo = 0.0, hi = 1.0, step = 0.1, format = "%.1f", look = true },
+    },
+    advanced = {
+        { key = "quality", default = 128, values = { 48, 96, 128 } },
+        { key = "max_radius", default = 80, lo = 16, hi = 96, step = 4, look = true },
+    },
 }
+
+local TEXT = {
+    enabled = { "Bokeh on  (off = vanilla DoF)",
+        "Off = the game's own depth of field.\nHandy for quick before/after comparisons." },
+    strength = { "Strength",
+        "Blur size compared with vanilla: x1 = vanilla amount, x1.5 = default, above x2 = more than a real lens.\nPhoto Mode's aperture still sets the base (lowest = most blur)." },
+    sharp_depth = { "Sharp depth",
+        "Makes the sharp range around the focus wider or thinner, in the live view and in photos.\nPhoto Mode's aperture sets the range itself: lowest = razor thin with the biggest blur, higher = more in focus,\nslider at its maximum = everything sharp. Raise this if the nose or hair goes soft; 0 = a pure lens at every aperture." },
+    focus_view = { "Show what is in focus",
+        "Shows in green what is in focus.\nOnly visible while this overlay is open, so it never ends up in a photo." },
+    eye_focus = { "Autofocus on the eyes",
+        "Photo Mode's autofocus lands behind V, more so near the edge of the picture. This puts it on the nearest eye,\non the back of the head if V looks away, or on the body if the head is not in the picture.\nWith Photo Mode's autofocus off, your own focus distance is used." },
+    moving_camera = { "Real lens blur in Space photos",
+        "Space photos only: the camera moves a few centimetres between the frames of a photo, like light\nthrough a real lens. Cleaner hair and edges, no extra photo time. The live view stays the same." },
+    highlights = { "Highlights",
+        "How bright lights are in the picture, sharp or blurred.\n1 = like a real lens. More: brighter discs. Less: lights fade into the blur." },
+    bloom = { "Bloom strength",
+        "The soft glow around everything bright, sharp or blurred.\n1 = the game's own glow, 0 = none." },
+    blades = { "Aperture shape",
+        "Shape of the light discs.\nRound = modern lens; blades give polygon discs like a stopped-down lens.",
+        { "Round", "5 blades", "6 blades", "7 blades", "8 blades", "9 blades" } },
+    blade_rotation = { "Blade rotation",
+        "Turns the polygon discs. Only for shapes with blades." },
+    cat_eye = { "Cat-eye",
+        "Squashes the discs towards the corners of the picture, like a fast lens wide open." },
+    anamorphic = { "Anamorphic",
+        "Tall oval discs, the look of anamorphic film lenses. 1 = half as wide as tall." },
+    disc_edge = { "Disc edge",
+        "How each disc is filled.\nBelow 0: fades towards the rim (creamy). Above 0: bright rim (soap bubbles)." },
+    fringe = { "Colour fringe",
+        "Warm rim and bluish centre on the light discs, like an old lens.\nSubtle; pairs well with a bright disc edge. 0 = off." },
+    quality = { "Quality",
+        "Samples per pixel. Higher = smoother discs, slightly slower.\nA new choice takes a few seconds the first time.",
+        { "Fast (48)", "Normal (96)", "High (128)" } },
+    max_radius = { "Blur size limit",
+        "Caps the biggest discs; only matters when blur would exceed it.\nLower it if far lights look too big or grainy." },
+}
+
+local ROWS, DEFAULTS, LOOK_KEYS = {}, {}, {}
+for _, section in pairs(SECTIONS) do
+    for _, row in ipairs(section) do
+        ROWS[row.key] = row
+        if not row.live then DEFAULTS[row.key] = row.default end
+        if row.look then LOOK_KEYS[#LOOK_KEYS + 1] = row.key end
+    end
+end
 
 local GOOD, BUSY, NOTE = { 0.55, 0.85, 0.55 }, { 1.0, 0.85, 0.35 }, { 1.0, 0.65, 0.35 }
 local STATES = {
@@ -31,8 +88,6 @@ local STATES = {
     stopped     = { "Plugin not running: is RED4ext installed?", NOTE },
 }
 
-local LOOK_KEYS = { "strength", "max_radius", "blades", "blade_rotation", "highlights", "bloom",
-                    "cat_eye", "anamorphic", "disc_edge", "fringe" }
 local PRESETS = {
     { name = "Default",      hint = "Like a fast real lens: soft background, lights keep their colour.", v = {} },
     { name = "Portrait",     hint = "Creamier background, slight cat-eye, lights stay calm.",
@@ -50,21 +105,14 @@ local overlayOpen = false
 local dirty, lastSave = false, 0
 local before = nil
 local status, lastStatusRead, statusAsked = {}, -10, 0
-local focusView = false
-local photoMode = false
+local live = { photo_mode = false, focus_view = false, autofocus = true, bodies = {} }
 local lastModeCheck = -10
 local panelY = 0
-local autofocus = true
 
 local characters = {}
-local bodies, lastBodies = {}, -10
+local lastBodies = -10
 local PARTS = { "Chest", "Hips", "RightHand", "LeftHand", "RightForeArm", "LeftForeArm", "RightLeg", "LeftLeg", "RightFoot", "LeftFoot" }
 local EYE = { x = 0.049, y = -0.100, z = 0.033 }
-
-local SHAPES = { "Round", "5 blades", "6 blades", "7 blades", "8 blades", "9 blades" }
-local SHAPE_VALUE = { 0, 5, 6, 7, 8, 9 }
-local QUALITIES = { "Fast (48)", "Normal (96)", "High (128)" }
-local QUALITY_VALUE = { 48, 96, 128 }
 
 local function copyDefaults()
     local t = {}
@@ -83,7 +131,8 @@ local function load()
                 if DEFAULTS[k] == nil or type(v) == type(DEFAULTS[k]) then S[k] = v end
             end
             if type(S.highlight_gain) == "number" then S.highlights = 1 + S.highlight_gain * 1.5 / 8 end
-            S.photo_mode, S.focus_view, S.eyes, S.bodies, S.autofocus, S.highlight_gain, S.highlight_threshold, S.glow, S.smooth, S.clean_edges = nil
+            for k in pairs(live) do S[k] = nil end
+            for _, k in ipairs({ "eyes", "highlight_gain", "highlight_threshold", "glow", "smooth", "clean_edges" }) do S[k] = nil end
         end
     end
 end
@@ -93,10 +142,9 @@ local function save()
     if f then
         local out = {}
         for k, v in pairs(S) do out[k] = v end
-        out.photo_mode = photoMode
-        out.focus_view = focusView and overlayOpen
-        out.autofocus = autofocus
-        if #bodies > 0 then out.bodies = bodies end
+        for k, v in pairs(live) do out[k] = v end
+        out.focus_view = live.focus_view and overlayOpen
+        if #live.bodies == 0 then out.bodies = nil end
         f:write(json.encode(out))
         f:close()
     end
@@ -144,7 +192,7 @@ local function readAutofocus()
         local ok, visible = pcall(function() return focusItem:GetRootWidget():IsVisible() end)
         if ok then on = not visible end
     end
-    if on ~= autofocus then autofocus = on; dirty = true end
+    if on ~= live.autofocus then live.autofocus = on; dirty = true end
 end
 
 local function readBodies()
@@ -179,9 +227,9 @@ local function readBodies()
         if ok then for _, v in ipairs(one) do out[#out + 1] = v end end
         if #out >= 8 * 42 then break end
     end
-    local moved = #out ~= #bodies
-    for i = 1, #out do moved = moved or math.abs(out[i] - bodies[i]) > 0.001 end
-    if moved then bodies = out; dirty = true end
+    local moved = #out ~= #live.bodies
+    for i = 1, #out do moved = moved or math.abs(out[i] - live.bodies[i]) > 0.001 end
+    if moved then live.bodies = out; dirty = true end
 end
 
 registerForEvent("onInit", function()
@@ -211,8 +259,8 @@ local function speedUpFocus(dt)
     focusItem:ForceValue(math.max(FOCUS_MIN, math.min(100.0, v + dir * v * 0.8 * dt)), true)
 end
 
-registerForEvent("onOverlayOpen", function() overlayOpen = true; if focusView then save() end end)
-registerForEvent("onOverlayClose", function() overlayOpen = false; if focusView or dirty then save() end end)
+registerForEvent("onOverlayOpen", function() overlayOpen = true; if live.focus_view then save() end end)
+registerForEvent("onOverlayClose", function() overlayOpen = false; if live.focus_view or dirty then save() end end)
 
 local function inPhotoMode()
     local ok, on = pcall(function() return GetSingleton("gamePhotoModeSystem"):IsPhotoModeActive() end)
@@ -223,26 +271,28 @@ registerForEvent("onUpdate", function(dt)
     if os.clock() - lastModeCheck > 0.1 then
         lastModeCheck = os.clock()
         local on = inPhotoMode()
-        if on ~= photoMode then
-            photoMode = on
-            if not on then focusItem = nil; characters, bodies = {}, {} end
+        if on ~= live.photo_mode then
+            live.photo_mode = on
+            if not on then focusItem = nil; characters, live.bodies = {}, {} end
             save()
         end
         if on then readAutofocus() end
     end
-    if photoMode and S.eye_focus and os.clock() - lastBodies > 0.2 then lastBodies = os.clock(); readBodies() end
-    if focusItem and photoMode and not pcall(speedUpFocus, dt) then focusItem = nil end
+    if live.photo_mode and S.eye_focus and os.clock() - lastBodies > 0.2 then lastBodies = os.clock(); readBodies() end
+    if focusItem and live.photo_mode and not pcall(speedUpFocus, dt) then focusItem = nil end
     if dirty and os.clock() - lastSave > 0.03 then save() end
 end)
 
 local function hotkey(id, text, change)
-    registerHotkey(id, text, function() if photoMode then change(); save() end end)
+    registerHotkey(id, text, function() if live.photo_mode then change(); save() end end)
 end
 hotkey("pb_toggle", "Toggle bokeh (compare with vanilla)", function() S.enabled = not S.enabled end)
-hotkey("pb_stronger", "Bokeh: stronger", function() S.strength = math.min(6.0, S.strength + 0.25) end)
-hotkey("pb_weaker", "Bokeh: weaker", function() S.strength = math.max(0.25, S.strength - 0.25) end)
-
-local function changed(c) if c then dirty = true end end
+local function nudgeStrength(direction)
+    local row = ROWS.strength
+    S.strength = math.min(row.hi, math.max(row.lo, S.strength + direction * row.step))
+end
+hotkey("pb_stronger", "Bokeh: stronger", function() nudgeStrength(1) end)
+hotkey("pb_weaker", "Bokeh: weaker", function() nudgeStrength(-1) end)
 
 local function hovered() return ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled) end
 
@@ -252,59 +302,57 @@ local function help(text)
     if hovered() then ImGui.SetTooltip(text) end
 end
 
-local function stepper(label, value, lo, hi, step, fmt, isInt, hint)
-    local id = "##" .. label
-    local nudged, c, v = false, false, value
+local function drawSwitch(value, label)
+    return (ImGui.Checkbox(label, value))
+end
+
+local function drawChoice(value, label, values, names)
+    ImGui.PushItemWidth(ImGui.GetFontSize() * 10.85 + 2 * ImGui.GetFrameHeight())
+    local index, chosen = ImGui.Combo(label, indexOf(values, value) - 1, names, #names)
+    ImGui.PopItemWidth()
+    return chosen and values[index + 1] or value
+end
+
+local function drawNumber(value, label, row)
+    local id, new, changed, step = "##" .. label, value, false, 0
     ImGui.PushButtonRepeat(true)
-    if ImGui.ArrowButton(id .. "_dec", ImGuiDir.Left) then v = value - step; nudged = true end
+    if ImGui.ArrowButton(id .. "_dec", ImGuiDir.Left) then step = -row.step end
     ImGui.SameLine()
     ImGui.PushItemWidth(ImGui.GetFontSize() * 10)
-    if isInt then
-        local nv, ch = ImGui.SliderInt(id, value, lo, hi); if ch then v = nv; c = true end
-    else
-        local nv, ch = ImGui.SliderFloat(id, value, lo, hi, fmt); if ch then v = nv; c = true end
-    end
+    if row.format then new, changed = ImGui.SliderFloat(id, value, row.lo, row.hi, value == 1 and row.one or row.format)
+    else new, changed = ImGui.SliderInt(id, value, row.lo, row.hi) end
     ImGui.PopItemWidth()
     ImGui.SameLine()
-    if ImGui.ArrowButton(id .. "_inc", ImGuiDir.Right) then v = value + step; nudged = true end
+    if ImGui.ArrowButton(id .. "_inc", ImGuiDir.Right) then step = row.step end
     ImGui.PopButtonRepeat()
     ImGui.SameLine()
     ImGui.Text(label)
+    if step ~= 0 then new = math.floor((value + step) / row.step + 0.5) * row.step
+    elseif not changed then return value end
+    return math.min(row.hi, math.max(row.lo, new))
+end
+
+local function drawRow(row)
+    local store, text = row.live and live or S, TEXT[row.key]
+    local label, hint, names = text[1], text[2], text[3]
+    local value, new = store[row.key], nil
+    if row.needs then ImGui.BeginDisabled(S[row.needs] == 0) end
+    if row.values then new = drawChoice(value, label, row.values, names)
+    elseif row.step then new = drawNumber(value, label, row)
+    else new = drawSwitch(value, label) end
     help(hint)
-    if nudged then v = math.floor(v / step + 0.5) * step end
-    if nudged or c then
-        v = math.min(hi, math.max(lo, v))
-        dirty = true
+    if row.needs then ImGui.EndDisabled() end
+    if new ~= value then store[row.key] = new; dirty = true end
+end
+
+local function drawSection(name, title)
+    if title then
+        ImGui.Spacing()
+        ImGui.Text(title)
+        ImGui.Separator()
     end
-    return v
+    for _, row in ipairs(SECTIONS[name]) do drawRow(row) end
 end
-
-local function combo(label, value, names, values, hint)
-    ImGui.PushItemWidth(ImGui.GetFontSize() * 10.85 + 2 * ImGui.GetFrameHeight())
-    local index, c = ImGui.Combo(label, indexOf(values, value) - 1, names, #names)
-    ImGui.PopItemWidth()
-    changed(c); help(hint)
-    return c and values[index + 1] or value
-end
-
-local HINTS = {
-    enabled     = "Off = the game's own depth of field.\nHandy for quick before/after comparisons.",
-    strength    = "Blur size compared with vanilla: x1 = vanilla amount, x1.5 = default, above x2 = more than a real lens.\nPhoto Mode's aperture still sets the base (lowest = most blur).",
-    limit       = "Caps the biggest discs; only matters when blur would exceed it.\nLower it if far lights look too big or grainy.",
-    shape       = "Shape of the light discs.\nRound = modern lens; blades give polygon discs like a stopped-down lens.",
-    rotation    = "Turns the polygon discs. Only for shapes with blades.",
-    highlights  = "How bright lights are in the picture, sharp or blurred.\n1 = like a real lens. More: brighter discs. Less: lights fade into the blur.",
-    bloom       = "The soft glow around everything bright, sharp or blurred.\n1 = the game's own glow, 0 = none.",
-    cat_eye     = "Squashes the discs towards the corners of the picture, like a fast lens wide open.",
-    anamorphic  = "Tall oval discs, the look of anamorphic film lenses. 1 = half as wide as tall.",
-    disc_edge   = "How each disc is filled.\nBelow 0: fades towards the rim (creamy). Above 0: bright rim (soap bubbles).",
-    fringe      = "Warm rim and bluish centre on the light discs, like an old lens.\nSubtle; pairs well with a bright disc edge. 0 = off.",
-    sharp_depth = "Makes the sharp range around the focus wider or thinner, in the live view and in photos.\nPhoto Mode's aperture sets the range itself: lowest = razor thin with the biggest blur, higher = more in focus,\nslider at its maximum = everything sharp. Raise this if the nose or hair goes soft; 0 = a pure lens at every aperture.",
-    focus_view  = "Shows in green what is in focus.\nOnly visible while this overlay is open, so it never ends up in a photo.",
-    quality     = "Samples per pixel. Higher = smoother discs, slightly slower.\nA new choice takes a few seconds the first time.",
-    moving_camera = "Space photos only: the camera moves a few centimetres between the frames of a photo, like light\nthrough a real lens. Cleaner hair and edges, no extra photo time. The live view stays the same.",
-    eye_focus   = "Photo Mode's autofocus lands behind V, more so near the edge of the picture. This puts it on the nearest eye,\non the back of the head if V looks away, or on the body if the head is not in the picture.\nWith Photo Mode's autofocus off, your own focus distance is used.",
-}
 
 registerForEvent("onDraw", function()
     if not overlayOpen then return end
@@ -314,8 +362,7 @@ registerForEvent("onDraw", function()
     ImGui.SetNextWindowSizeConstraints(0, 0, 10000, math.max(screen * 0.3, screen * 0.93 - panelY))
     if ImGui.Begin("3 Background Problem", ImGuiWindowFlags.AlwaysAutoResize) then
         _, panelY = ImGui.GetWindowPos()
-        local c
-        S.enabled, c = ImGui.Checkbox("Bokeh on  (off = vanilla DoF)", S.enabled); changed(c); help(HINTS.enabled)
+        drawSection("switch")
         local state = STATES[status.state] or STATES.stopped
         ImGui.TextColored(state[2][1], state[2][2], state[2][3], 1.0, state[1])
         if status.error and status.error ~= "" then help(status.error .. "\n\nMore in red4ext/plugins/PhotoBokeh/PhotoBokeh.log") end
@@ -334,35 +381,11 @@ registerForEvent("onDraw", function()
             if active then ImGui.PopStyleColor(3) end
             if hovered() then ImGui.SetTooltip(p.hint) end
         end
-        S.strength = stepper("Strength", S.strength, 0.25, 6.0, 0.25, "x%.2f", false, HINTS.strength)
-
+        drawSection("size")
+        drawSection("focus", "Focus")
+        drawSection("discs", "Light discs")
         ImGui.Spacing()
-        ImGui.Text("Focus")
-        ImGui.Separator()
-        S.sharp_depth = stepper("Sharp depth", S.sharp_depth, 0, 40, 5, "%.0f %%", false, HINTS.sharp_depth)
-        focusView, c = ImGui.Checkbox("Show what is in focus", focusView); changed(c); help(HINTS.focus_view)
-        S.eye_focus, c = ImGui.Checkbox("Autofocus on the eyes", S.eye_focus); changed(c); help(HINTS.eye_focus)
-        S.moving_camera, c = ImGui.Checkbox("Real lens blur in Space photos", S.moving_camera); changed(c); help(HINTS.moving_camera)
-
-        ImGui.Spacing()
-        ImGui.Text("Light discs")
-        ImGui.Separator()
-        S.highlights = stepper("Highlights", S.highlights, 0.0, 8.0, 0.1, S.highlights == 1 and "1.0 = real lens" or "%.1f", false, HINTS.highlights)
-        S.bloom = stepper("Bloom strength", S.bloom, 0.0, 8.0, 0.1, S.bloom == 1 and "1.0 = the game" or "%.1f", false, HINTS.bloom)
-        S.blades = combo("Aperture shape", S.blades, SHAPES, SHAPE_VALUE, HINTS.shape)
-        ImGui.BeginDisabled(S.blades == 0)
-        S.blade_rotation = stepper("Blade rotation", S.blade_rotation, 0, 360, 5, "%.0f deg", false, HINTS.rotation)
-        ImGui.EndDisabled()
-        S.cat_eye    = stepper("Cat-eye", S.cat_eye, 0.0, 1.0, 0.1, "%.1f", false, HINTS.cat_eye)
-        S.anamorphic = stepper("Anamorphic", S.anamorphic, 0.0, 1.0, 0.1, "%.1f", false, HINTS.anamorphic)
-        S.disc_edge  = stepper("Disc edge", S.disc_edge, -1.0, 1.0, 0.1, "%.1f", false, HINTS.disc_edge)
-        S.fringe     = stepper("Colour fringe", S.fringe, 0.0, 1.0, 0.1, "%.1f", false, HINTS.fringe)
-
-        ImGui.Spacing()
-        if ImGui.CollapsingHeader("Advanced") then
-            S.quality = combo("Quality", S.quality, QUALITIES, QUALITY_VALUE, HINTS.quality)
-            S.max_radius = stepper("Blur size limit", S.max_radius, 16, 96, 4, nil, true, HINTS.limit)
-        end
+        if ImGui.CollapsingHeader("Advanced") then drawSection("advanced") end
         ImGui.EndDisabled()
 
         ImGui.Spacing()
@@ -371,7 +394,7 @@ registerForEvent("onDraw", function()
         ImGui.EndDisabled()
         if hovered() then ImGui.SetTooltip("Back to your own settings from before the last preset or reset.\nPress again to compare.") end
         ImGui.SameLine()
-        if ImGui.Button("Reset to defaults") then remember(true); S = copyDefaults(); focusView = false; dirty = true end
+        if ImGui.Button("Reset to defaults") then remember(true); S = copyDefaults(); live.focus_view = false; dirty = true end
 
         ImGui.Separator()
         if status.state == "building" then ImGui.TextColored(state[2][1], state[2][2], state[2][3], 1.0, state[1])

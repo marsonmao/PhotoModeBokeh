@@ -85,6 +85,7 @@ static std::atomic<uint32_t> g_rebuildGen{ 1 };
 
 #include "Wrapped.h"
 #include "Cover.h"
+#include "Settings.h"
 #include "MultiView.h"
 #include "DofConstants.h"
 #include "Bloom.h"
@@ -566,123 +567,16 @@ static bool install_d3d12_hooks()
 	return false;
 }
 
-struct Settings
-{
-	bool enabled = true;
-	float strength = 3.0f;
-	float maxRadius = 64.0f;
-	float highlights = 1.0f, bloom = 1.0f;
-	int blades = 0;
-	float bladeRotation = 0.0f;
-	int quality = 96;
-	float catEye = 0.0f;
-	float anamorphic = 0.0f;
-	float discEdge = 0.0f;
-	float fringe = 0.0f;
-	float sharpDepth = 20.0f;
-	bool focusView = false;
-	int photoMode = -1;
-	bool movingCamera = true;
-	float gapFill = 0.5f;
-	bool gapCells = true;
-	bool cells = false;
-	float gapEdge = -1.0f;
-	MvSettings mv;
-	bool lensCoc = false;
-	bool meter = true, hair = true;
-	bool logFrameTime = false;
-};
-
-static bool json_num(const std::string &s, const char *key, double &out)
-{
-	const std::string k = std::string("\"") + key + "\"";
-	size_t p = s.find(k); if (p == std::string::npos) return false;
-	p = s.find(':', p + k.size()); if (p == std::string::npos) return false;
-	++p; while (p < s.size() && (s[p] == ' ' || s[p] == '\t' || s[p] == '\r' || s[p] == '\n')) ++p;
-	if (s.compare(p, 4, "true") == 0) { out = 1; return true; }
-	if (s.compare(p, 5, "false") == 0) { out = 0; return true; }
-	char *e = nullptr; out = strtod(s.c_str() + p, &e);
-	return e != s.c_str() + p;
-}
-
-template <typename T> static T clampv(T v, T lo, T hi) { return v < lo ? lo : v > hi ? hi : v; }
-
-static void set_look(Settings &st)
-{
-	const float deg = 3.14159265f / 180.0f;
-	const float live[LOOK_SIZE] = { st.strength, st.maxRadius, 0, st.highlights, (float)st.blades, st.bladeRotation * deg, st.anamorphic, st.catEye,
-		st.discEdge, st.fringe, 0, st.gapFill, st.focusView ? 1.0f : 0.0f, 0, 0, 1  };
-	memcpy(st.mv.look[0], live, sizeof live); memcpy(st.mv.look[1], live, sizeof live);
-	float *p = st.mv.look[1]; p[LOOK_STRENGTH] *= st.gapFill; p[LOOK_DISC_EDGE] = st.gapEdge; p[LOOK_EDGE] = st.discEdge; p[LOOK_FOCUS_VIEW] = 0;
-}
-
-static bool load_settings(const std::wstring &path, Settings &out, std::string &s)
-{
-	Settings st;
-	FILE *f = _wfopen(path.c_str(), L"rb");
-	if (!f) return false;
-	char buf[4096]; size_t n; s.clear();
-	while ((n = fread(buf, 1, sizeof(buf), f)) > 0) s.append(buf, n);
-	fclose(f);
-	const size_t end = s.find_last_not_of(" \t\r\n");
-	if (end == std::string::npos || s[end] != '}') return false;
-	double v;
-	if (json_num(s, "enabled", v)) st.enabled = v != 0;
-	if (json_num(s, "strength", v)) st.strength = clampv((float)v, 0.25f, 6.0f);
-	if (json_num(s, "max_radius", v)) st.maxRadius = clampv((float)v, 8.0f, 96.0f);
-	if (json_num(s, "highlights", v)) st.highlights = clampv((float)v, 0.0f, 8.0f);
-	if (json_num(s, "bloom", v)) st.bloom = clampv((float)v, 0.0f, 8.0f);
-	if (json_num(s, "blades", v)) { int b = (int)v; st.blades = (b < 5) ? 0 : clampv(b, 5, 9); }
-	if (json_num(s, "blade_rotation", v)) st.bladeRotation = (float)v;
-	if (json_num(s, "quality", v)) st.quality = clampv((int)v, 16, 128);
-	if (json_num(s, "cat_eye", v)) st.catEye = clampv((float)v, 0.0f, 1.0f);
-	if (json_num(s, "anamorphic", v)) st.anamorphic = clampv((float)v, 0.0f, 1.0f);
-	if (json_num(s, "disc_edge", v)) st.discEdge = clampv((float)v, -1.0f, 1.0f);
-	if (json_num(s, "fringe", v)) st.fringe = clampv((float)v, 0.0f, 1.0f);
-	if (json_num(s, "sharp_depth", v)) st.sharpDepth = clampv((float)v, 0.0f, 90.0f);
-	if (json_num(s, "focus_view", v)) st.focusView = v != 0;
-	if (json_num(s, "photo_mode", v)) st.photoMode = v != 0;
-	if (json_num(s, "log_frame_time", v)) st.logFrameTime = v != 0;
-	if (json_num(s, "moving_camera", v)) st.movingCamera = v != 0;
-	if (json_num(s, "gap_fill", v)) st.gapFill = clampv((float)v, 0.0f, 1.0f);
-	if (json_num(s, "mv_lag", v)) st.mv.lag = clampv((int)v, 0, 8);
-	if (json_num(s, "gap_cells", v)) st.gapCells = v != 0;
-	if (json_num(s, "gap_edge", v)) st.gapEdge = clampv((float)v, -1.0f, 1.0f);
-	if (json_num(s, "meter", v)) st.meter = v != 0;
-	if (json_num(s, "hair", v)) st.hair = v != 0;
-	if (json_num(s, "mv_light", v)) st.mv.light = v != 0;
-	if (json_num(s, "mv_light_gpu", v)) st.mv.hdr = v != 0;
-	if (json_num(s, "mv_calm", v)) st.mv.calm = v != 0;
-	if (json_num(s, "eye_focus", v)) st.mv.eyeFocus = v != 0;
-	if (json_num(s, "autofocus", v)) st.mv.autoFocus = v != 0;
-	if (size_t p = s.find("\"bodies\""); p != std::string::npos && (p = s.find('[', p)) != std::string::npos)
-	{
-		constexpr int kEach = sizeof(Body) / sizeof(double), kMost = kBodies * kEach; double e[kMost]; int n = 0; const char *c = s.c_str() + p + 1; char *end;
-		while (n < kMost) { e[n] = strtod(c, &end); if (end == c) break; ++n; for (c = end; *c == ',' || *c == ' '; ++c) {} }
-		st.mv.bodyNum = n / kEach; memcpy(st.mv.bodies, e, sizeof(Body) * st.mv.bodyNum);
-	}
-	st.mv.sharpDepth = st.sharpDepth;
-	st.mv.on = st.movingCamera; st.mv.strength = st.strength; st.mv.maxRadius = st.maxRadius; st.mv.highlights = st.highlights; st.mv.bloom = st.bloom;
-	st.mv.blades = st.blades; st.mv.bladeRot = st.bladeRotation; st.mv.anamorphic = st.anamorphic; st.mv.discEdge = st.discEdge; st.mv.fringe = st.fringe; st.mv.catEye = st.catEye; st.mv.gap = st.gapCells ? st.gapFill : 0;
-	set_look(st);
-	out = st;
-	return true;
-}
-
-static bool same_shader_settings(const Settings &a, const Settings &b)
-{
-	return a.quality == b.quality;
-}
-
-static Settings photo_settings(Settings s) { s.cells = cells_on(s.mv); s.lensCoc = true; return s; }
+static MvSettings photo_settings(MvSettings s) { s.photo = true; return s; }
 
 using PFN_Compile = HRESULT(WINAPI *)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob **, ID3DBlob **);
 static PFN_Compile g_compile = nullptr;
 
-static bool light_on(const Settings &s) { return s.mv.hdr && s.lensCoc && cells_on(s.mv) && !g_lightBroken.load(); }
-static std::string shader_key(const Settings &s)
+static bool photo_cells(const MvSettings &s) { return s.photo && cells_on(s); }
+static bool light_on(const MvSettings &s) { return s.hdr && photo_cells(s) && !g_lightBroken.load(); }
+static std::string shader_key(const MvSettings &s)
 {
-	char b[64]; snprintf(b, sizeof b, "%d %d%d%d", s.quality, (int)s.cells, (int)light_on(s), (int)s.lensCoc);
+	char b[64]; snprintf(b, sizeof b, "%d %d%d%d", s.quality, (int)photo_cells(s), (int)light_on(s), (int)s.photo);
 	return b;
 }
 
@@ -693,13 +587,13 @@ static void run_jobs(const std::vector<std::function<void()>> &jobs)
 	for (size_t i = 0; i < n; ++i) th.emplace_back([&] { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); for (size_t k; (k = next++) < jobs.size();) jobs[k](); });
 	for (auto &t : th) t.join();
 }
-static ID3DBlob *compile_variant(const std::string &src, const Settings &st, int field, Kind kind, std::string &err, bool vertex = false, int part = 0, bool past = false)
+static ID3DBlob *compile_variant(const std::string &src, const MvSettings &st, int field, Kind kind, std::string &err, bool vertex = false, int part = 0, bool past = false)
 {
 	auto num = [](int v) { return std::to_string(v); };
 	const std::string pa = num(part), f = num(field), sc = num(kind == GATHER || kind == FILL ? st.quality : 128);
 	const D3D_SHADER_MACRO macros[] = {
 		{ "HISTORY", past ? "1" : "0" },
-		{ "PART", pa.c_str() }, { "POINTS", lens_points(st.mv) == kLens ? "22" : "25" }, { "CELLS", st.cells ? "1" : "0" }, { "LENS_COC", st.lensCoc ? "1" : "0" },
+		{ "PART", pa.c_str() }, { "POINTS", lens_points(st) == kLens ? "22" : "25" }, { "CELLS", photo_cells(st) ? "1" : "0" }, { "LENS_COC", st.photo ? "1" : "0" },
 		{ "FIELD", f.c_str() }, { "SAMPLE_COUNT", sc.c_str() }, { nullptr, nullptr } };
 	std::string key = std::string(kind == GATHER ? "g" : kind == FILL ? "f" : kind == PREP ? "p" : vertex ? "v" : "c"); for (const auto *m = macros; m->Name; ++m) { key += m->Definition; key += ' '; }
 	{ std::lock_guard<std::mutex> lk(g_codeMx); auto it = g_code.find(key); if (it != g_code.end()) { it->second->AddRef(); return it->second; } }
@@ -749,17 +643,18 @@ static void worker()
 	const std::wstring settingsPath = g_cetDir + L"settings.json"; g_settingsPath = settingsPath;
 	const std::wstring shaderPath = g_dir + L"PhotoBokeh.hlsl";
 	FILETIME lastSettings = {}, lastShader = {};
-	Settings cur; bool haveBuilt = false; Settings built;
+	MvSettings cur, built; bool haveBuilt = false;
 	uint32_t builtGen = 0, pastGen = 0; int unread = 0;
 	std::string src, text, lastText; bool srcChanged = false;
 
 	bool photoBuilt = false, failed = false; std::string photoKey, buildErr;
 	g_workerOn = true;
 	auto lastLiveBuild = std::chrono::steady_clock::now();
-	auto photo_key = [](const Settings &c) { const Settings p = photo_settings(c); return shader_key(p); };
+	auto photo_key = [](const MvSettings &c) { return shader_key(photo_settings(c)); };
 
-	auto build = [&](ID3D12Device *dev, const Settings &cur, int v)
+	auto build = [&](ID3D12Device *dev, const MvSettings &cur)
 	{
+	const int v = cur.photo;
 	const auto t0 = std::chrono::steady_clock::now();
 	std::string err; int found = 0; bool fail = false;
 	ID3DBlob *blobs[kNumTargets] = {}, *vsBlobs[kNumTargets] = {};
@@ -848,11 +743,12 @@ static void worker()
 		WIN32_FILE_ATTRIBUTE_DATA fa;
 		if (GetFileAttributesExW(settingsPath.c_str(), GetFileExInfoStandard, &fa) && (CompareFileTime(&fa.ftLastWriteTime, &lastSettings) != 0 || file_young(g_readStamp)))
 		{
-			if (!load_settings(settingsPath, cur, text) && ++unread < 100) { WaitForSingleObject(g_wake, 10); continue; }
+			if (read_settings_file(settingsPath, text)) cur = lens_settings(parse_settings(text));
+			else if (++unread < 100) { WaitForSingleObject(g_wake, 10); continue; }
 			if (unread >= 100) logf("settings.json is not readable: the settings stay as they were");
 			unread = 0; lastSettings = fa.ftLastWriteTime;
 			g_enabled = cur.enabled;
-			g_gate = cur.photoMode != 0;
+			g_gate = cur.photoMode;
 			g_logFrameTime = cur.logFrameTime; g_meter.on = cur.meter;
 			changed = text != lastText; lastText = text;
 		}
@@ -869,27 +765,27 @@ static void worker()
 		}
 
 		g_canPhoto = g_mvReady && cur.movingCamera && g_enabled && g_gate && !g_incompatible && g_shaders == kNumShaders && !(failed && !changed);
-		if (changed && (!haveBuilt || !same_shader_settings(cur, built) || photoKey != photo_key(cur))) photo_unset();
+		if (changed && (!haveBuilt || cur.quality != built.quality || photoKey != photo_key(cur))) photo_unset();
 		g_readStamp = (uint64_t)lastSettings.dwHighDateTime << 32 | lastSettings.dwLowDateTime;
 		const uint32_t gen = g_rebuildGen.load();
 		ID3D12Device *dev = g_device.load();
 		if (changed)
 		{
 			std::lock_guard<std::mutex> lk(g_mvMx);
-			g_mv = cur.mv;
+			g_mv = cur;
 		}
-		if (dev && g_gameDraws && !src.empty() && g_compile && (gen != builtGen || !haveBuilt || !same_shader_settings(cur, built)))
+		if (dev && g_gameDraws && !src.empty() && g_compile && (gen != builtGen || !haveBuilt || cur.quality != built.quality))
 		{
 			photo_unset(); g_past.on = photoBuilt = false; lastLiveBuild = std::chrono::steady_clock::now();
 			if (g_gate) write_status("building");
-			build(dev, cur, 0);
+			build(dev, cur);
 			built = cur; haveBuilt = true; builtGen = gen;
 		}
 		else if (dev && haveBuilt && g_complete && g_mvReady && cur.movingCamera && !photo_running() && (!photoBuilt || photoKey != photo_key(cur)) &&
 			(g_photoWait || std::chrono::steady_clock::now() - lastLiveBuild > std::chrono::milliseconds(400)))
 		{
 			photo_unset();
-			build(dev, photo_settings(cur), 1);
+			build(dev, photo_settings(cur));
 			photoBuilt = true; photoKey = photo_key(cur);
 			if (gen != g_rebuildGen.load()) photoBuilt = false;
 		}

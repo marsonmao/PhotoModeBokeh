@@ -4,28 +4,40 @@ struct DofInfo { float focus, coc, scale, ndcPerTexel, farSlope; bool lost = fal
 constexpr int kFrames = 25;
 constexpr int kLens = 22, kShow = kFrames;
 static std::atomic<bool> g_lightBroken{ false };
-constexpr int kBodies = 8, kBodyParts = 10;
 constexpr double kHeadRadius = 0.11, kPartRadius[kBodyParts] = { 0.13, 0.12, 0.03, 0.03, 0.04, 0.04, 0.07, 0.07, 0.05, 0.05 };
-struct Body { double eye[2][3], head[3], ahead[3], part[kBodyParts][3]; };
 
 enum { LOOK_STRENGTH, LOOK_MAX_RADIUS, LOOK_FREE, LOOK_HIGHLIGHTS, LOOK_BLADES, LOOK_BLADE_ROT, LOOK_ANAMORPHIC, LOOK_CAT_EYE,
 	LOOK_DISC_EDGE, LOOK_FRINGE, LOOK_EDGE, LOOK_GAP, LOOK_FOCUS_VIEW, LOOK_HELD, LOOK_ROOM, LOOK_VALID, LOOK_SIZE, LOOK_CHOSEN = LOOK_HELD };
-struct MvSettings
+struct MvSettings : Settings
 {
-	bool on = false;
-	float strength = 3, maxRadius = 64, highlights = 1, bloom = 1, bladeRot = 0, anamorphic = 0, discEdge = 0, fringe = 0, catEye = 0;
-	int blades = 0;
+	bool photo = false;
 	float gap = 0, move = 1, whole[4] = {};
-	bool light = true;
-	float sharpDepth = 20;
-	bool hdr = true;
-	bool calm = true;
-	int lag = 0;
-	bool eyeFocus = true;
-	bool autoFocus = true;
-	int bodyNum = 0; Body bodies[kBodies] = {};
 	float look[2][LOOK_SIZE] = {};
 };
+static MvSettings lens_settings(const Settings &chosen)
+{
+	MvSettings s{ chosen };
+	s.gap = s.gapCells ? s.gapFill : 0;
+	float *live = s.look[0], *photo = s.look[1];
+	live[LOOK_STRENGTH] = s.strength;
+	live[LOOK_MAX_RADIUS] = s.maxRadius;
+	live[LOOK_HIGHLIGHTS] = s.highlights;
+	live[LOOK_BLADES] = (float)s.blades;
+	live[LOOK_BLADE_ROT] = s.bladeRotation * (3.14159265f / 180.0f);
+	live[LOOK_ANAMORPHIC] = s.anamorphic;
+	live[LOOK_CAT_EYE] = s.catEye;
+	live[LOOK_DISC_EDGE] = s.discEdge;
+	live[LOOK_FRINGE] = s.fringe;
+	live[LOOK_GAP] = s.gapFill;
+	live[LOOK_FOCUS_VIEW] = s.focusView;
+	live[LOOK_VALID] = 1;
+	memcpy(photo, live, sizeof s.look[0]);
+	photo[LOOK_STRENGTH] *= s.gapFill;
+	photo[LOOK_DISC_EDGE] = s.gapEdge;
+	photo[LOOK_EDGE] = s.discEdge;
+	photo[LOOK_FOCUS_VIEW] = 0;
+	return s;
+}
 static std::mutex g_mvMx;
 static MvSettings g_mv;
 static float g_photoOver = 0; static std::atomic<float> g_nearOver{ 0 }; static std::atomic<ULONGLONG> g_nearAt{ 0 };
@@ -105,7 +117,7 @@ static LensPoint lens_point(const MvSettings &s, int n)
 	double shape = 1.0;
 	if (s.blades >= 3)
 	{
-		const double seg = 6.283185307179586 / s.blades; double b = a - s.bladeRot * 3.141592653589793 / 180.0;
+		const double seg = 6.283185307179586 / s.blades; double b = a - s.bladeRotation * 3.141592653589793 / 180.0;
 		b -= seg * floor(b / seg);
 		shape = cos(3.141592653589793 / s.blades) / cos(b - seg * 0.5);
 	}
@@ -124,7 +136,7 @@ static bool cells_on(const MvSettings &s) { return s.gap > 0.05f; }
 static float shape_at(const MvSettings &s, float x, float y)
 {
 	if (s.blades < 3) return 1;
-	const float seg = 6.2831853f / s.blades; float b = atan2f(-y, -x) - s.bladeRot * 0.01745329252f; b -= seg * floorf(b / seg);
+	const float seg = 6.2831853f / s.blades; float b = atan2f(-y, -x) - s.bladeRotation * 0.01745329252f; b -= seg * floorf(b / seg);
 	return cosf(3.14159265f / s.blades) / cosf(b - seg * 0.5f);
 }
 static int cell_samples(const MvSettings &s, int n, CellSample *o)
@@ -326,10 +338,10 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *v)
 		g_lit = g_mv.hdr && g_mv.light && cells_on(g_mv) && g_lightReady.load(std::memory_order_acquire);
 		g_photoFocus = 0; g_frames.num = g_frames.passes = 0; g_frames.at = 0; g_frames.log[0] = 0;
 		const bool secondPass = newPhoto && g_run, fresh = g_dofAt && (secondPass || now - g_dofAt < 3000);
-		g_run = g_mv.on && active() && g_photoSet.load(std::memory_order_acquire) && fresh;
+		g_run = g_mv.movingCamera && active() && g_photoSet.load(std::memory_order_acquire) && fresh;
 		if (!secondPass) g_photoOver = now - g_nearAt < 3000 ? g_nearOver.load() : 0;
 		if (!g_run) { g_photoAt = 0; photo_step(0); }
-		if (g_mv.on) logf("moving camera: photo starts%s, %s (mod active %d, photo shaders %d, focus known %d)", secondPass ? " again (second pass)" : "", g_run ? "on" : "off", (int)active(), (int)g_photoSet.load(), (int)fresh);
+		if (g_mv.movingCamera) logf("moving camera: photo starts%s, %s (mod active %d, photo shaders %d, focus known %d)", secondPass ? " again (second pass)" : "", g_run ? "on" : "off", (int)active(), (int)g_photoSet.load(), (int)fresh);
 	}
 	g_runAt = now;
 	if (!g_run) { if (active()) store_live_cam(v); return; }
