@@ -59,7 +59,7 @@ static void worker()
 				d.CS = { blobs[t]->GetBufferPointer(), blobs[t]->GetBufferSize() }; hrs[t] = dev->CreateComputePipelineState(&d, __uuidof(ID3D12PipelineState), (void **)&made[t]); });
 		}
 		run_jobs(jobs);
-		std::unique_lock<std::mutex> lk(g_slotMx); while (photo_held() && !g_stop) { lk.unlock(); Sleep(20); lk.lock(); }
+		std::unique_lock<std::mutex> lk(g_slotMx); while (g_photo.holds_shaders() && !g_stop) { lk.unlock(); Sleep(20); lk.lock(); }
 		if (v) g_photoWhole = false; const auto now = std::chrono::steady_clock::now();
 		auto put = [&](std::atomic<ID3D12PipelineState *> &at, ID3D12PipelineState *p) { if (ID3D12PipelineState *old = at.exchange(p, std::memory_order_acq_rel)) g_retired.push_back({ old, now }); };
 		for (int t = 0; t < kNumTargets; ++t)
@@ -103,7 +103,7 @@ static void worker()
 
 	while (!g_stop.load())
 	{
-		if (photo_frozen() && !g_photoWait) { WaitForSingleObject(g_wake, 100); continue; }
+		if (g_photo.holds_settings() && !g_photoWait) { WaitForSingleObject(g_wake, 100); continue; }
 		bool changed = false;
 		WIN32_FILE_ATTRIBUTE_DATA fa;
 		if (GetFileAttributesExW(settingsPath.c_str(), GetFileExInfoStandard, &fa) && (CompareFileTime(&fa.ftLastWriteTime, &lastSettings) != 0 || file_young(g_readStamp)))
@@ -146,7 +146,7 @@ static void worker()
 			build(dev, cur);
 			built = cur; haveBuilt = true; builtGen = gen;
 		}
-		else if (dev && haveBuilt && g_complete && g_mvReady && cur.movingCamera && !photo_running() && (!photoBuilt || photoKey != photo_key(cur)) &&
+		else if (dev && haveBuilt && g_complete && g_mvReady && cur.movingCamera && !g_photo.running() && (!photoBuilt || photoKey != photo_key(cur)) &&
 			(g_photoWait || std::chrono::steady_clock::now() - lastLiveBuild > std::chrono::milliseconds(400)))
 		{
 			photo_unset();

@@ -1,5 +1,15 @@
 #pragma once
 
+constexpr float kUnitsPerMetre = 131072;
+template <class T> struct Axes { T right[3], up[3], ahead[3]; };
+template <class T> static Axes<T> camera_axes(const float q[4])
+{
+	const T x = q[0], y = q[1], z = q[2], w = q[3];
+	return { { 1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w) },
+	         { 2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y) },
+	         { 2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w) } };
+}
+
 constexpr float kNearWider = 0.04f, kNearFrom = 0.2f, kNearTo = 0.8f, kNearMove = 0.15f;
 static float near_move(float over)
 {

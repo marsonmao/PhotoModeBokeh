@@ -77,18 +77,16 @@ static void set_lens(float *c, float F, float coc, float zone, float shiftX, flo
 }
 
 constexpr int kLookAt = 16;
-static bool photo_twin() { return g_run && photo_running() && g_photoSet.load(std::memory_order_acquire); }
-
 std::atomic<int> g_focusSet{ 0 };
 static std::atomic<float> g_pastStill{ 0 }, g_pastRoom{ 0 };
 static void read_dof_constants()
 {
 	if (!g_mvReady) return;
 	const bool live = active() && g_complete.load(std::memory_order_acquire);
-	float want, coc, zone, sh[2] = {}; int frame = -1; MvSettings s; auto cam = g_liveCam;
+	float want, coc, zone, sh[2] = {}; int frame = -1; MvSettings s; auto cam = g_live.cam;
 	{
-		std::lock_guard<std::mutex> lk(g_mvMx); want = g_run && live ? g_photoFocus : 0; coc = g_photoCoc; zone = g_photoZone; s = g_mv; cam = g_liveCam;
-		if (want > 0 && g_frames.num) { const int i = g_frames.num - 1 - s.lag; memcpy(sh, g_frames.uv[(i < 0 ? 0 : i) & 63], 8); frame = g_frames.idx[(i < 0 ? 0 : i) & 63]; if (frame >= kFrames) frame = kFrames - 1; ++g_frames.passes; }
+		std::lock_guard<std::mutex> lk(g_mvMx); want = g_photo.on && live ? g_photo.focus : 0; coc = g_photo.coc; zone = g_photo.zone; s = g_mv; cam = g_live.cam;
+		if (want > 0 && g_photo.frames.num) { const int i = g_photo.frames.num - 1 - s.lag; memcpy(sh, g_photo.frames.uv[(i < 0 ? 0 : i) & 63], 8); frame = g_photo.frames.idx[(i < 0 ? 0 : i) & 63]; if (frame >= kFrames) frame = kFrames - 1; ++g_photo.frames.passes; }
 	}
 	DofInfo d, found; bool ok = false, odd = false; float strange[14]; int known = 0;
 	const unsigned have = tl_cbvNum < kRing ? tl_cbvNum : kRing;
@@ -127,7 +125,7 @@ static void read_dof_constants()
 				set_lens(c, seen ? photo_focus(s, d, cam.pos, cam.q, cam.fov, cam.aspect, on) : d.focus, lens_coc(s, d), sharp_zone(s, d), 0, 0);
 			}
 			uint8_t *to = const_cast<uint8_t *>(it->second.cpu) + off;
-			memcpy(to + 16, c + 4, 32); float look[LOOK_SIZE]; memcpy(look, s.look[photo_twin()], sizeof look); if (want <= 0) look[LOOK_HELD] = g_pastStill, look[LOOK_ROOM] = g_pastRoom; memcpy(to + kLookAt * 4, look, sizeof look); g_focusSet.fetch_add(want > 0, std::memory_order_relaxed);
+			memcpy(to + 16, c + 4, 32); float look[LOOK_SIZE]; memcpy(look, s.look[photo_shaders_in_use()], sizeof look); if (want <= 0) look[LOOK_HELD] = g_pastStill, look[LOOK_ROOM] = g_pastRoom; memcpy(to + kLookAt * 4, look, sizeof look); g_focusSet.fetch_add(want > 0, std::memory_order_relaxed);
 		}
 	}
 	if (want > 0) return;
@@ -152,7 +150,7 @@ static void read_dof_constants()
 	d = found;
 	if (logged.fetch_add(1) == 0) logf("DoF constants: focus %.3f m, max %.3f x %.2f, far slope %.3f", d.focus, d.coc, d.scale, d.farSlope);
 	std::lock_guard<std::mutex> lk(g_mvMx);
-	g_dofInfo = d; g_dofAt = GetTickCount64();
+	g_live.dof = d; g_live.dofAt = GetTickCount64();
 }
 
 static bool hook(void *target, void *detour, void **orig, const char *what);

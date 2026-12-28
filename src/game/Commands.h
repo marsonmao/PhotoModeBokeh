@@ -35,7 +35,7 @@ static void STDMETHODCALLTYPE h_SetPSO(ID3D12GraphicsCommandList *cl, ID3D12Pipe
 		{
 			if (g_slots[t].orig.load(std::memory_order_relaxed) == pso)
 			{
-				ID3D12PipelineState *tw = g_slots[t].twin[photo_twin()].load(std::memory_order_acquire);
+				ID3D12PipelineState *tw = g_slots[t].twin[photo_shaders_in_use()].load(std::memory_order_acquire);
 				if (tw && kTargets[t].kind == COMPOSITE && tw == g_slots[t].twin[1].load(std::memory_order_relaxed) && g_light.cs.load(std::memory_order_acquire)) { tl_light = t; tl_lightPso = tw; }
 				if (tw && kTargets[t].kind == COMPOSITE) { tl_meter = t; tl_meterPso = tw; }
 				if (tw) pso = tl_twin = tw;

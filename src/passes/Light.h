@@ -175,7 +175,7 @@ static void STDMETHODCALLTYPE h_BeginPass(ID3D12GraphicsCommandList4 *cl, UINT n
 }
 
 static std::atomic<bool> g_noteArgs{ false };
-static bool noting() { return g_noteArgs.load(std::memory_order_relaxed) || photo_running(); }
+static bool noting() { return g_noteArgs.load(std::memory_order_relaxed) || g_photo.running(); }
 struct RootArgs { bool fresh; ID3D12RootSignature *rs; struct Arg { uint8_t kind, num; UINT64 v; uint32_t c[16]; } a[24]; };
 constexpr size_t kArgLists = 1024, kArgProbes = 64; constexpr ULONGLONG kArgOld = 10000;
 struct ArgList { std::atomic<ID3D12GraphicsCommandList *> cl; std::atomic<ULONGLONG> at; };
@@ -277,7 +277,7 @@ static void light_drop()
 static void light_idle()
 {
 	std::lock_guard<std::mutex> lk(g_lightMx);
-	const ULONGLONG u = g_light.used.load(); if (!u || photo_running() || GetTickCount64() - u < 10000) return;
+	const ULONGLONG u = g_light.used.load(); if (!u || g_photo.running() || GetTickCount64() - u < 10000) return;
 	light_drop(); g_light.used = 0;
 }
 
@@ -297,11 +297,11 @@ static void light_grids(const MvSettings &s, uint8_t *to)
 static bool light_draw(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *const part[4], ID3D12PipelineState *whole, DXGI_FORMAT fmt, void (STDMETHODCALLTYPE *setPso)(ID3D12GraphicsCommandList *, ID3D12PipelineState *), UINT vc, UINT ic, UINT sv, UINT si)
 {
 	std::lock_guard<std::mutex> lk(g_lightMx);
-	int n = -1; MvSettings s; DofInfo dof; { std::lock_guard<std::mutex> l2(g_mvMx); if (g_run && g_frames.num) { const int i = g_frames.num - 1 - g_mv.lag; n = g_frames.idx[(i < 0 ? 0 : i) & 63]; } s = g_mv; dof = g_dofInfo; }
-	if (n < 0 || g_lightFail) return false;
-	if (n == 0) { g_lightFrames = 0; g_light.last = -1; }
-	if (n > 0 && !g_lightFrames) return false;
-	auto fail = [&](const char *why) { logf("light: frame %d: %s, photo averaged the old way", n, why); g_lightFail = true; if (++g_lightFails >= 3) g_lightBroken = true; g_lightFrames = 0; return false; };
+	int n = -1; MvSettings s; DofInfo dof; { std::lock_guard<std::mutex> l2(g_mvMx); if (g_photo.on && g_photo.frames.num) { const int i = g_photo.frames.num - 1 - g_mv.lag; n = g_photo.frames.idx[(i < 0 ? 0 : i) & 63]; } s = g_mv; dof = g_live.dof; }
+	if (n < 0 || g_photo.lightFailed) return false;
+	if (n == 0) { g_photo.lightFrames = 0; g_light.last = -1; }
+	if (n > 0 && !g_photo.lightFrames) return false;
+	auto fail = [&](const char *why) { logf("light: frame %d: %s, photo averaged the old way", n, why); g_photo.lightFailed = true; if (++g_lightFails >= 3) g_lightBroken = true; g_photo.lightFrames = 0; return false; };
 	if (tl_rt.cl != cl || !tl_rt.rtv) return fail("no render target seen");
 	if (tl_rt.pass) return fail("inside a render pass");
 	ID3D12Resource *rt = target_now().res;
@@ -349,7 +349,7 @@ static bool light_draw(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *const
 	setPso(cl, whole);
 	if (args->rs) { o_RootSig(cl, args->rs); put_args(cl, *args); }
 	if (again) return true;
-	if (n != g_lightFrames.exchange(n + 1) && n) logf("light: frame %d came after %d", n, g_light.last);
+	if (n != g_photo.lightFrames.exchange(n + 1) && n) logf("light: frame %d came after %d", n, g_light.last);
 	if (n + 1 == kLens) g_lightFails = 0;
 	g_light.last = n; return true;
 }

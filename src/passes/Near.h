@@ -33,7 +33,7 @@ static float near_over(const uint32_t *is, const uint32_t *was)
 
 static void near_prep(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *orig, ID3D12PipelineState *back, UINT x, UINT y)
 {
-	Near &n = g_nearPass; if (!n.ready.load(std::memory_order_acquire) || photo_running() || !active() || n.pass.orig.load() != orig) return;
+	Near &n = g_nearPass; if (!n.ready.load(std::memory_order_acquire) || g_photo.running() || !active() || n.pass.orig.load() != orig) return;
 	const auto COM = D3D12_RESOURCE_STATE_COMMON, UA = D3D12_RESOURCE_STATE_UNORDERED_ACCESS, SRC = D3D12_RESOURCE_STATE_COPY_SOURCE;
 	auto turn = [&](D3D12_RESOURCE_STATES a, D3D12_RESOURCE_STATES b) { D3D12_RESOURCE_BARRIER q = {}; q.Transition = { n.sum, 0, a, b }; cl->ResourceBarrier(1, &q); };
 	RootArgs *a = args_of(cl, false); if (!a || !a->fresh || !a->rs || a->rs != n.pass.game) return;
@@ -41,7 +41,7 @@ static void near_prep(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *orig, 
 	const unsigned i = n.n % 4;
 	if (ran)
 	{
-		if (n.n >= 4) { const float over = n.n > 4 ? near_over(n.p[i], n.last) : 0; memcpy(n.last, n.p[i], kNearSize); g_nearOver = over; g_nearAt = GetTickCount64(); }
+		if (n.n >= 4) { const float over = n.n > 4 ? near_over(n.p[i], n.last) : 0; memcpy(n.last, n.p[i], kNearSize); g_live.nearOver = over; g_live.nearAt = GetTickCount64(); }
 		cl->CopyBufferRegion(n.back[i], 0, n.sum, 0, kNearSize); ++n.n;
 	}
 	turn(SRC, COM);

@@ -77,10 +77,10 @@ int main(int argc, char **argv)
 		const float q[4] = { 0.02f, -0.03f, 0.9f, sqrtf(1 - 0.0004f - 0.0009f - 0.81f) }; memcpy(&v[kOffQuat], q, 16);
 		*F(kOffFov) = 15; *F(kOffAspect) = 16 / 9.f; F(kOffJitter)[0] = F(kOffJitter)[1] = 1;
 		g_enabled = g_gate = g_complete = g_photoSet = true; g_mv.movingCamera = true; g_mv.strength = 4.09f; g_mv.maxRadius = 80;
-		g_dofInfo = { 2.714f, 0.6857f, 8.64f, 2.0f / 1080, 0.25f }; g_dofAt = GetTickCount64();
+		g_live.dof = { 2.714f, 0.6857f, 8.64f, 2.0f / 1080, 0.25f }; g_live.dofAt = GetTickCount64();
 		pb_view_tramp = (void *)back_here;
 		CHECK(stub_check(v.data()) == 1 && !memcmp(pos, home, 12), "normal frame: untouched, registers kept");
-		const float R = lens_radius(g_mv, g_dofInfo, 15); printf("      lens radius %.4f m (hand-tuned in the game test: 0.0335)\n", R);
+		const float R = lens_radius(g_mv, g_live.dof, 15); printf("      lens radius %.4f m (hand-tuned in the game test: 0.0335)\n", R);
 		CHECK(fabsf(R - 0.0292f) < 0.001f, "lens radius");
 		{ float jump = 0, wide = 0; bool falls = true; for (float o = 0; o < 8; o += 0.01f) { const float m = near_move(o), n = near_move(o + 0.01f); jump = fmaxf(jump, m - n); falls &= n <= m + 1e-6f; if (o > 1) wide = fmaxf(wide, m * (o - 1)); } CHECK(near_move(0.2f) == 1 && falls && jump < 0.03f && wide < 0.041f, "near things slow the camera down without a jump: at most %.3f a step, photo at most %.0f %% wider than live", jump, wide * 100); }
 		double worst = 0, farPx = 0, sx = 0, sy = 0; bool regs = true;
@@ -100,16 +100,16 @@ int main(int argc, char **argv)
 		CHECK(regs, "registers kept in 33 photo frames");
 		CHECK(worst < 0.1, "focus point stays put: max %.3f px; far background moves up to %.1f px", worst, farPx);
 		CHECK(hypot(sx, sy) / 25 < 0.02 * R * 5, "lens points centred: mean %.5f m", hypot(sx, sy) / 25);
-		F(kOffJitter)[0] = F(kOffJitter)[1] = 1; CHECK(stub_check(v.data()) == 1 && !memcmp(pos, home, 12) && F(kOffShift)[0] == 0 && F(kOffShift)[1] == 0 && !photo_running(), "after the photo: camera exactly restored");
-		g_mv.movingCamera = false; F(kOffJitter)[0] = F(kOffJitter)[1] = 0; g_liveCam = {}; stub_check(v.data()); CHECK(!memcmp(pos, home, 12) && !photo_running() && g_liveCam.at && !memcmp(g_liveCam.pos, home, 12), "switched off: photo frames untouched, camera known for the focus"); 
-		F(kOffJitter)[0] = -0.8f; F(kOffJitter)[1] = 0.8f; stub_check(v.data()); g_mv.movingCamera = true; F(kOffJitter)[0] = F(kOffJitter)[1] = 0; g_dofAt = GetTickCount64(); stub_check(v.data()); CHECK(photo_running() && memcmp(pos, home, 12), "on again right after a photo without it");
+		F(kOffJitter)[0] = F(kOffJitter)[1] = 1; CHECK(stub_check(v.data()) == 1 && !memcmp(pos, home, 12) && F(kOffShift)[0] == 0 && F(kOffShift)[1] == 0 && !g_photo.running(), "after the photo: camera exactly restored");
+		g_mv.movingCamera = false; F(kOffJitter)[0] = F(kOffJitter)[1] = 0; g_live.cam = {}; stub_check(v.data()); CHECK(!memcmp(pos, home, 12) && !g_photo.running() && g_live.cam.at && !memcmp(g_live.cam.pos, home, 12), "switched off: photo frames untouched, camera known for the focus"); 
+		F(kOffJitter)[0] = -0.8f; F(kOffJitter)[1] = 0.8f; stub_check(v.data()); g_mv.movingCamera = true; F(kOffJitter)[0] = F(kOffJitter)[1] = 0; g_live.dofAt = GetTickCount64(); stub_check(v.data()); CHECK(g_photo.running() && memcmp(pos, home, 12), "on again right after a photo without it");
 		F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); CHECK(!memcmp(pos, home, 12), "camera restored again");
 		for (const bool during : { false, true })
 		{
-			const uint64_t stamp = g_readStamp; const MvSettings keep = g_mv; g_mv.gap = 0.5f; g_readStamp = file_stamp(g_settingsPath); g_workerOn = g_canPhoto = true; g_photoSet = false; g_nearOver = 0.81f; g_nearAt = g_dofAt = GetTickCount64(); g_runAt = 0;
-			std::thread slow([&] { Sleep(3300); if (during) { std::lock_guard<std::mutex> lk(g_mvMx); g_nearAt = g_dofAt = GetTickCount64(); } g_photoSet = true; }); F(kOffJitter)[0] = F(kOffJitter)[1] = 0; stub_check(v.data()); slow.join();
-			CHECK(photo_running() && g_mv.move < 0.2f, "something near is remembered when a photo waits 3.3 s for its shaders%s: camera moves %.0f %%", during ? ", measured again meanwhile" : "", g_mv.move * 100);
-			F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); g_workerOn = g_canPhoto = false; g_readStamp = stamp; g_nearAt = 0; g_nearOver = 0; g_mv = keep;
+			const uint64_t stamp = g_readStamp; const MvSettings keep = g_mv; g_mv.gap = 0.5f; g_readStamp = file_stamp(g_settingsPath); g_workerOn = g_canPhoto = true; g_photoSet = false; g_live.nearOver = 0.81f; g_live.nearAt = g_live.dofAt = GetTickCount64(); g_photo.updateAt = 0;
+			std::thread slow([&] { Sleep(3300); if (during) { std::lock_guard<std::mutex> lk(g_mvMx); g_live.nearAt = g_live.dofAt = GetTickCount64(); } g_photoSet = true; }); F(kOffJitter)[0] = F(kOffJitter)[1] = 0; stub_check(v.data()); slow.join();
+			CHECK(g_photo.running() && g_mv.move < 0.2f, "something near is remembered when a photo waits 3.3 s for its shaders%s: camera moves %.0f %%", during ? ", measured again meanwhile" : "", g_mv.move * 100);
+			F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); g_workerOn = g_canPhoto = false; g_readStamp = stamp; g_live.nearAt = 0; g_live.nearOver = 0; g_mv = keep;
 		}
 	}
 	{
@@ -127,39 +127,39 @@ int main(int argc, char **argv)
 		const MvSettings keep = g_mv; g_mv.hdr = true; g_mv.gap = 0.5f; g_lightReady = true;
 		for (auto &t : cases)
 		{
-			memcpy(pos, home, 12); memcpy(&v[kOffQuat], q, 16); *F(kOffFov) = 15; *F(kOffAspect) = 16 / 9.f; F(kOffShift)[0] = F(kOffShift)[1] = 0; F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); g_dofAt = GetTickCount64();
-			int all = 0, bad = 0, shows = 0; float jx = 0, jy = 0; const float R = lens_radius(g_mv, g_dofInfo, 15);
+			memcpy(pos, home, 12); memcpy(&v[kOffQuat], q, 16); *F(kOffFov) = 15; *F(kOffAspect) = 16 / 9.f; F(kOffShift)[0] = F(kOffShift)[1] = 0; F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); g_live.dofAt = GetTickCount64();
+			int all = 0, bad = 0, shows = 0; float jx = 0, jy = 0; const float R = lens_radius(g_mv, g_live.dof, 15);
 			for (int i = 0; i < t.warm + 25; ++i)
 			{
 				const int n = i < t.warm ? 0 : i - t.warm; if (t.writes || i == 0 || n > 0) F(kOffJitter)[0] = -0.2f * (n % 5), F(kOffJitter)[1] = 0.2f * (n / 5);
-				bad += stub_check(v.data()) != 1; const int m = g_frames.idx[(g_frames.num - 1) & 63]; const float x = F(kOffJitter)[0], y = F(kOffJitter)[1];
+				bad += stub_check(v.data()) != 1; const int m = g_photo.frames.idx[(g_photo.frames.num - 1) & 63]; const float x = F(kOffJitter)[0], y = F(kOffJitter)[1];
 				const float a = (pos[0] - home[0]) / 131072.f / R, b = (pos[2] - home[2]) / 131072.f / R; const LensPoint p = m < kFrames ? lens_point(g_mv, m) : LensPoint{};
-				bad += hypotf(a - p.x, b - p.y) > 0.002f; if (!t.runs) { if (n > 0) bad += m != n || photo_sample(x, y) != n; continue; }
-				bad += m != (n < kLens ? n : kShow) || x < -0.8f || x > 0 || y < 0 || y > 0.8f; if (n == 0) g_lightFrames = 1, jx = x, jy = y, all = 1; else if (n < kLens) { ++all; jx += x; jy += y; g_lightFrames = n + 1; } else ++shows;
+				bad += hypotf(a - p.x, b - p.y) > 0.002f; if (!t.runs) { if (n > 0) bad += m != n || photo_sample(GameView{ v.data() }) != n; continue; }
+				bad += m != (n < kLens ? n : kShow) || x < -0.8f || x > 0 || y < 0 || y > 0.8f; if (n == 0) g_photo.lightFrames = 1, jx = x, jy = y, all = 1; else if (n < kLens) { ++all; jx += x; jy += y; g_photo.lightFrames = n + 1; } else ++shows;
 			}
 			const bool ok = !bad && (!t.runs || (all == kLens && shows == 3 && fabsf(jx / kLens + 0.4f) < 0.001f && fabsf(jy / kLens - 0.4f) < 0.001f));
-			F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); CHECK(ok && !memcmp(pos, home, 12) && F(kOffJitter)[0] == 1 && !photo_running(), "real light, %s: %d lens points, %d frames show the average, mean sub-pixel offset %.2f %.2f (%d wrong)", t.what, all, shows, jx / kLens, jy / kLens, bad);
+			F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); CHECK(ok && !memcmp(pos, home, 12) && F(kOffJitter)[0] == 1 && !g_photo.running(), "real light, %s: %d lens points, %d frames show the average, mean sub-pixel offset %.2f %.2f (%d wrong)", t.what, all, shows, jx / kLens, jy / kLens, bad);
 		}
 		struct { const char *what; int took; bool still; } twice[] = { { "quick rehearsal", 500, true }, { "slow rehearsal", 20000, true }, { "mod switched off in between", 20000, false } };
 		for (auto &t : twice)
 		{
 			auto sample = [&](int n) { F(kOffJitter)[0] = -0.2f * (n % 5); F(kOffJitter)[1] = 0.2f * (n / 5); stub_check(v.data()); return hypotf((pos[0] - home[0]) / 131072.f, (pos[2] - home[2]) / 131072.f); };
-			g_mv.movingCamera = true; memcpy(pos, home, 12); F(kOffShift)[0] = F(kOffShift)[1] = 0; F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); g_nearOver = 0.81f; g_nearAt = g_dofAt = GetTickCount64();
+			g_mv.movingCamera = true; memcpy(pos, home, 12); F(kOffShift)[0] = F(kOffShift)[1] = 0; F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); g_live.nearOver = 0.81f; g_live.nearAt = g_live.dofAt = GetTickCount64();
 			for (int i = 0; i < 33; ++i) sample(i < 8 ? 0 : i - 8);
-			const bool gaveUp = !g_lit; const float slowed = g_mv.move; { g_nearAt -= t.took; g_dofAt -= t.took; g_runAt -= 100; } g_mv.movingCamera = t.still; g_lightFrames = 0;
-			int moved = 0; for (int n = 0; n < 25; ++n) { moved += sample(n) > 0.001f; g_lightFrames = n + 1; }
+			const bool gaveUp = !g_photo.lit; const float slowed = g_mv.move; { g_live.nearAt -= t.took; g_live.dofAt -= t.took; g_photo.updateAt -= 100; } g_mv.movingCamera = t.still; g_photo.lightFrames = 0;
+			int moved = 0; for (int n = 0; n < 25; ++n) { moved += sample(n) > 0.001f; g_photo.lightFrames = n + 1; }
 			if (t.still) CHECK(slowed < 0.2f && g_mv.move == slowed, "photo rendered twice, %s: something near slows the camera down in both, %.0f and %.0f %%", t.what, slowed * 100, g_mv.move * 100);
-			g_nearAt = 0; const bool twin = photo_twin(), lit = g_lit; F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data());
-			CHECK(gaveUp && (t.still ? moved > 15 && twin && lit : !moved && !twin) && !memcmp(pos, home, 12) && !photo_running(), "photo rendered twice (ray reconstruction), %s: %d lens points moved, photo look %d, light %d", t.what, moved, twin, lit);
+			g_live.nearAt = 0; const bool twin = photo_shaders_in_use(), lit = g_photo.lit; F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data());
+			CHECK(gaveUp && (t.still ? moved > 15 && twin && lit : !moved && !twin) && !memcmp(pos, home, 12) && !g_photo.running(), "photo rendered twice (ray reconstruction), %s: %d lens points moved, photo look %d, light %d", t.what, moved, twin, lit);
 		}
 		{
 			unsigned seed = 1; auto rnd = [&](int n) { seed = seed * 1664525u + 1013904223u; return (int)((seed >> 8) % (unsigned)n); };
-			auto later = [&](ULONGLONG t) { g_dofAt -= t; g_runAt -= t; g_liveCam.at -= t; g_photoSeen = g_photoSeen - t; if (g_photoAt) g_photoAt = g_photoAt - t; };
+			auto later = [&](ULONGLONG t) { g_live.dofAt -= t; g_photo.updateAt -= t; g_live.cam.at -= t; g_photo.seenAt = g_photo.seenAt - t; if (g_photo.frameAt) g_photo.frameAt = g_photo.frameAt - t; };
 			int photos = 0, halfAlone = 0, dropped = 0, notBack = 0, broken = 0, gameBlur = 0; FILE *log = g_log; g_log = nullptr;
 			for (; photos < 4000; ++photos)
 			{
 				g_mv.movingCamera = g_enabled = g_complete = g_photoSet = true; g_lightReady = rnd(4) != 0; memcpy(pos, home, 12); *F(kOffFov) = 15; F(kOffShift)[0] = F(kOffShift)[1] = 0;
-				for (int i = 0, k = 1 + rnd(3); i < k; ++i) { F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); g_dofAt = GetTickCount64(); }
+				for (int i = 0, k = 1 + rnd(3); i < k; ++i) { F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); g_live.dofAt = GetTickCount64(); }
 				later(rnd(2500));
 				const int warm = rnd(11), rounds = 1 + rnd(3), trouble = rnd(3) ? 0 : 1 + rnd(5), when = rnd(rounds * 25); int at = 0; bool upset = false;
 				for (int r = 0; r < rounds; ++r)
@@ -169,20 +169,20 @@ int main(int argc, char **argv)
 					{
 						if (i >= 0 && at++ == when && trouble) { upset = true; if (trouble == 1) g_mv.movingCamera = false; if (trouble == 2) g_enabled = false; if (trouble == 3) g_photoSet = false; if (trouble == 4) *F(kOffFov) = 999; if (trouble == 5) g_complete = g_photoSet = false; }
 						const int n = i < 0 ? 0 : i; memcpy(pos, home, 12); F(kOffShift)[0] = F(kOffShift)[1] = 0; F(kOffJitter)[0] = -0.2f * (n % 5); F(kOffJitter)[1] = 0.2f * (n / 5);
-						broken += stub_check(v.data()) != 1; if (r == rounds - 1) g_lightFrames = n + 1;
-						const bool moving = g_run && g_frames.num > 0; halfAlone += photo_twin() && !moving; gameBlur += g_run && !active(); dropped += !upset && !(moving && photo_twin());
-						if (!g_run && active()) g_dofAt = GetTickCount64();
+						broken += stub_check(v.data()) != 1; if (r == rounds - 1) g_photo.lightFrames = n + 1;
+						const bool moving = g_photo.on && g_photo.frames.num > 0; halfAlone += photo_shaders_in_use() && !moving; gameBlur += g_photo.on && !active(); dropped += !upset && !(moving && photo_shaders_in_use());
+						if (!g_photo.on && active()) g_live.dofAt = GetTickCount64();
 						later(gap);
 					}
 				}
 				*F(kOffFov) = 15; memcpy(pos, home, 12); F(kOffShift)[0] = F(kOffShift)[1] = 0;
 				for (int i = 0; i < 2; ++i) { F(kOffJitter)[0] = F(kOffJitter)[1] = 1; stub_check(v.data()); }
-				{ const bool cam = memcmp(pos, home, 12) != 0, look = photo_twin(), run = g_enabled && photo_running(); if ((cam || look || run) && notBack++ < 5) printf("      photo %d: trouble %d at %d of %d, camera %d, look %d, running %d\n", photos, trouble, when, rounds * 25, cam, look, run); }
+				{ const bool cam = memcmp(pos, home, 12) != 0, look = photo_shaders_in_use(), run = g_enabled && g_photo.running(); if ((cam || look || run) && notBack++ < 5) printf("      photo %d: trouble %d at %d of %d, camera %d, look %d, running %d\n", photos, trouble, when, rounds * 25, cam, look, run); }
 			}
 			g_log = log; g_enabled = g_complete = g_photoSet = true;
 			CHECK(!halfAlone && !dropped && !notBack && !broken && !gameBlur, "%d random photos (rounds, pauses, trouble in the middle): %d frames with half the blur and no moving camera, %d frames without the lens for no reason, %d not restored, %d registers lost, %d frames with the moving camera on the game's own blur", photos, halfAlone, dropped, notBack, broken, gameBlur);
 		}
-		g_mv = keep; g_lightReady = false; g_lightFrames = 0; g_lit = false;
+		g_mv = keep; g_lightReady = false; g_photo.lightFrames = 0; g_photo.lit = false;
 	}
 	{
 		const auto keepReset = o_Reset; const auto keepRs = o_RootSig; const auto keepTable = o_Table; const auto keepConsts = o_Consts;
@@ -209,11 +209,11 @@ int main(int argc, char **argv)
 		o_Reset = keepReset; o_RootSig = keepRs; o_Table = keepTable; o_Consts = keepConsts; g_noteArgs = false;
 	}
 	{
-		const MvSettings keep = g_mv; const bool run = g_run; g_mv.hdr = true; g_mv.gap = 0.5f; g_run = true; g_frames.num = 0; g_frames.idx[g_frames.num++] = 0; int left[4];
-		auto photo = [&] { g_lightFail = false; light_draw((ID3D12GraphicsCommandList *)0x40000000000, nullptr, nullptr, DXGI_FORMAT_R16G16B16A16_FLOAT, nullptr, 3, 1, 0, 0); return (int)!g_lightBroken; };
+		const MvSettings keep = g_mv; const bool run = g_photo.on; g_mv.hdr = true; g_mv.gap = 0.5f; g_photo.on = true; g_photo.frames.num = 0; g_photo.frames.idx[g_photo.frames.num++] = 0; int left[4];
+		auto photo = [&] { g_photo.lightFailed = false; light_draw((ID3D12GraphicsCommandList *)0x40000000000, nullptr, nullptr, DXGI_FORMAT_R16G16B16A16_FLOAT, nullptr, 3, 1, 0, 0); return (int)!g_lightBroken; };
 		g_lightBroken = false; for (int &l : left) l = photo();
 		CHECK(left[0] && left[1] && !left[2] && !left[3], "one photo without the light average does not switch it off for the next one, three in a row do (still on: %d %d %d %d)", left[0], left[1], left[2], left[3]);
-		g_lightBroken = g_lightFail = false; g_mv = keep; g_run = run; g_frames.num = 0;
+		g_lightBroken = g_photo.lightFailed = false; g_mv = keep; g_photo.on = run; g_photo.frames.num = 0;
 #ifndef NO_AGE
 		g_lightFails = 0;
 #endif
@@ -261,7 +261,7 @@ int main(int argc, char **argv)
 		uint8_t holder[16]; *(uint8_t **)(holder + 8) = src.data(); o_AccAdd = fake_add; o_AccFinish = fake_finish;
 		for (int test = 0; test < 2; ++test)
 		{
-			std::fill(acc.begin(), acc.end(), 0.f); e.count = 0; g_run = true; g_mv.fringe = g_mv.discEdge = (float)test;
+			std::fill(acc.begin(), acc.end(), 0.f); e.count = 0; g_photo.on = true; g_mv.fringe = g_mv.discEdge = (float)test;
 			double tAdd = 0;
 			for (int n = 0; n < 25; ++n)
 			{
@@ -273,7 +273,7 @@ int main(int argc, char **argv)
 			CHECK(err < 0.1, "test %d: sharp areas unchanged (max error %.3f of 255), light in 1 of 25 views -> %.0f %.0f %.0f (game's own averaging: 49)", test, err, acc[300 * 4] * 255, acc[300 * 4 + 1] * 255, acc[300 * 4 + 2] * 255);
 			printf("      4K cost: add %.1f ms per frame, finish %.0f ms\n", tAdd / 25, tFin);
 		}
-		std::fill(acc.begin(), acc.end(), 0.f); e.count = 0; g_run = false; for (int n = 0; n < 25; ++n) h_AccAdd(&A, holder); h_AccFinish(&A, nullptr, nullptr, nullptr);
+		std::fill(acc.begin(), acc.end(), 0.f); e.count = 0; g_photo.on = false; for (int n = 0; n < 25; ++n) h_AccAdd(&A, holder); h_AccFinish(&A, nullptr, nullptr, nullptr);
 		CHECK(fabs(acc[1200] * 255 - 40) < 0.01, "feature not running: the game's own averaging is used");
 		for (int real = 0; real < 2; ++real)
 		{
@@ -287,7 +287,7 @@ int main(int argc, char **argv)
 			const double q = mid[0] / mid[1] / (rim[0] / rim[1]); CHECK(q > 0.9 && q < 1.1, "a light that gets brighter during the photo, %d points: centre of its disc at %.2f of the rim (centre-out order: 0.61)", N, q);
 		}
 		{
-			std::fill(acc.begin(), acc.end(), 0.f); e.count = 0; g_run = true; g_mv.fringe = 1; g_mv.discEdge = 0; g_mv.catEye = 1; g_photoAspect = 16 / 9.f;
+			std::fill(acc.begin(), acc.end(), 0.f); e.count = 0; g_photo.on = true; g_mv.fringe = 1; g_mv.discEdge = 0; g_mv.catEye = 1; g_photo.aspect = 16 / 9.f;
 			const int R = 60, at[2][2] = { { 1920, 1080 }, { 3600, 200 } }; bool dir = true; double tAdd = 0;
 			for (int n = 0; n < 25; ++n)
 			{
@@ -305,15 +305,15 @@ int main(int argc, char **argv)
 				const double sx = ((x + .5) / W - .5) * 1.743 * 1.1, sy = ((y + .5) / H - .5) * .981 * 1.1, d = hypot(p.qx - sx, p.qy - sy); wrong += (d < 0.75 && !lit) || (d > 1.25 && lit);
 			}
 			CHECK(in[0] >= 24 && in[1] > 6 && in[1] < 20 && !wrong, "cat-eye: %d of 25 points in the middle, %d near the corner, shape as in the live view", in[0], in[1]);
-			printf("      4K cost: add %.1f ms per frame, finish %.0f ms\n", tAdd / 25, tFin); g_mv.catEye = 0; g_mv.fringe = 0; g_run = false;
+			printf("      4K cost: add %.1f ms per frame, finish %.0f ms\n", tAdd / 25, tFin); g_mv.catEye = 0; g_mv.fringe = 0; g_photo.on = false;
 		}
 	}
 	{
 		const int W = 3840, H = 2160; std::vector<uint8_t> src((size_t)W * H * 4); std::vector<float> acc((size_t)W * H * 4);
 		AccImage im = {}; im.data = acc.data(); im.rows = W * H / 4; im.pitch = 64; AccEntry e = { &im, 0, 0, 0 }; Acc A = {}; A.entries = &e; A.num = A.cap = 1;
-		uint8_t holder[16]; *(uint8_t **)(holder + 8) = src.data(); o_AccAdd = fake_add; o_AccFinish = fake_finish; g_mv = {}; g_mv.hdr = true; g_mv.gap = 0.5f; g_run = g_lit = true;
+		uint8_t holder[16]; *(uint8_t **)(holder + 8) = src.data(); o_AccAdd = fake_add; o_AccFinish = fake_finish; g_mv = {}; g_mv.hdr = true; g_mv.gap = 0.5f; g_photo.on = g_photo.lit = true;
 		{
-			g_lightFrames = kLens; e.count = 0; double tAdd = 0;
+			g_photo.lightFrames = kLens; e.count = 0; double tAdd = 0;
 			for (int n = 0; n < 25; ++n)
 			{
 				for (size_t i = 0; i < 4096 * 4; ++i) src[i] = (uint8_t)(n < kLens ? 7 : i >= 8192 && n == 23 ? 255 : i / 4 % 200 + (n & 1));
@@ -322,18 +322,18 @@ int main(int argc, char **argv)
 			h_AccFinish(&A, nullptr, nullptr, nullptr); double err = 0; for (int i = 0; i < 4096; ++i) err = fmax(err, fabs(acc[i * 4] * 255 - i % 200));
 			CHECK(err < 1.01, "3 frames show the average, one of them with a spark: off by %.2f of 255; %.1f ms per frame", err, tAdd / 25);
 		}
-		g_mv = {}; g_mv.hdr = false; g_run = g_lit = false; g_lightFrames = 0;
+		g_mv = {}; g_mv.hdr = false; g_photo.on = g_photo.lit = false; g_photo.lightFrames = 0;
 	}
 	{
 		const int W = 3840, H = 2160; std::vector<uint8_t> src((size_t)W * H * 4); std::vector<float> acc((size_t)W * H * 4), was;
 		AccImage im = {}; im.data = acc.data(); im.rows = W * H / 4; im.pitch = 64; AccEntry e = { &im, 0, 0, 0 }; Acc A = {}; A.entries = &e; A.num = A.cap = 1;
-		uint8_t holder[16]; *(uint8_t **)(holder + 8) = src.data(); o_AccAdd = fake_add; o_AccFinish = fake_finish; g_photoAspect = 16 / 9.f;
+		uint8_t holder[16]; *(uint8_t **)(holder + 8) = src.data(); o_AccAdd = fake_add; o_AccFinish = fake_finish; g_photo.aspect = 16 / 9.f;
 		struct { int x, y; float R, B; } lamp[] = { { 400, 1000, 80, 1 }, { 800, 1000, 80, 4 }, { 1200, 1000, 80, 40 }, { 1600, 1000, 12, 40 }, { 1900, 1000, 5, 40 }, { 2000, 1000, 2.5f, 40 }, { 3300, 300, 80, 4 } };
 		for (float cat : { 0.f, 1.f })
 		{
 			for (int calm = 0; calm < 2; ++calm)
 			{
-				g_mv = {}; g_mv.hdr = false; g_mv.gap = 0.5f; g_mv.catEye = cat; g_mv.calm = calm; g_run = true; std::fill(acc.begin(), acc.end(), 0.f); e.count = 0; double tAdd = 0;
+				g_mv = {}; g_mv.hdr = false; g_mv.gap = 0.5f; g_mv.catEye = cat; g_mv.calm = calm; g_photo.on = true; std::fill(acc.begin(), acc.end(), 0.f); e.count = 0; double tAdd = 0;
 				for (int n = 0; n < 25; ++n)
 				{
 					memset(src.data(), 60, src.size()); const LensPoint p = lens_point(g_mv, n);
@@ -363,10 +363,10 @@ int main(int argc, char **argv)
 				}
 			}
 		}
-		g_mv = {}; g_run = false; CHECK(!g_top.px, "memory given back");
+		g_mv = {}; g_photo.on = false; CHECK(!g_top.px, "memory given back");
 	}
 	{
-		MH_Initialize(); g_mvReady = true; g_run = false; const bool ok = install_d3d12_hooks(); CHECK(ok, "D3D12 hooks");
+		MH_Initialize(); g_mvReady = true; g_photo.on = false; const bool ok = install_d3d12_hooks(); CHECK(ok, "D3D12 hooks");
 		ID3D12Device *dev = nullptr; auto create = (PFN_D3D12_CREATE_DEVICE)GetProcAddress(LoadLibraryW(L"d3d12.dll"), "D3D12CreateDevice"); create(nullptr, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), (void **)&dev);
 		D3D12_HEAP_PROPERTIES hp = {}; hp.Type = D3D12_HEAP_TYPE_UPLOAD; D3D12_RESOURCE_DESC d = {}; d.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; d.Width = 65536; d.Height = d.DepthOrArraySize = d.MipLevels = 1; d.SampleDesc.Count = 1; d.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
 		ID3D12Resource *up = nullptr; dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, __uuidof(ID3D12Resource), (void **)&up);
@@ -377,23 +377,23 @@ int main(int argc, char **argv)
 		memcpy((uint8_t *)m + 512, c, sizeof c);
 		D3D12_DESCRIPTOR_HEAP_DESC dh = {}; dh.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV; dh.NumDescriptors = 4; ID3D12DescriptorHeap *dhp = nullptr; dev->CreateDescriptorHeap(&dh, __uuidof(ID3D12DescriptorHeap), (void **)&dhp);
 		D3D12_CONSTANT_BUFFER_VIEW_DESC cv = { up2->GetGPUVirtualAddress() + 512, 256 }, other = { up->GetGPUVirtualAddress(), 256 }; const auto hnd = dhp->GetCPUDescriptorHandleForHeapStart();
-		g_dofInfo = {}; dev->CreateConstantBufferView(&cv, hnd); for (int i = 0; i < 5; ++i) dev->CreateConstantBufferView(&other, hnd); read_dof_constants();
-		CHECK(fabsf(g_dofInfo.focus - 3.6068f) < 0.001f && fabsf(g_dofInfo.ndcPerTexel - 2 / 1080.f) < 1e-6f, "constants from the pass's buffer view: focus %.3f", g_dofInfo.focus); 
+		g_live.dof = {}; dev->CreateConstantBufferView(&cv, hnd); for (int i = 0; i < 5; ++i) dev->CreateConstantBufferView(&other, hnd); read_dof_constants();
+		CHECK(fabsf(g_live.dof.focus - 3.6068f) < 0.001f && fabsf(g_live.dof.ndcPerTexel - 2 / 1080.f) < 1e-6f, "constants from the pass's buffer view: focus %.3f", g_live.dof.focus); 
 		auto pass = [&] { memcpy((uint8_t *)m + 512, c, sizeof c); dev->CreateConstantBufferView(&cv, hnd); read_dof_constants(); std::array<float, 14> r; memcpy(r.data(), (uint8_t *)m + 512, sizeof r); return r; };
-		g_run = true; g_photoFocus = 3.0f; g_photoCoc = 0.9f; g_photoZone = 0.1f; g_frames.num = 2; g_frames.uv[1][0] = 0.01f; g_frames.uv[1][1] = -0.02f; auto r = pass(); read_dof_constants(); auto r2 = r; memcpy(r2.data(), (uint8_t *)m + 512, sizeof r2);
-		CHECK(r[4] == 0.01f && r[5] == 3.0f && r[6] == 0.9f && r[7] == -0.02f && r[8] == 0.9f && r[9] == c[9] && r[10] == 0.1f && r[11] == -2 && !memcmp(r.data(), c, 16) && r2 == r && fabsf(g_dofInfo.focus - 3.6068f) < 0.001f, "photo: lens values written once, live focus kept");
+		g_photo.on = true; g_photo.focus = 3.0f; g_photo.coc = 0.9f; g_photo.zone = 0.1f; g_photo.frames.num = 2; g_photo.frames.uv[1][0] = 0.01f; g_photo.frames.uv[1][1] = -0.02f; auto r = pass(); read_dof_constants(); auto r2 = r; memcpy(r2.data(), (uint8_t *)m + 512, sizeof r2);
+		CHECK(r[4] == 0.01f && r[5] == 3.0f && r[6] == 0.9f && r[7] == -0.02f && r[8] == 0.9f && r[9] == c[9] && r[10] == 0.1f && r[11] == -2 && !memcmp(r.data(), c, 16) && r2 == r && fabsf(g_live.dof.focus - 3.6068f) < 0.001f, "photo: lens values written once, live focus kept");
 		{ const bool had = g_complete; g_complete = false; const auto own = pass(); g_complete = had; CHECK(!memcmp(own.data(), c, sizeof c), "photo: a blur pass created again during a photo keeps the game's values"); }
-		g_run = false; g_photoFocus = 0; g_mv = {}; g_mv.bodyNum = 1; { Body &b = g_mv.bodies[0]; b.head[1] = 3.55; b.ahead[1] = 2.55; b.eye[0][1] = b.eye[1][1] = 3.2; } g_liveCam = { { 0, 0, 0 }, { 0, 0, 0, 1 }, 55, 16 / 9.f, GetTickCount64() }; g_enabled = g_gate = g_complete = true; r = pass();
-		CHECK(fabsf(r[5] - 3.2f) < 1e-5f && r[4] == 0 && r[7] == 0 && fabsf(r[10] - 0.1f) < 1e-5f && r[11] == -1 && r[6] == lens_coc(g_mv, g_dofInfo), "live view: focus on the eye, zone %.3f at aperture 4, blur %.3f", r[10], r[6]);
+		g_photo.on = false; g_photo.focus = 0; g_mv = {}; g_mv.bodyNum = 1; { Body &b = g_mv.bodies[0]; b.head[1] = 3.55; b.ahead[1] = 2.55; b.eye[0][1] = b.eye[1][1] = 3.2; } g_live.cam = { { 0, 0, 0 }, { 0, 0, 0, 1 }, 55, 16 / 9.f, GetTickCount64() }; g_enabled = g_gate = g_complete = true; r = pass();
+		CHECK(fabsf(r[5] - 3.2f) < 1e-5f && r[4] == 0 && r[7] == 0 && fabsf(r[10] - 0.1f) < 1e-5f && r[11] == -1 && r[6] == lens_coc(g_mv, g_live.dof), "live view: focus on the eye, zone %.3f at aperture 4, blur %.3f", r[10], r[6]);
 		{
 			const float l[14] = { 0.000520833f, 0.000925926f, 0, 0, .511939f, 1.95336f, .251447f, 1.95336f, .685679f, 8.64f, 2, 0, 1, 1 }; DofInfo o; CHECK(parse_dof(l, o) && o.lost && fabsf(o.focus - 1.95336f) < 1e-4f, "autofocus lost: constants accepted, focus %.3f", o.focus);
 			CHECK(parse_dof(c, o) && !o.lost, "normal constants are not \"lost\""); memcpy((uint8_t *)m + 512, l, sizeof l); dev->CreateConstantBufferView(&cv, hnd); read_dof_constants(); float q[14]; memcpy(q, (uint8_t *)m + 512, sizeof q); CHECK(q[11] == -1 && q[6] > 0, "and our lens is written: focus %.3f", q[5]); }
 		{
 			const float ones[14] = { 1 / 480.f, 1 / 270.f, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }, flare[14] = { 1 / 960.f, 1 / 576.f, 1 / 1920.f, 1 / 1152.f, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }, two[14] = { 1 / 960.f, 1 / 576.f, 1 / 1920.f, 1 / 1152.f, .5f, 2, .4f, 3, .7f, 3, 0, 0, 1, 1 }, odd[14] = { 1 / 480.f, 1 / 270.f, 0, 0, .5f, 2, .4f, 3, .7f, 3, 0, 0, 1, 1 }; D3D12_CONSTANT_BUFFER_VIEW_DESC cw = { up2->GetGPUVirtualAddress() + 1024, 256 };
 			auto both = [&](const float *x, bool real, bool last) { memcpy((uint8_t *)m + 512, c, sizeof c); memcpy((uint8_t *)m + 1024, x, sizeof ones); if (real && last) dev->CreateConstantBufferView(&cv, hnd); dev->CreateConstantBufferView(&cw, hnd); if (real && !last) dev->CreateConstantBufferView(&cv, hnd); if (!real) for (int i = 0; i < 15; ++i) dev->CreateConstantBufferView(&cw, hnd); read_dof_constants(); return !memcmp((uint8_t *)m + 1024, x, sizeof ones); };
-			bool alone = true, right = true; for (const float *x : { ones, flare, two, odd }) for (bool last : { false, true }) { g_dofInfo = {}; alone &= both(x, true, last); right &= fabsf(g_dofInfo.focus - 3.6068f) < 0.001f && ((float *)((uint8_t *)m + 512))[11] == -1; }
+			bool alone = true, right = true; for (const float *x : { ones, flare, two, odd }) for (bool last : { false, true }) { g_live.dof = {}; alone &= both(x, true, last); right &= fabsf(g_live.dof.focus - 3.6068f) < 0.001f && ((float *)((uint8_t *)m + 512))[11] == -1; }
 			CHECK(alone, "constants of another pass stay as they are"); CHECK(right, "and the blur's own are still found, before or after them");
-			g_dofInfo.focus = 7; CHECK(both(ones, false, false) && g_dofInfo.focus == 7, "only those of another pass: nothing changes"); r = pass(); CHECK(r[11] == -1, "and the next frame is right again"); Sleep(3100); CHECK(both(two, false, false) && both(flare, false, false) && g_dofInfo.focus != 1, "the lens flare's constants are never taken, whatever came before");
+			g_live.dof.focus = 7; CHECK(both(ones, false, false) && g_live.dof.focus == 7, "only those of another pass: nothing changes"); r = pass(); CHECK(r[11] == -1, "and the next frame is right again"); Sleep(3100); CHECK(both(two, false, false) && both(flare, false, false) && g_live.dof.focus != 1, "the lens flare's constants are never taken, whatever came before");
 		}
 		g_complete = false; r = pass(); CHECK(!memcmp(r.data(), c, sizeof c), "without our shaders the game's values stay");
 		DofInfo z = { 3, .69f, 8.64f, 2 / 1080.f, 1.0f }; std::string t; for (float N : { 1.f, 2.f, 4.f, 8.f, 16.f, 32.f, 64.f, 99.f }) { z.farSlope = 1 / N; char q[40]; snprintf(q, sizeof q, "  %g: %.0f%%", N, sharp_zone(g_mv, z) * 100); t += q; }

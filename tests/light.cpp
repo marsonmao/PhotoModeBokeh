@@ -50,7 +50,7 @@ int main()
 	ID3D12GraphicsCommandList *cl = nullptr; d->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, al, nullptr, __uuidof(ID3D12GraphicsCommandList), (void **)&cl); cl->Close(); ID3D12Fence *fe = nullptr; d->CreateFence(0, D3D12_FENCE_FLAG_NONE, __uuidof(ID3D12Fence), (void **)&fe); UINT64 fv = 0;
 	auto run = [&] { cl->Close(); ID3D12CommandList *l = cl; q->ExecuteCommandLists(1, &l); q->Signal(fe, ++fv); while (fe->GetCompletedValue() < fv) Sleep(0); al->Reset(); cl->Reset(al, nullptr); };
 	g_device = d; guard::install(d); if (!light_build(d, comp)) return 1; int bad = 0; ID3D12Resource *cnt = light_buffer(d, 256, false);
-	g_photoAt = GetTickCount64(); cl->Reset(al, nullptr);
+	g_photo.frameAt = GetTickCount64(); cl->Reset(al, nullptr);
 	D3D12_HEAP_PROPERTIES rb = {}; rb.Type = D3D12_HEAP_TYPE_READBACK; D3D12_RESOURCE_DESC bd = cnt->GetDesc(); bd.Flags = D3D12_RESOURCE_FLAG_NONE; bd.Width = 4096 * H; ID3D12Resource *back = nullptr; d->CreateCommittedResource(&rb, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, __uuidof(ID3D12Resource), (void **)&back);
 	uint32_t expect = 0;
 	{ void **vt = *(void ***)d; DWORD old; VirtualProtect(vt + 27, 8, PAGE_READWRITE, &old); o_Committed = (PFN_Committed)vt[27]; vt[27] = (void *)same_address; VirtualProtect(vt + 27, 8, old, &old); }
@@ -61,10 +61,10 @@ int main()
 		D3D12_HEAP_PROPERTIES hp = {}; hp.Type = D3D12_HEAP_TYPE_DEFAULT; D3D12_RESOURCE_DESC td = {}; td.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; td.Width = W; td.Height = H; td.DepthOrArraySize = td.MipLevels = 1; td.Format = fmt; td.SampleDesc.Count = 1; td.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET; ID3D12Resource *rt = nullptr; d->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr, __uuidof(ID3D12Resource), (void **)&rt);
 		ID3D12DescriptorHeap *rh = nullptr; D3D12_DESCRIPTOR_HEAP_DESC hd = {}; hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV; hd.NumDescriptors = 2; d->CreateDescriptorHeap(&hd, __uuidof(ID3D12DescriptorHeap), (void **)&rh); D3D12_CPU_DESCRIPTOR_HANDLE h0; h0 = rh->GetCPUDescriptorHandleForHeapStart(); D3D12_CPU_DESCRIPTOR_HANDLE h1 = { h0.ptr + d->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV) };
 		d->CreateRenderTargetView(rt, nullptr, h0); d->CopyDescriptorsSimple(1, h1, h0, D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
-		g_mv = MvSettings(); g_mv.gap = 0.5f; g_mv.catEye = cat; g_mv.hdr = true; g_dofInfo = { 2, 10, 1, 0.055f, 0.25f }; g_mv.strength = 1; g_run = true; g_lightFails = 2; std::vector<LightSum> ls(W * H); std::vector<float> scene(W * H * 3);
+		g_mv = MvSettings(); g_mv.gap = 0.5f; g_mv.catEye = cat; g_mv.hdr = true; g_live.dof = { 2, 10, 1, 0.055f, 0.25f }; g_mv.strength = 1; g_photo.on = true; g_lightFails = 2; std::vector<LightSum> ls(W * H); std::vector<float> scene(W * H * 3);
 		for (int k = -3; k < kLens + 3; ++k)
 		{
-			const int n = k < 0 ? 0 : k < kLens ? k : kShow; g_photoAt = GetTickCount64(); g_frames.idx[g_frames.num++ & 63] = n;
+			const int n = k < 0 ? 0 : k < kLens ? k : kShow; g_photo.frameAt = GetTickCount64(); g_photo.frames.idx[g_photo.frames.num++ & 63] = n;
 			cl->SetComputeRootSignature(csig); const uint32_t v[3] = { 1, 2, 0 }; cl->SetComputeRoot32BitConstants(0, 3, v, 0); cl->SetComputeRoot32BitConstant(0, 3, 2); cl->SetComputeRootUnorderedAccessView(1, cnt->GetGPUVirtualAddress());
 			cl->OMSetRenderTargets(1, &h1, FALSE, nullptr); const D3D12_VIEWPORT vp = { 0, 0, W, H, 0, 1 }; const D3D12_RECT sc = { 0, 0, W, H }; cl->RSSetViewports(1, &vp); cl->RSSetScissorRects(1, &sc); cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 			cl->SetGraphicsRootSignature(gs); cl->SetGraphicsRoot32BitConstant(0, n < kFrames ? n : 9, 0); cl->SetPipelineState(orig); cl->DrawInstanced(3, 1, 0, 0);
@@ -82,17 +82,17 @@ int main()
 		const UINT pitch = (W * (fmt == DXGI_FORMAT_R16G16B16A16_FLOAT ? 8 : 4) + 255) & ~255u; D3D12_RESOURCE_BARRIER br = {}; br.Transition = { rt, 0, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE }; cl->ResourceBarrier(1, &br);
 		D3D12_TEXTURE_COPY_LOCATION tl = {}, bl = {}; tl.pResource = rt; tl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; bl.pResource = back; bl.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT; bl.PlacedFootprint.Footprint = { fmt, (UINT)W, (UINT)H, 1, pitch }; cl->CopyTextureRegion(&bl, 0, 0, 0, &tl, nullptr); run();
 		uint8_t *p; back->Map(0, nullptr, (void **)&p); auto hf = [](uint32_t h) { const int e = h >> 10 & 31, m = h & 1023; return e ? ldexpf(1024.f + m, e - 25) : ldexpf((float)m, -24); };
-		const float reach = kReach * 0.5f * H * lens_texels(g_mv, g_dofInfo) * g_dofInfo.ndcPerTexel;
+		const float reach = kReach * 0.5f * H * lens_texels(g_mv, g_live.dof) * g_live.dof.ndcPerTexel;
 		double worst = 0, still = 0, sq = 0; int wx = 0, wy = 0;
 		for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x)
 		{
 			float g[3], r[3]; if (fmt == DXGI_FORMAT_R16G16B16A16_FLOAT) { const uint16_t *h = (uint16_t *)(p + y * pitch) + x * 4; for (int c = 0; c < 3; ++c) g[c] = hf(h[c]); } else { const uint32_t v = ((uint32_t *)(p + y * pitch))[x]; g[0] = hf((v & 2047) << 4); g[1] = hf((v >> 11 & 2047) << 4); g[2] = hf(v >> 22 << 5); }
 			float nb[2]; light_near(ls.data(), W, H, x, y, reach, nb); ls[y * W + x].get(r, nb[0], nb[1]); for (int c = 0; c < 3; ++c) { const double e = 255 * fabs(lin_to_srgb(g[c] / (1 + g[c])) - lin_to_srgb(r[c] / (1 + r[c]))); sq += e * e; if (e > worst) worst = e, wx = x, wy = y; if (y < 8 && x % 50 != 7) { const float s2 = scene[(y * W + x) * 3 + c]; still = fmax(still, 255 * fabs(lin_to_srgb(g[c] / (1 + g[c])) - lin_to_srgb(s2 / (1 + s2)))); } }
 		}
-		back->Unmap(0, nullptr); const double lim = fmt == DXGI_FORMAT_R16G16B16A16_FLOAT ? 0.5 : 2.5; const bool ok = worst < lim && still < lim && g_lightFrames == kLens && !g_lightFails; bad += !ok;
-		printf("%s  format %d, cat-eye %.0f: %d frames, graphics card and CPU looking %.1f px around: differ by %.2f on average, %.2f at worst at %d,%d (of 255), still pixels moved by %.2f\n", ok ? "ok  " : "FAIL", (int)fmt, cat, g_lightFrames.load(), reach, sqrt(sq / (W * H * 3)), worst, wx, wy, still);
-		g_frames.num = 0; if (!g_sameGrid) { g_sameGrid = g_light.grid; g_sameGrid->AddRef(); }
-		g_photoAt = 0; g_light.used = GetTickCount64() - 20000; light_idle(); const bool freed = !g_light.grid && !g_light.gridCpu; bad += !freed; if (!freed) puts("FAIL  the light average keeps its memory 10 s after a photo");
+		back->Unmap(0, nullptr); const double lim = fmt == DXGI_FORMAT_R16G16B16A16_FLOAT ? 0.5 : 2.5; const bool ok = worst < lim && still < lim && g_photo.lightFrames == kLens && !g_lightFails; bad += !ok;
+		printf("%s  format %d, cat-eye %.0f: %d frames, graphics card and CPU looking %.1f px around: differ by %.2f on average, %.2f at worst at %d,%d (of 255), still pixels moved by %.2f\n", ok ? "ok  " : "FAIL", (int)fmt, cat, g_photo.lightFrames.load(), reach, sqrt(sq / (W * H * 3)), worst, wx, wy, still);
+		g_photo.frames.num = 0; if (!g_sameGrid) { g_sameGrid = g_light.grid; g_sameGrid->AddRef(); }
+		g_photo.frameAt = 0; g_light.used = GetTickCount64() - 20000; light_idle(); const bool freed = !g_light.grid && !g_light.gridCpu; bad += !freed; if (!freed) puts("FAIL  the light average keeps its memory 10 s after a photo");
 	}
 	printf("%s  after a pause the new memory was at the old address, empty: %d times of 9\n", g_reused == 9 ? "ok  " : "FAIL", g_reused); bad += g_reused != 9;
 	D3D12_RESOURCE_BARRIER br = {}; br.Transition = { cnt, 0, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE }; cl->ResourceBarrier(1, &br); cl->CopyBufferRegion(back, 0, cnt, 0, 4); run(); uint32_t *u; back->Map(0, nullptr, (void **)&u); const uint32_t got = *u;
@@ -100,7 +100,7 @@ int main()
 	if (iq) { int err = 0; for (UINT64 i = 0; i < iq->GetNumStoredMessages(); ++i) { SIZE_T n = 0; iq->GetMessage(i, nullptr, &n); std::vector<char> m(n); auto *x = (D3D12_MESSAGE *)m.data(); iq->GetMessage(i, x, &n); if (x->Severity <= D3D12_MESSAGE_SEVERITY_ERROR && err++ < 5) printf("      %s\n", x->pDescription); } printf("%s  Direct3D's own checks: %d errors\n", err ? "FAIL" : "ok  ", err); bad += err != 0; } else puts("      (Direct3D's own checks are not installed here)");
 	{
 		const int N = 64 * 36; std::vector<uint8_t> pic(N * 4); std::vector<float> acc(N * 4); AccImage im = {}; im.data = acc.data(); im.rows = N / 4; im.pitch = 64; AccEntry e = { &im, 0, 0, 0 }; Acc A = {}; A.entries = &e; A.num = A.cap = 1; uint8_t h[16]; *(uint8_t **)(h + 8) = pic.data();
-		g_lit = true; o_AccFinish = [](Acc *, void *, void *, void *) { return true; }; g_photoAspect = 16 / 9.f; for (int n = 0; n < 25; ++n) { for (size_t i = 0; i < pic.size(); ++i) pic[i] = (uint8_t)(n < kLens ? i * 7 + n * 31 : i % 200 + (n == 23 ? 50 : n == 22 ? 1 : 0)); h_AccAdd(&A, h); } h_AccFinish(&A, 0, 0, 0);
+		g_photo.lit = true; o_AccFinish = [](Acc *, void *, void *, void *) { return true; }; g_photo.aspect = 16 / 9.f; for (int n = 0; n < 25; ++n) { for (size_t i = 0; i < pic.size(); ++i) pic[i] = (uint8_t)(n < kLens ? i * 7 + n * 31 : i % 200 + (n == 23 ? 50 : n == 22 ? 1 : 0)); h_AccAdd(&A, h); } h_AccFinish(&A, 0, 0, 0);
 		double w = 0; for (size_t i = 0; i < pic.size(); ++i) w = fmax(w, fabs(acc[i] / 25 * 255 - i % 200 - 1)); const bool ok = w < 0.01; printf("%s  the photo is the middle value of the last three pictures: off by %.3f\n", ok ? "ok  " : "FAIL", w); bad += !ok;
 	}
 	bad += !guard::report(); puts(bad ? "FAILED" : "ALL PASS"); fflush(stdout); TerminateProcess(GetCurrentProcess(), bad != 0);

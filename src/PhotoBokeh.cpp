@@ -35,6 +35,7 @@ static const wchar_t *kName = L"Photo Mode Bokeh";
 #include "lens/Lens.h"
 #include "lens/Focus.h"
 #include "photo/Photo.h"
+#include "photo/ShaderWait.h"
 #include "photo/PhotoCamera.h"
 #include "lens/Averaging.h"
 #include "photo/PhotoAverage.h"

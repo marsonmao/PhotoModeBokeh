@@ -25,13 +25,13 @@ static int past_still(const MvSettings &s, bool camera, const int *pos, const fl
 
 static void past_frame()
 {
-	Past &p = g_past; if (!past_wanted() || photo_running()) { p.again = true; return; }
+	Past &p = g_past; if (!past_wanted() || g_photo.running()) { p.again = true; return; }
 	if (p.asked.load(std::memory_order_relaxed)) return;
 	const unsigned grid = p.grid.load(); const UINT x = grid >> 16, y = grid & 0xffff; const ULONGLONG now = GetTickCount64(); const UINT64 room = (UINT64)x * 32 * y * 32;
 	if (!x || !y || room > 64ull << 20) return;
 	p.used = now; p.need = room * 4 + 16;
-	MvSettings s; auto cam = g_liveCam; float lens[3];
-	{ std::lock_guard<std::mutex> lk(g_mvMx); s = g_mv; cam = g_liveCam; const DofInfo d = g_dofInfo; FocusOn on; const bool seen = now - cam.at < 500 && cam.fov > 0.5f && cam.fov < 170 && cam.aspect > 0.2f && cam.aspect < 8; lens[0] = seen ? photo_focus(s, d, cam.pos, cam.q, cam.fov, cam.aspect, on) : d.focus; lens[1] = lens_coc(s, d); lens[2] = sharp_zone(s, d); if (!seen) cam.at = 0; }
+	MvSettings s; auto cam = g_live.cam; float lens[3];
+	{ std::lock_guard<std::mutex> lk(g_mvMx); s = g_mv; cam = g_live.cam; const DofInfo d = g_live.dof; FocusOn on; const bool seen = now - cam.at < 500 && cam.fov > 0.5f && cam.fov < 170 && cam.aspect > 0.2f && cam.aspect < 8; lens[0] = seen ? photo_focus(s, d, cam.pos, cam.q, cam.fov, cam.aspect, on) : d.focus; lens[1] = lens_coc(s, d); lens[2] = sharp_zone(s, d); if (!seen) cam.at = 0; }
 	const int calm = past_still(s, cam.at != 0 && !p.again.exchange(false), cam.pos, cam.q, cam.fov, cam.aspect, lens, x, y, now); const bool fits = p.buf.load(std::memory_order_acquire) && p.size.load() >= p.need.load();
 	const bool still = p.ran && fits && calm > 3; g_pastStill = still ? 1.0f : 0.0f; g_pastRoom = fits ? (float)room : 0.0f;
 	if (still && calm > 10 && !p.saidStill) { p.saidStill = true; logf("hair: the picture is still, frames are averaged"); }
@@ -53,7 +53,7 @@ static bool past_run(ID3D12GraphicsCommandList *cl, Past::Pass &w, ID3D12Pipelin
 static bool past_prep(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *orig, ID3D12PipelineState *back, UINT x, UINT y, UINT z)
 {
 	Past &p = g_past; tl_past = nullptr; const unsigned grid = (x << 16) | (y & 0xffff), asked = p.asked.exchange(0); p.grid = grid; p.ran = false;
-	if (asked != grid || !past_wanted() || photo_running() || z != 1 || p.prep.orig.load() != orig) return false;
+	if (asked != grid || !past_wanted() || g_photo.running() || z != 1 || p.prep.orig.load() != orig) return false;
 	ID3D12Resource *buf = p.buf.load(std::memory_order_acquire);
 	if (!past_run(cl, p.prep, back, buf, x, y, z)) { if (p.again = true; !p.saidNo) { p.saidNo = true; logf("hair: root arguments not known, every frame stands alone"); } return false; }
 	tl_past = buf; p.ran = true; return true;
@@ -62,7 +62,7 @@ static bool past_prep(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *orig, 
 static bool past_fill(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *orig, ID3D12PipelineState *back, UINT x, UINT y, UINT z)
 {
 	Past &p = g_past; ID3D12Resource *buf = tl_past; tl_past = nullptr;
-	if (!buf || !past_wanted() || photo_running() || z != 1 || p.fill.orig.load() != orig || !past_run(cl, p.fill, back, buf, x, y, z)) return false;
+	if (!buf || !past_wanted() || g_photo.running() || z != 1 || p.fill.orig.load() != orig || !past_run(cl, p.fill, back, buf, x, y, z)) return false;
 	if (!p.saidOn) { p.saidOn = true; logf("hair: running (%u x %u groups)", x, y); }
 	return true;
 }

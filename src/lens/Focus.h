@@ -7,12 +7,11 @@ static float photo_focus(const MvSettings &s, const DofInfo &d, const int pos[3]
 {
 	on = kGameFocus;
 	if (!s.eyeFocus || !s.autoFocus) return d.focus;
-	const double x = q[0], y = q[1], z = q[2], w = q[3];
-	const double axis[3][3] = { { 1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w) }, { 2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y) },
-	                            { 2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w) } };
+	const Axes<double> axes = camera_axes<double>(q);
 	const double t = tan(fovDeg * 0.5 * 0.01745329252);
 	struct P { double a, b, c; };
-	auto see = [&](const double *p) { double o[3] = {}; for (int i = 0; i < 3; ++i) for (int k = 0; k < 3; ++k) o[i] += (p[k] - pos[k] / 131072.0) * axis[i][k]; return P{ o[0], o[1], o[2] }; };
+	auto along = [&](const double *p, const double *axis) { double sum = 0; for (int k = 0; k < 3; ++k) sum += (p[k] - pos[k] / (double)kUnitsPerMetre) * axis[k]; return sum; };
+	auto see = [&](const double *p) { return P{ along(p, axes.right), along(p, axes.up), along(p, axes.ahead) }; };
 	auto seen = [&](const P &p) { return p.c > 0.05 && fabs(p.b) < p.c * t && fabs(p.a) < p.c * t * aspect; };
 	auto middle = [&](const P &p) { const double u = p.a / (p.c * t), v = p.b / (p.c * t); return u * u + v * v; };
 	auto length = [](const P &p) { return sqrt(p.a * p.a + p.b * p.b + p.c * p.c); };

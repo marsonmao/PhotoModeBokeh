@@ -42,7 +42,7 @@ int main(int argc, char **argv)
 	int count = 0; ULONGLONG shift = 0; (void)shift;
 	auto frame = [&](Set &s, std::vector<float> *mask, bool fresh = true) {
 		past_build(d, true, "k", [&](int field, Kind kind, std::string &e) { return compile_variant(src, st, field, kind, e, false, 0, true); }, [&](IUnknown *o) { (void)o; });
-		g_noteArgs = past_wanted(); if (fresh) run(); g_liveCam.at = GetTickCount64(); ++count;
+		g_noteArgs = past_wanted(); if (fresh) run(); g_live.cam.at = GetTickCount64(); ++count;
 		{ float c[14] = { 2.f / s.w, 2.f / s.h, 0, 0, 1 / 1.9f, 1.9f, 0.4f, 1.9f * 1.05f, 1.6f, 8.64f, 0, 0, 1, 1 }; c[4] = fmaxf(1 / c[5], c[6]); float *m; cb->Map(0, nullptr, (void **)&m); memset(m, 0, 256); memcpy(m, c, sizeof c); }
 		const D3D12_CPU_DESCRIPTOR_HANDLE c0 = s.heap->GetCPUDescriptorHandleForHeapStart(); auto at = [&](int i) { return D3D12_CPU_DESCRIPTOR_HANDLE{ c0.ptr + i * step }; }; const D3D12_CONSTANT_BUFFER_VIEW_DESC cv = { cb->GetGPUVirtualAddress(), 256 };
 		for (int k = 0; k < 2; ++k) { d->CreateConstantBufferView(&cv, at(k * 7)); for (int i = 0; i < 3; ++i) { ID3D12Resource *in = k ? s.half[i == 2 ? 2 : i] : i == 0 ? s.dep : s.col; d->CreateShaderResourceView(in, nullptr, at(k * 7 + 1 + i)); d->CreateUnorderedAccessView(k ? s.half[3 + (i > 0)] : s.half[i], nullptr, nullptr, at(k * 7 + 4 + i)); } }
@@ -65,7 +65,7 @@ int main(int argc, char **argv)
 	struct Look { double packed, edge, mean, noise; };
 	auto look = [&](const Set &s, const std::vector<float> &m) { Look l = {}; double n = 0, sum = 0, sq = 0, all = 0; for (int y = 8; y < s.h - 8; ++y) for (int x = s.w / 4 + 16; x < s.w * 3 / 4 - 16; ++x) { const float v = m[y * s.w + x]; ++all; l.packed += v != -1; if (v >= 0) { ++n; sum += v; sq += v * v; } } l.packed /= all; l.edge = n / all; if (n) { l.mean = sum / n; l.noise = sqrt(fmax(0, sq / n - l.mean * l.mean)); } return l; };
 	auto say = [&](const char *n, const Look &l) { printf("%s: packed %.0f %%, edges %.0f %%, mask %.2f +- %.3f\n", n, 100 * l.packed, 100 * l.edge, l.mean, l.noise); return l; };
-	g_liveCam.fov = 50; g_liveCam.aspect = 1.78f; g_liveCam.q[3] = 1;
+	g_live.cam.fov = 50; g_live.cam.aspect = 1.78f; g_live.cam.q[3] = 1;
 	if (gpu)
 	{
 		const int ds = atoi(argv[2]); Set s = make(3840, 2160, ds); g_log = nullptr; double sum[2][2] = {};
@@ -78,10 +78,10 @@ int main(int argc, char **argv)
 	auto again = [&](Set &s, double noise, const char *name) { int alone = 0; for (; alone < 8; ++alone) { frame(s, &m); if (look(s, m).packed > 0) break; } const Look l = say(name, look(s, m)); test(alone < 8 && l.packed == 1 && l.noise > 0.8 * noise, name); };
 	auto settle = [&](Set &s, double noise, const char *name) { for (int i = 0; i < 45; ++i) frame(s, &m); const Look l = say(name, look(s, m)); test(l.packed == 1 && l.noise < 0.45 * noise, name); };
 	again(s, 0.1, "the mask reaches the far layer"); const Look one = look(s, m); test(one.edge > 0.9, "every edge is stored");
-	settle(s, one.noise, "a still picture settles"); g_liveCam.pos[0] += 4000; again(s, one.noise, "a camera move starts again");
-	{ double least = 1e9; bool all = true; for (int i = 0; i < 12; ++i) { g_liveCam.pos[0] += 40; frame(s, &m); const Look l = look(s, m); all = all && l.packed == 1; least = fmin(least, l.noise); } test(all && least > 0.8 * one.noise, "every frame stands alone while the camera moves"); frame(s, &m); frame(s, &m); test(look(s, m).noise > 0.8 * one.noise, "nor does the first still frame count"); }
+	settle(s, one.noise, "a still picture settles"); g_live.cam.pos[0] += 4000; again(s, one.noise, "a camera move starts again");
+	{ double least = 1e9; bool all = true; for (int i = 0; i < 12; ++i) { g_live.cam.pos[0] += 40; frame(s, &m); const Look l = look(s, m); all = all && l.packed == 1; least = fmin(least, l.noise); } test(all && least > 0.8 * one.noise, "every frame stands alone while the camera moves"); frame(s, &m); frame(s, &m); test(look(s, m).noise > 0.8 * one.noise, "nor does the first still frame count"); }
 	settle(s, one.noise, "it settles again"); g_mv.look[0][LOOK_STRENGTH] *= 1.1f; again(s, one.noise, "a slider starts again"); settle(s, one.noise, "it settles with the new look");
-	g_photoAt = GetTickCount64(); frame(s, &m); test(look(s, m).packed == 0, "never in a photo"); g_photoAt = 0; again(s, one.noise, "after a photo it starts again");
+	g_photo.frameAt = GetTickCount64(); frame(s, &m); test(look(s, m).packed == 0, "never in a photo"); g_photo.frameAt = 0; again(s, one.noise, "after a photo it starts again");
 	settle(s, one.noise, "it settles after a photo"); g_enabled = false; frame(s, &m); g_enabled = true; again(s, one.noise, "switched off and on it starts again");
 	Set big = make(640, 384, 2); again(big, one.noise, "a larger picture gets a larger buffer"); settle(big, one.noise, "which settles"); again(s, one.noise, "a smaller picture starts again");
 	Set crisp = make(384, 256, 1); { double most = 0; for (int i = 0; i < 8; ++i) { frame(crisp, &m); most = fmax(most, look(crisp, m).packed); } test(most == 0, "without an upscaler nothing is stored"); }

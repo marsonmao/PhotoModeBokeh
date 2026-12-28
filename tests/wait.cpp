@@ -37,7 +37,7 @@ int main(int, char **argv)
 	printf("     change to shader: %.0f ms on average, %.0f ms at worst\n", sumT / 40, worst);
 	std::vector<std::thread> storm; for (int i = 0; i < 2; ++i) storm.emplace_back([i] { for (int k = 0; k < 400; ++k) { static std::mutex m; { std::lock_guard<std::mutex> lk(m); write_settings(1 + 0.01f * k, k % 5 != 0); } Sleep(k % 3); } }); for (auto &x : storm) x.join();
 	write_settings(2.5f); test(wait_look(2.5f) < 100 && g_enabled && g_slots[0].twin[0] == tw0 && g_photoSet, "800 changes in a few seconds: the last one counts"); Sleep(50); test(status() == "no_dof", "status: no blur pass runs");
-	static std::atomic<bool> draw{ true }; std::thread game([] { while (draw) { { std::lock_guard<std::mutex> lk(g_mvMx); g_dofAt = GetTickCount64(); } Sleep(16); } }); game.detach();
+	static std::atomic<bool> draw{ true }; std::thread game([] { while (draw) { { std::lock_guard<std::mutex> lk(g_mvMx); g_live.dofAt = GetTickCount64(); } Sleep(16); } }); game.detach();
 	test(until([] { return status() == "ready"; }, 500), "status: ready");
 	write_settings(2.5f, false); test(until([] { return status() == "off"; }, 500), "status: off"); g_open = false; write_settings(2.5f); test(until([] { return status() == "closed"; }, 500), "status: Photo Mode closed"); g_open = true; write_settings(2.5f); until([] { return status() == "ready"; }, 500);
 	ULONGLONG t = GetTickCount64(); write_settings(1.5f); photo_wait(); const double t0 = ms(t); test(strength() == 1.5f && shader_look(1) == 0.75f && t0 < 100 && g_photoStep == 0, "a photo right after a change has the new look and does not wait");
@@ -55,12 +55,12 @@ int main(int, char **argv)
 		const char *what = k == 1 ? "live" : "photo"; char n[120]; ID3D12PipelineState *was = g_slots[0].twin[1]; g_liveWas = g_slots[0].twin[0]; g_slow = k; const bool hairWas = g_past.on; g_quality = k == 1 ? 72 : 104; write_settings(1.75f); t = GetTickCount64(); photo_wait();
 		snprintf(n, sizeof n, "%s shaders not ready in time: the photo takes the set before", what); test(ms(t) < 7000 && g_photoSet && g_complete && g_slots[0].twin[1] == was && shader_look(1) == 0.875f, n);
 		if (k == 2) test(hairWas && !g_past.on, "the old hair passes are off until the new ones fit");
-		Sleep(100); g_photoSeen = GetTickCount64(); g_photoAt = GetTickCount64(); photo_step(0); g_slow = 0; Sleep(3500);
+		Sleep(100); g_photo.seenAt = GetTickCount64(); g_photo.frameAt = GetTickCount64(); photo_step(0); g_slow = 0; Sleep(3500);
 		snprintf(n, sizeof n, "%s shaders ready during that photo: they wait for its end", what); test(g_photoSet && g_slots[0].twin[1] == was && g_slots[0].twin[0] == (k == 1 ? g_liveWas : g_slots[0].twin[0].load()), n);
-		g_photoAt = 0; g_photoSeen = 0; g_photoWas = was; test(until([] { return g_photoSet.load() && status() == "ready" && g_slots[0].twin[1] != g_photoWas; }, 30000), "and are used after it"); until([] { return g_past.on.load(); }, 30000);
+		g_photo.frameAt = 0; g_photo.seenAt = 0; g_photoWas = was; test(until([] { return g_photoSet.load() && status() == "ready" && g_slots[0].twin[1] != g_photoWas; }, 30000), "and are used after it"); until([] { return g_past.on.load(); }, 30000);
 	}
 	write_settings(4); photo_wait(); photo_step(0);
-	auto *tw = g_slots[0].twin[1].load(); g_photoSeen = GetTickCount64(); g_photoAt = GetTickCount64(); Sleep(150); write_settings(2, false); Sleep(700); test(g_enabled && strength() == 4 && g_photoSet && g_slots[0].twin[1] == tw, "a change during a photo is held back"); g_photoAt = 0; g_photoSeen = 0; test(until([] { return !g_enabled.load(); }, 3000), "and used after it");
+	auto *tw = g_slots[0].twin[1].load(); g_photo.seenAt = GetTickCount64(); g_photo.frameAt = GetTickCount64(); Sleep(150); write_settings(2, false); Sleep(700); test(g_enabled && strength() == 4 && g_photoSet && g_slots[0].twin[1] == tw, "a change during a photo is held back"); g_photo.frameAt = 0; g_photo.seenAt = 0; test(until([] { return !g_enabled.load(); }, 3000), "and used after it");
 	t = GetTickCount64(); photo_wait(); test(ms(t) < 1000 && g_photoStep == 0, "mod off: a photo does not wait for shaders");
 	printf("a photo waits after a new look %.0f ms, new quality %.0f ms, known quality %.0f ms, no change %.0f ms (software renderer)\n", t0, t1, t2, t3); puts(bad ? "FAILED" : "ALL PASS"); fflush(stdout); TerminateProcess(GetCurrentProcess(), bad ? 1 : 0);
 }
