@@ -1,25 +1,24 @@
 #pragma once
 
+#include "../game/Games.h"
 #include "../lens/Focus.h"
 #include "ShaderWait.h"
-
-constexpr int kOffPos = 0x2c50, kOffQuat = 0x2c60, kOffFov = 0x2c70, kOffAspect = 0x2c78, kOffShift = 0x2c80,
-			  kOffJitter = 0x25c8;
 
 struct GameView
 {
 	uint8_t *at;
-	int *pos() const { return reinterpret_cast<int *>(at + kOffPos); }
-	float *turn() const { return reinterpret_cast<float *>(at + kOffQuat); }
-	float *shift() const { return reinterpret_cast<float *>(at + kOffShift); }
-	float *jitter() const { return reinterpret_cast<float *>(at + kOffJitter); }
-	float fov() const { return *reinterpret_cast<const float *>(at + kOffFov); }
-	float aspect() const { return *reinterpret_cast<const float *>(at + kOffAspect); }
+	int *pos() const { return reinterpret_cast<int *>(at + g_game->camera); }
+	float *turn() const { return reinterpret_cast<float *>(at + g_game->turn()); }
+	float *shift() const { return reinterpret_cast<float *>(at + g_game->shift()); }
+	float *jitter() const { return reinterpret_cast<float *>(at + g_game->jitter); }
+	float fov() const { return *reinterpret_cast<const float *>(at + g_game->fov()); }
+	float aspect() const { return *reinterpret_cast<const float *>(at + g_game->aspect()); }
 
 	bool valid() const
 	{
 		const float *q = turn(), norm = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
-		return usable_view(fov(), aspect()) && fabsf(norm - 1) < 0.01f;
+		return usable_view(fov(), aspect()) && fabsf(norm - 1) < 0.01f && fabsf(shift()[0]) < 1 &&
+			fabsf(shift()[1]) < 1;
 	}
 };
 
@@ -268,12 +267,14 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *at)
 extern "C"
 {
 	__attribute__((used)) void *pb_view_tramp = nullptr;
-	void pb_view_stub();
+	void pb_view_stub_rdi();
+	void pb_view_stub_rbx();
 }
 asm(R"(
 	.text
-	.globl pb_view_stub
-pb_view_stub:
+	.macro view_stub name, view
+	.globl \name
+\name:
 	pushfq
 	pushq %rax
 	pushq %rcx
@@ -283,6 +284,7 @@ pb_view_stub:
 	pushq %r10
 	pushq %r11
 	pushq %rbx
+	movq \view, %rcx
 	movq %rsp, %rbx
 	subq $0x80, %rsp
 	andq $-16, %rsp
@@ -293,7 +295,6 @@ pb_view_stub:
 	movups %xmm4, 0x60(%rsp)
 	movups %xmm5, 0x70(%rsp)
 	cld
-	movq %rdi, %rcx
 	callq pb_view_hit
 	movups 0x20(%rsp), %xmm0
 	movups 0x30(%rsp), %xmm1
@@ -312,4 +313,7 @@ pb_view_stub:
 	popq %rax
 	popfq
 	jmpq *pb_view_tramp(%rip)
+	.endm
+	view_stub pb_view_stub_rdi, %rdi
+	view_stub pb_view_stub_rbx, %rbx
 )");

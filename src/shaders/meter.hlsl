@@ -1,6 +1,6 @@
 #define W 960
 #define H 540
-#ifdef DRAW
+#if DRAW
 Texture2D<float4> scene : register(t2);
 float4 vs(uint id : SV_VertexID) : SV_Position
 {
@@ -24,7 +24,9 @@ cbuffer COM : register(b6)
 };
 SamplerState smp : register(s0);
 Texture2D<float> factor : register(t1);
+#if MASK
 Texture2D<float> mask : register(t2);
+#endif
 struct Exposure
 {
 	float a, b, c, d, e, f, g;
@@ -39,11 +41,13 @@ void cs(uint3 g : SV_GroupID, uint i : SV_GroupIndex)
 	const float2 p = (id * Scale + Offset) * 2 - 1;
 	const float k = exp2(log2(sqrt(dot(p, p))) * Warp);
 	const float2 uv = saturate((p * k + p) * 0.25 / sqrt(exp2(Warp * 0.5)) + 0.5);
+#if MASK
 	if (mask.SampleLevel(smp, uv, 0) >= 0.9)
 	{
 		o[id] = 0;
 		return;
 	}
+#endif
 	const uint2 q = min(uint2(uv * float2(W, H)), uint2(W, H) - 1), v = sharp.Load2(q.y * W * 8 + q.x * 8);
 	const float3 c = float3(f16tof32(v.x), f16tof32(v.x >> 16), f16tof32(v.y));
 	o[id] = max(0, Gain * factor.SampleLevel(smp, uv, 0) * dot(c, float3(0.2126, 0.7152, 0.0722))) * expo[0].d;

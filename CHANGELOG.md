@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.0 (beta)
+- One file for game versions 2.31, 2.5 and 2.51.
+- On a game version the mod does not know, it no longer touches the graphics functions at all.
+
 ## 1.4.1
 - New slider "Bloom strength": the soft glow around everything bright. 1 = the game's own glow, 0 = none. The same live and in the photo.
 - "Clean edges" and "Solid discs" are gone from Advanced: both are always on, as they were by default. Off only brought back the pale outline

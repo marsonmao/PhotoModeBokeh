@@ -38,7 +38,7 @@ static const char *state_text(const Settings &s)
 	if (!g_enabled) return "off";
 	if (!g_gate) return "closed";
 	if (!g_mvReady) return "unsupported";
-	if (g_shaders < kNumShaders) return "waiting";
+	if (g_shaders < kNumShaders) return g_shaders ? "unsupported" : "waiting";
 	if (!g_complete || (s.movingCamera && !g_photoSet)) return "building";
 	{
 		std::lock_guard<std::mutex> lk(g_mvMx);

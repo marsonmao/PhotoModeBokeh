@@ -4,18 +4,9 @@
 
 static int match_target(const void *code, size_t size)
 {
-	if (!code || size < 20 || memcmp(code, "DXBC", 4) != 0) return -1;
-	static const char *hx = "0123456789abcdef";
-	char h[13];
-	const uint8_t *p = static_cast<const uint8_t *>(code) + 4;
-	for (int i = 0; i < 6; ++i)
-	{
-		h[2 * i] = hx[p[i] >> 4];
-		h[2 * i + 1] = hx[p[i] & 15];
-	}
-	h[12] = 0;
+	const Shader shader = shader_of(code, size);
 	for (int t = 0; t < kNumTargets; ++t)
-		if (memcmp(h, kTargets[t].hashPrefix, 12) == 0) return t;
+		if (kTargets[t].shader == shader) return t;
 	return -1;
 }
 
@@ -38,7 +29,7 @@ static void register_pipeline(
 	s.nodeMask = nodeMask;
 	if (oldOrig) oldOrig->Release();
 	g_rebuildGen++;
-	logf("found %s (%s) via %s: pipeline %p", kTargets[t].label, kTargets[t].hashPrefix, via, (void *)pso);
+	logf("found %s (%s) via %s: pipeline %p", kTargets[t].label, kTargets[t].hash(), via, (void *)pso);
 }
 
 static void register_graphics(
@@ -50,7 +41,7 @@ static void register_graphics(
 		int pick = -1;
 		for (int u = 0; u < kNumTargets; ++u)
 		{
-			if (strcmp(kTargets[u].hashPrefix, kTargets[t].hashPrefix) != 0) continue;
+			if (kTargets[u].shader != kTargets[t].shader) continue;
 			const Slot &q = g_slots[u];
 			if (q.orig.load() && q.g.RTVFormats[0] == d.RTVFormats[0])
 			{
@@ -104,5 +95,5 @@ static void register_graphics(
 	if (oldOrig) oldOrig->Release();
 	g_rebuildGen++;
 	logf("found %s (%s) via %s: pipeline %p, RT0 format %d, %u RTs, input elements %u", kTargets[t].label,
-		kTargets[t].hashPrefix, via, (void *)pso, (int)d.RTVFormats[0], d.NumRenderTargets, d.InputLayout.NumElements);
+		kTargets[t].hash(), via, (void *)pso, (int)d.RTVFormats[0], d.NumRenderTargets, d.InputLayout.NumElements);
 }

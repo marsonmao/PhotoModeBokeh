@@ -85,7 +85,7 @@ class ShaderBuild
 	void compile_code()
 	{
 		std::vector<std::function<void()>> jobs;
-		std::map<std::string, int> known;
+		std::map<Shader, int> known;
 		auto add = [&](int target, ID3DBlob *&to, bool vertex, int part) {
 			jobs.push_back([this, target, &to, vertex, part] { compile(target, to, vertex, part); });
 		};
@@ -93,7 +93,7 @@ class ShaderBuild
 		{
 			ID3D12PipelineState *orig = g_slots[t].orig.load();
 			if (!orig || up_to_date(t)) continue;
-			const auto [entry, added] = known.emplace(kTargets[t].hashPrefix, t);
+			const auto [entry, added] = known.emplace(kTargets[t].shader, t);
 			twins[t].orig = orig;
 			twins[t].code = entry->second;
 			if (!added) continue;
@@ -205,7 +205,7 @@ class ShaderBuild
 	static bool seen_before(int target)
 	{
 		for (int t = 0; t < target; ++t)
-			if (g_slots[t].orig.load() && !strcmp(kTargets[t].hashPrefix, kTargets[target].hashPrefix)) return true;
+			if (g_slots[t].orig.load() && kTargets[t].shader == kTargets[target].shader) return true;
 		return false;
 	}
 	static bool has_all_parts()
