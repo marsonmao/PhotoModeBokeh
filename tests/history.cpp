@@ -1,3 +1,7 @@
+#include <windows.h>
+static ULONGLONG g_testClock = 1000000;
+static ULONGLONG test_clock() { return g_testClock; }
+#define GetTickCount64 test_clock
 #include "../src/PhotoBokeh.cpp"
 #include "guard.h"
 #include <dxgi1_4.h>
@@ -238,6 +242,7 @@ int main(int argc, char **argv)
 		});
 		g_noteArgs = past_wanted();
 		if (fresh) run();
+		g_testClock += 16;
 		g_live.cam.at = GetTickCount64();
 		++count;
 		{
