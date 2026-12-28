@@ -45,18 +45,16 @@ float4 HairCoverOf(float4 a)  { return max(-a, 0.0); }
 static float4 Filled = 0.0;
 static float  Pack = 0.0;
 
-#if SMOOTH_BEHIND && FIELD
+#if FIELD
 float Behind(float a) { return saturate(-a * BEHIND_UNIT); }
 float Share(float a) { return a < 0.0 ? BEHIND_FEW * (1.0 - Behind(a)) : a; }
-#else
-float Share(float a) { return a; }
 #endif
 
 void Fill(uint2 px)
 {
     const float2 texel = TEXEL;
     const float2 uv    = (float2(px) + 0.5) * texel;
-#if SPREAD && !FIELD
+#if !FIELD
     float4 fg = f_real.Load(int3(px, 0));
     const float reach = f_imag.Load(int3(px, 0)).a;
     [branch]
@@ -83,21 +81,14 @@ void Fill(uint2 px)
     }
     if (Shares > 0.5 && IsHairLayer(f_imag.Load(int3(px, 0))) && reach > 0.0) fg.a = HairCover(fg.a);
     f_out[px] = fg;
-    return;
-#endif
-    float3 col = f_real.SampleLevel(g_smp, uv, 0.0).rgb;
-    float known = FILL ? 0.0 : max(f_imag.SampleLevel(g_smp, uv, 0.0).a, 1e-3);
-#if FILL
-#if FAR_OWN && FIELD
-    const float tile = f_real.Load(int3(px, 0)).a;
 #else
-    const float tile = FieldCoc(f_tile.SampleLevel(g_smp, uv, 0.0));
-#endif
+    float3 col = f_real.SampleLevel(g_smp, uv, 0.0).rgb;
+    float known = 0.0;
+    const float tile = f_real.Load(int3(px, 0)).a;
     [branch]
     if (tile > 0.0)
     {
         const float  radius = min(tile * Strength, MaxRadius);
-#if SOLID_DISC
         const float2 cell = FILL_CELL * radius / ((float)RINGS + 0.5) * texel;
         float  wsum = Share(f_imag.SampleLevel(g_smp, uv, 0.0).a);
         float3 acc  = col * wsum; float all = 1.0;
@@ -117,20 +108,7 @@ void Fill(uint2 px)
         }
         if (wsum > 1e-4) col = acc / wsum;
         known = wsum / all;
-#else
-        const float2 step   = 0.5 * radius * sqrt(PI / (float)SAMPLE_COUNT) * texel;
-        float3 acc = 0.0; float wsum = 0.0;
-        [unroll] for (int y = -1; y <= 1; ++y)
-        [unroll] for (int x = -1; x <= 1; ++x)
-        {
-            const float w = (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0);
-            acc  += f_real.SampleLevel(g_smp, saturate(uv + float2(x, y) * step), 0.0).rgb * w;
-            wsum += w;
-        }
-        col = acc / wsum;
-#endif
     }
-#if SMOOTH_BEHIND && FIELD
     const float behind = Behind(f_imag.Load(int3(px, 0)).a);
     [branch]
     if (behind > 0.0)
@@ -152,12 +130,11 @@ void Fill(uint2 px)
         }
         col = lerp(col, acc / ws, behind);
     }
-#endif
-#endif
-#if HISTORY && FIELD
+#if HISTORY
     Filled = float4(col, known);
 #else
     f_out[px] = float4(col, known);
+#endif
 #endif
 }
 

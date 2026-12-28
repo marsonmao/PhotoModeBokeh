@@ -43,7 +43,6 @@ float4 main_composite(CompVSOut i) : SV_Target
     float4 nearL = c_near.Sample(p_lin, uv * USED_PART);
 
     float2 m = CompMask(ViewZ1(c_depth.SampleLevel(p_pt, suv, 0.0).x));
-#if EDGE_FIX
     float2 dsz, ssz; float step = 0.0;
     c_depth.GetDimensions(dsz.x, dsz.y);
     c_scene.GetDimensions(ssz.x, ssz.y);
@@ -61,33 +60,24 @@ float4 main_composite(CompVSOut i) : SV_Target
         m = HairMask(c_depth, c_scene, uv, dsz, raw, false, -1e6, true).m;
 #endif
     }
-#endif
 #if PART
     float big = smoothstep(SMALL_BLUR, 2.5 * SMALL_BLUR, NearFar(ViewZ1(c_depth.SampleLevel(p_pt, suv, 0.0).x)).y * COC_TEXELS * Strength);
 #endif
-#if SPREAD
     {
         float n = NearFar(ViewZ1(c_depth.SampleLevel(p_pt, suv, 0.0).x)).x;
-#if EDGE_FIX
         if (dsz.x < ssz.x * 0.9)
             [unroll] for (int k = 0; k < 4; ++k)
             {
                 const float4 q = NearC4(ViewZ(c_depth.GatherRed(p_pt, uv + float2((k & 1) ? 1.0 : -1.0, (k & 2) ? 1.0 : -1.0) / dsz)));
                 n = max(n, max(max(q.x, q.y), max(q.z, q.w)) / COC_TEXELS);
             }
-#endif
         m.x = max(m.x, saturate(n * COC_TEXELS * Strength - 0.5));
 #if PART
         big = max(big, saturate(n * COC_TEXELS * Strength - 0.5));
 #endif
     }
-#endif
 #if PART
-#if SPREAD
     const float4 fg = float4(nearL.rgb, saturate(nearL.a));
-#else
-    const float4 fg = float4(nearL.rgb * m.y, m.y);
-#endif
 #if PART == 1
     return float4(farL, 1.0);
 #elif PART == 2
@@ -100,11 +90,11 @@ float4 main_composite(CompVSOut i) : SV_Target
 #endif
     float3 o = lerp(scene, farL, m.x);
 #if HAIR
-    [branch] if (dsz.x < ssz.x * 0.9 && (step > 0.0 || SPREAD && any(nearL != 0.0)))
+    [branch] if (dsz.x < ssz.x * 0.9 && (step > 0.0 || any(nearL != 0.0)))
     {
         float2 nsz; c_near.GetDimensions(nsz.x, nsz.y);
         const float2 at_ = uv * USED_PART * nsz - 0.5, f = frac(at_);
-        const float4 g = SPREAD ? c_near.GatherAlpha(p_lin, (floor(at_) + 1.0) / nsz) : 0.0, w = float4((1.0 - f.x) * f.y, f.x * f.y, f.x * (1.0 - f.y), (1.0 - f.x) * (1.0 - f.y));
+        const float4 g = c_near.GatherAlpha(p_lin, (floor(at_) + 1.0) / nsz), w = float4((1.0 - f.x) * f.y, f.x * f.y, f.x * (1.0 - f.y), (1.0 - f.x) * (1.0 - f.y));
         const float  over = saturate(dot(w, CoverOf(g))), under = saturate(dot(w, HairCoverOf(g))), a = min(over + under, 1.0), hair = under / max(1.0 - over, 1e-3);
         const float3 near = nearL.rgb / max(a, 1e-3), front = near / (1.0 + max(near.r, max(near.g, near.b)));
         const float3 mixed = o / (1.0 + max(o.r, max(o.g, o.b))), s = scene / (1.0 + max(scene.r, max(scene.g, scene.b))), b = farL / (1.0 + max(farL.r, max(farL.g, farL.b)));
@@ -112,15 +102,9 @@ float4 main_composite(CompVSOut i) : SV_Target
         const float3 t = lerp(lerp(mixed, front, shown), lerp(s, lerp(b, front, saturate(hair)), m.x), step) * (1.0 - over) + front * over;
         o = t / max(1.0 - max(t.r, max(t.g, t.b)), 1e-4);
     }
-#if SPREAD
     else
 #endif
-#endif
-#if SPREAD
     o = o * (1.0 - saturate(nearL.a)) + nearL.rgb;
-#else
-    o = lerp(o, nearL.rgb, m.y);
-#endif
     [branch] if (FocusView)
     {
         const float2 nf = NearFar(ViewZ1(c_depth.Sample(p_pt, uv).x)) / max(MAX_COC, 1e-6);

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- "Clean edges" and "Solid discs" are gone from Advanced: both are always on, as they were by default. Off only brought back the pale outline
+  or speckled discs.
+
 ## 1.4.0
 - New slider "Highlights" instead of Highlight boost and Highlight threshold. 1 = lights as a real lens shows them, higher = brighter light
   discs, lower = dimmer ones. The same live and in the photo.

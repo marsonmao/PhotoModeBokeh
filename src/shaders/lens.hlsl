@@ -27,11 +27,7 @@ float RadiusOf(float a, float most) { const float r = clamp(a * Strength, 1.0, M
 bool  IsBehind(float a) { return Shares > 0.5 && a > 0.0 && NearBits(a) < IN_FRONT; }
 float OwnMask(float ownCoc)
 {
-#if EDGE_FIX
     return saturate(ownCoc / EDGE_SOFT);
-#else
-    return ownCoc < 0.0 ? 0.0 : 1.0;
-#endif
 }
 
 float ShapeScale(float ang)

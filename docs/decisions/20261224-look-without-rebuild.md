@@ -1,6 +1,7 @@
 # Look settings are values, not shader variants
 
-**Decision:** size, shape and highlights are passed to the shader as values. Only quality, clean edges and solid discs are compiled in.
+**Decision:** size, shape and highlights are passed to the shader as values. Only quality, clean edges and solid discs are compiled in
+(the last two are [no options any more](20261228-no-clean-edges-option.md)).
 
 **Why:** compiled settings took half a second to a second to show, and a photo right after a change had to wait. Now the next frame has them.
 

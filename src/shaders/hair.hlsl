@@ -56,7 +56,7 @@ Hair HairMask(Texture2D<float> depth, Texture2D<float4> colour, float2 uv, float
     h.m = flat / all; h.share = float3(1.0 - h.m.x, 0.0, h.m.x);
 #if HAIR
     const float wide = max(blurMax, wideMax);
-    const bool  soft_ = FRONT && abs(blurMin) >= FRONT_FROM, split = FRONT && !soft_ && behind < 1e5 && Lone(behind, wide);
+    const bool  soft_ = HAIR && abs(blurMin) >= FRONT_FROM, split = HAIR && !soft_ && behind < 1e5 && Lone(behind, wide);
     const float front = split ? behind : blurMin, top = split ? wide : blurMax, gulf = top - front;
     h.step = soft_ && !Lone(front, wide) ? 0.0 : smoothstep(Gulf(front), 2.0 * Gulf(front) + 1.0, gulf);
 #endif
@@ -65,7 +65,7 @@ Hair HairMask(Texture2D<float> depth, Texture2D<float4> colour, float2 uv, float
         const float3 gc = Guide(scene), fc = FitGuide(scene);
 #if HAIR
         const float2 far_ = split || soft_ || behind > 1e5 ? front + float2(0.35, 0.65) * max(gulf, 1e-3) : blurMin + float2(0.35, 0.65) * max(behind - blurMin, 1e-3);
-        const bool shy = FRONT && !split && !soft_ && behind < Deep();
+        const bool shy = HAIR && !split && !soft_ && behind < Deep();
         h.sort = shy ? float4(2e6, 3e6, far_) : float4(far_, soft_ ? float2(-3e6, -2e6) : split ? (FRONT_FROM * float2(0.8, 1.2)) : float2(2e6, 3e6));
         float3 acc = 0.0, sum = 0.0, cover = 0.0;
 #endif
@@ -218,12 +218,12 @@ void HairHistory(uint2 tid, uint2 group, uint index)
         }
         if (abs(blurMin) >= FRONT_FROM || front > 1e5) front = blurMin;
         const bool edge = blurMax - blurMin > Gulf(blurMin); float wideMax = blurMax;
-#if FRONT
+#if HAIR
         [branch] if (abs(front) >= FRONT_FROM && front < 0.4 * MaxRadius && !Lone(front, wideMax)) wideMax = max(wideMax, WideBlur(p_depth, centre, 2.0 * abs(front) + 3.0).y);
 #endif
         s_seen = true; s_wide = wideMax;
         Hair flat; flat.m = CompMask(ViewZ1(p_depth.SampleLevel(p_pt, centre, 0.0))); flat.step = 0.0; flat.sort = 0.0; flat.share = float3(1.0 - flat.m.x, saturate(abs(blurMin) / 80.0), 0.0); bool sure = false; float3 kept = float3(1.0, 0.0, 0.0);
-        if (!edge && FRONT && abs(blurMin) >= FRONT_FROM && Lone(blurMin, wideMax)) { flat.share = float3(0.0, 1.0, 0.0); flat.step = 1.0; }
+        if (!edge && HAIR && abs(blurMin) >= FRONT_FROM && Lone(blurMin, wideMax)) { flat.share = float3(0.0, 1.0, 0.0); flat.step = 1.0; }
         else [branch] if (!edge && any(HAIR_EDGE(uint4(had[0], had[1], had[2], had[3]))))
         {
             sure = blurMax < FRONT_FROM || blurMin > Deep(); if (blurMin > Deep()) kept = float3(0.0, 0.0, 1.0);

@@ -140,16 +140,13 @@ void main_prep(uint3 tid : SV_DispatchThreadID, uint3 group : SV_GroupID, uint i
     const float4 nearC = NearC4(z);
     const float4 farC  = FarC4(z);
 
-#if PREP_SPLIT
     const float4 r = p_colour.GatherRed(p_pt, uv), g = p_colour.GatherGreen(p_pt, uv), b = p_colour.GatherBlue(p_pt, uv), lift = Raise(r, g, b);
     float4 wf = saturate(farC / EDGE_SOFT);
-#if FAR_OWN
     {
         const float4 f4 = wf > 0.0 ? farC : 1e6;
         const float  lo = min(min(f4.x, f4.y), min(f4.z, f4.w));
         wf *= 1.0 - smoothstep(1.0, 3.0, lo * Strength) * saturate((farC - lo) * Strength - 1.0) * (1.0 - smoothstep(0.35, 0.7, lo / max(farC, 1e-4)));
     }
-#endif
     const float4 wn = saturate(nearC / EDGE_SOFT);
     const float  sf = dot(wf, 1.0), sn = dot(wn, 1.0);
 
@@ -159,7 +156,7 @@ void main_prep(uint3 tid : SV_DispatchThreadID, uint3 group : SV_GroupID, uint i
     {
         farA = dot(wf, farC) / sf;
         farCol = Sum(wf * lift, r, g, b) / sf;
-#if PREP_ERODE
+#if HAIR
         {
             float2 dsz; p_depth.GetDimensions(dsz.x, dsz.y);
             const float2 o = 1.0 / dsz;
@@ -194,14 +191,12 @@ void main_prep(uint3 tid : SV_DispatchThreadID, uint3 group : SV_GroupID, uint i
                 sure = smoothstep(0.6, 0.9, acc.x / acc.y) * smoothstep(0.6, 0.98, dot(keep, 0.25)) * smoothstep(2.0, 5.0, (own - nearest) * Strength);
             }
             farA *= open;
-#if FAR_OWN
             {
                 const float e = saturate((own - nearest) * Strength - 1.0) * (1.0 - smoothstep(0.35, 0.7, nearest / max(own, 1e-4)));
                 float2 csz; p_colour.GetDimensions(csz.x, csz.y);
-                const float p = FRONT || dsz.x > csz.x * 0.9 ? smoothstep(1.0, 3.0, nearest * Strength) : 0.0;
+                const float p = HAIR || dsz.x > csz.x * 0.9 ? smoothstep(1.0, 3.0, nearest * Strength) : 0.0;
                 farA = lerp(farA * (1.0 - e), lerp(own, nearest, e), p);
             }
-#endif
             farA = max(farA, own * sure);
         }
 #endif
@@ -212,7 +207,6 @@ void main_prep(uint3 tid : SV_DispatchThreadID, uint3 group : SV_GroupID, uint i
         nearCol = Sum(wn * lift, r, g, b) / sn;
     }
     float nearMax = max(max(nearC.x, nearC.y), max(nearC.z, nearC.w));
-#if SPREAD
     if (sn <= 1e-4) nearCol = Sum(0.25 * lift, r, g, b);
     {
         float2 dsz; p_depth.GetDimensions(dsz.x, dsz.y);
@@ -223,8 +217,7 @@ void main_prep(uint3 tid : SV_DispatchThreadID, uint3 group : SV_GroupID, uint i
             nearMax = max(nearMax, max(max(n.x, n.y), max(n.z, n.w)));
         }
     }
-#endif
-#if FRONT && !HISTORY
+#if HAIR && !HISTORY
     {
         float2 dsz, fsz; p_depth.GetDimensions(dsz.x, dsz.y); p_colour.GetDimensions(fsz.x, fsz.y);
         [branch] if (dsz.x < fsz.x * 0.9)
@@ -279,9 +272,6 @@ void main_prep(uint3 tid : SV_DispatchThreadID, uint3 group : SV_GroupID, uint i
     }
 #endif
     PutLayers(tid.xy, float2(nearMax, max(max(farC.x, farC.y), max(farC.z, farC.w))), float4(nearCol, nearA), float4(farCol, farA));
-#else
-    PutLayers(tid.xy, float2(nearC.x, farC.x), float4(tent, nearC.x), float4(tent, farC.x));
-#endif
 }
 
 

@@ -20,9 +20,7 @@ exact files of a release. `unchecked`: never looked at in the game. `tests/relea
 | green-flash | Live, upscaler off: short green flashes, our blur in the lens flare's constants | run: constants of another pass | upscaler-off | fixed |
 | slow-quality | A change of quality takes 6 s instead of 1.5 s, a photo taken at once has no moving camera | hlsl: a new quality compiles only the shaders that use it | quality-photo | fixed |
 | first-quality | First use of a quality after an install: the driver needs up to 13 s, the photo comes out without the mod | wait: shaders not ready in time: the photo takes the set before | first-quality | fixed |
-| solid-off-black | Solid discs off, nothing strongly blurred in front: the photo's far background is black | foreground: Solid discs off, lights far behind | solid-off | fixed |
-| solid-off-live | Solid discs off, upscaler on: near objects have a hard outline and a dotted body live, the photo is soft. Also in 1.3.1 | history: Solid discs off: nothing is stored | solid-off-near | open |
-| mixed-shaders | After a change of Quality, Clean edges or Solid discs the live view mixes old hair passes with new ones (never released) | wait: the old hair passes are off until the new ones fit | quality-photo | fixed |
+| mixed-shaders | After a change of Quality the live view mixes old hair passes with new ones (never released) | wait: the old hair passes are off until the new ones fit | quality-photo | fixed |
 | near-after-wait | A photo that waits over 3 s for its shaders, or is rendered twice, has the patterned discs again (never released) | run: something near is remembered when a photo waits | near-after-wait | fixed |
 | near-head | Live: a close, blurred person in front of bright lights has a dark core with a stepped edge in the head | strands: blurred head in front of signs | near-head | fixed |
 | launch-build | Our shaders were built while the game prepared its own at launch, which made that slower. Found while looking at a player's frozen launch; not shown to be its cause | wait: no shader of ours is built while the game prepares its own | launch-order | fixed |
@@ -58,8 +56,6 @@ Closed without a cause: soft grey smears in the bangs of one photo (grey-smear),
 - **quality-photo:** a quality not used since the start, then a photo at once. Log: "photo starts, on", waited less than 3 s.
 - **first-quality:** a shader file new to the driver (one constant changed a little), an unused quality, then a photo at once. Log: "the set before is
   used" and "photo starts, on". The photo looks like the live view, the next one has the new quality.
-- **solid-off:** Solid discs off, V in focus, nothing near: same background live and in the photo, twice.
-- **solid-off-near:** Solid discs off, upscaler on, V blurred in front: as blurred live as in the photo.
 - **near-after-wait:** V blurred at about 1 m, a quality never used, then a photo at once. Log: "waited" more than 3000 ms and "something near". No
   patterned discs.
 - **launch-order:** log: "the game draws" comes after every "found" of the start and before the first "built"; "photo: built" long before Photo

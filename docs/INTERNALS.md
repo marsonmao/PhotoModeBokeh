@@ -67,7 +67,6 @@ They are joined in this order (`SHADER_PARTS` in `env.sh`); a file only uses the
   background gets the blur right beside it.
 - Background has more than half of the largest blur (`Deep`): twice the focus distance or further.
 - `RUN` writes a pass out twice; the compiler removes all disc shaping from the copy for plain round discs.
-- Clean edges off = `EDGE_FIX 0` and `PREP_SPLIT 0`: the game's own rules.
 
 ## Photos
 
@@ -100,8 +99,6 @@ For tests, added by hand to `settings.json`:
 
 | Key | Meaning |
 |---|---|
-| `debug_view` | 1 = own CoC, 2 = tile CoC, 3 = no blur |
-| `edge_fix`, `prep_split` | -1 = follow Clean edges, else 0 or 1 |
 | `gap_fill`, `gap_edge`, `gap_cells` | size, disc edge and disc sharing of a photo frame's own blur |
 | `mv_light` | 0 = the game's own averaging |
 | `mv_light_gpu` | 0 = average the finished pictures |

@@ -22,7 +22,7 @@ int main(int argc, char **a)
 	std::vector<std::thread> th; for (Side &s : side)
 	{
 		auto add = [&](ID3D11ComputeShader **to, const char *entry, int field, int part) { th.emplace_back([&g, &s, &extra, photo, to, entry, field, part] {
-			Gpu::Defines v = { { "FIELD", field ? "1" : "0" }, { "SAMPLE_COUNT", "128" }, { "FILL", "1" }, { "EDGE_FIX", "1" }, { "PREP_SPLIT", "1" }, { "DEBUG_VIEW", "0" }, { "HISTORY", photo ? "0" : "1" }, { "LIGHT", photo ? "1" : "0" }, { "CELLS", photo ? "1" : "0" }, { "LENS_COC", photo ? "1" : "0" }, { "POINTS", photo ? "22" : "25" }, { "PART", std::to_string(part) } };
+			Gpu::Defines v = { { "FIELD", field ? "1" : "0" }, { "SAMPLE_COUNT", "128" }, { "HISTORY", photo ? "0" : "1" }, { "LIGHT", photo ? "1" : "0" }, { "CELLS", photo ? "1" : "0" }, { "LENS_COC", photo ? "1" : "0" }, { "POINTS", photo ? "22" : "25" }, { "PART", std::to_string(part) } };
 			for (auto &e : extra) for (auto &q : v) if (q.first == e.first) q.second = e.second; *to = g.shader(s.text, entry, v); }); };
 		add(&s.prep, "main_prep", 0, 0); add(&s.tile, "main_tile", 0, 0); for (int f = 0; f < 2; ++f) add(&s.gather[f], "main_gather", f, 0), add(&s.fill[f], "main_fill", f, 0); add(&s.comp, "main_comp", 0, 0); if (photo) for (int i = 0; i < 4; ++i) add(&s.part[i], "main_comp", 0, i + 1);
 	}
