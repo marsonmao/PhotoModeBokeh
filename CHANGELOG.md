@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.5.0
+## 1.5.0 (beta)
 - One file for game versions 2.31, 2.5 and 2.51.
 - On a game version the mod does not know, it no longer touches the graphics functions at all.
 
