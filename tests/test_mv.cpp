@@ -563,8 +563,8 @@ int main(int argc, char **argv)
 		int left[4];
 		auto photo = [&] {
 			g_photo.lightFailed = false;
-			light_draw((ID3D12GraphicsCommandList *)0x40000000000, nullptr, nullptr, DXGI_FORMAT_R16G16B16A16_FLOAT,
-				nullptr, 3, 1, 0, 0);
+			light_draw(
+				(ID3D12GraphicsCommandList *)0x40000000000, nullptr, nullptr, DXGI_FORMAT_R16G16B16A16_FLOAT, {});
 			return (int)!g_lightBroken;
 		};
 		g_lightBroken = false;

@@ -19,7 +19,7 @@ struct GameView
 	bool valid() const
 	{
 		const float *q = turn(), norm = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
-		return fov() > 0.5f && fov() < 170 && aspect() > 0.2f && aspect() < 8 && fabsf(norm - 1) < 0.01f;
+		return usable_view(fov(), aspect()) && fabsf(norm - 1) < 0.01f;
 	}
 };
 

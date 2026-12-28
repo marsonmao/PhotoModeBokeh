@@ -1,6 +1,7 @@
 #pragma once
 
-#include "DofConstants.h"
+#include "../game/Uploads.h"
+#include "../lens/Look.h"
 
 struct Binding
 {
@@ -73,6 +74,10 @@ static bool bloom_pass(ID3D12PipelineState *pso)
 	return false;
 }
 
+static bool like_bloom(const float *c)
+{
+	return c[0] >= 0 && c[0] < 4 && c[1] >= 0 && c[1] < 4 && c[2] >= 0 && c[2] < 4 && c[3] > 0.05f && c[3] < 20;
+}
 static void bloom_draw()
 {
 	float strength;
@@ -80,26 +85,18 @@ static void bloom_draw()
 		std::lock_guard<std::mutex> lk(g_mvMx);
 		strength = g_mv.bloom;
 	}
-	if (strength == 1 || !active() || !tl_cbvNum) return;
+	if (strength == 1 || !active() || !recent_buffers()) return;
 	static std::atomic<bool> told{ false }, missed{ false };
-	const D3D12_GPU_VIRTUAL_ADDRESS va = tl_cbv[(tl_cbvNum - 1) % kRing];
 	std::lock_guard<std::mutex> lk(g_upMx);
-	auto it = g_uploads.upper_bound(va);
+	float *to = mapped_constants_locked(0);
 	float c[4] = {};
-	float *to = nullptr;
-	if (it != g_uploads.begin() && (--it, va - it->first + 256 <= it->second.size))
-	{
-		to = (float *)(it->second.cpu + (va - it->first));
-		memcpy(c, to, sizeof c);
-	}
-	const bool fits =
-		to && c[0] >= 0 && c[0] < 4 && c[1] >= 0 && c[1] < 4 && c[2] >= 0 && c[2] < 4 && c[3] > 0.05f && c[3] < 20;
-	if (!fits)
+	if (to) memcpy(c, to, sizeof c);
+	if (!to || !like_bloom(c))
 	{
 		if (!missed.exchange(true)) logf("bloom: the game's values not found (%g %g %g %g)", c[0], c[1], c[2], c[3]);
 		return;
 	}
 	if (!told.exchange(true)) logf("bloom: x%g on the game's %g %g %g, picture %g", strength, c[0], c[1], c[2], c[3]);
 	for (int i = 0; i < 3; ++i) c[i] *= strength;
-	memcpy(to, c, 12);
+	memcpy(to, c, 3 * sizeof(float));
 }

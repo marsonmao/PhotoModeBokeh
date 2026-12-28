@@ -5,29 +5,38 @@
 #include "../passes/Meter.h"
 #include "../passes/Near.h"
 
-static thread_local int tl_target = -1;
-static std::atomic<unsigned> g_lastGrid[kNumTargets];
-
-static thread_local int tl_meter = -1;
-static thread_local ID3D12PipelineState *tl_meterPso = nullptr;
-static thread_local bool tl_expo = false, tl_bloom = false;
-static thread_local int tl_light = -1;
-static thread_local ID3D12PipelineState *tl_lightPso = nullptr;
-static thread_local ID3D12PipelineState *tl_orig = nullptr, *tl_twin = nullptr;
-
-static void STDMETHODCALLTYPE h_Draw(ID3D12GraphicsCommandList *cl, UINT vc, UINT ic, UINT sv, UINT si)
+struct BoundPass
 {
-	if (tl_bloom) bloom_draw();
-	if (tl_meter >= 0 && meter_wanted()) meter_draw(cl, tl_meter, tl_meterPso, vc, ic, sv, si);
-	if (tl_light >= 0)
-	{
-		const Slot &s = g_slots[tl_light];
-		ID3D12PipelineState *p[4];
-		bool all = true;
-		for (int i = 0; i < 4; ++i) all &= (p[i] = s.part[i].load(std::memory_order_acquire)) != nullptr;
-		if (all && light_draw(cl, p, tl_lightPso, s.g.RTVFormats[0], o_SetPSO, vc, ic, sv, si)) return;
-	}
-	o_Draw(cl, vc, ic, sv, si);
+	int target = -1;
+	ID3D12PipelineState *orig = nullptr, *twin = nullptr;
+	bool exposure = false, bloom = false, light = false;
+
+	bool is(Kind kind) const { return target >= 0 && kTargets[target].kind == kind; }
+};
+static thread_local BoundPass tl_bound;
+
+static int target_of(ID3D12PipelineState *pso)
+{
+	for (int t = 0; pso && t < kNumTargets; ++t)
+		if (g_slots[t].orig.load(std::memory_order_relaxed) == pso) return t;
+	return -1;
+}
+static BoundPass bound_pass(ID3D12PipelineState *pso)
+{
+	BoundPass b;
+	b.orig = pso;
+	b.target = target_of(pso);
+	b.exposure = pso && pso == g_meter.orig.load(std::memory_order_relaxed);
+	b.bloom = pso && bloom_pass(pso);
+	return b;
+}
+static void choose_twin(BoundPass &b)
+{
+	if (b.target < 0 || !active()) return;
+	const Slot &slot = g_slots[b.target];
+	b.twin = slot.twin[photo_shaders_in_use()].load(std::memory_order_acquire);
+	b.light = b.twin && b.is(COMPOSITE) && b.twin == slot.twin[1].load(std::memory_order_relaxed) &&
+		g_light.cs.load(std::memory_order_acquire);
 }
 
 static std::atomic<bool> g_gameDraws{ false };
@@ -35,46 +44,28 @@ static void STDMETHODCALLTYPE h_SetPSO(ID3D12GraphicsCommandList *cl, ID3D12Pipe
 {
 	if (!g_gameDraws.load(std::memory_order_relaxed) && !g_gameDraws.exchange(true))
 		logf("the game draws: its shaders are ready, building ours");
-	tl_target = -1;
-	tl_light = -1;
-	tl_meter = -1;
-	tl_orig = pso;
-	tl_twin = nullptr;
-	tl_expo = pso && pso == g_meter.orig.load(std::memory_order_relaxed);
-	tl_bloom = pso && bloom_pass(pso);
-	if (pso)
-		for (int t = 0; t < kNumTargets; ++t)
-			if (g_slots[t].orig.load(std::memory_order_relaxed) == pso)
-			{
-				tl_target = t;
-				break;
-			}
-	if (tl_target >= 0 && kTargets[tl_target].kind == PREP) past_frame();
-	if (tl_target >= 0) read_dof_constants();
-	if (pso && active())
-	{
-		for (int t = 0; t < kNumTargets; ++t)
-		{
-			if (g_slots[t].orig.load(std::memory_order_relaxed) == pso)
-			{
-				ID3D12PipelineState *tw = g_slots[t].twin[photo_shaders_in_use()].load(std::memory_order_acquire);
-				if (tw && kTargets[t].kind == COMPOSITE && tw == g_slots[t].twin[1].load(std::memory_order_relaxed) &&
-					g_light.cs.load(std::memory_order_acquire))
-				{
-					tl_light = t;
-					tl_lightPso = tw;
-				}
-				if (tw && kTargets[t].kind == COMPOSITE)
-				{
-					tl_meter = t;
-					tl_meterPso = tw;
-				}
-				if (tw) pso = tl_twin = tw;
-				break;
-			}
-		}
-	}
-	o_SetPSO(cl, pso);
+	BoundPass &b = tl_bound = bound_pass(pso);
+	if (b.is(PREP)) past_frame();
+	if (b.target >= 0) read_dof_constants();
+	choose_twin(b);
+	o_SetPSO(cl, b.twin ? b.twin : pso);
+}
+
+static bool draw_light(ID3D12GraphicsCommandList *cl, const DrawCall &draw)
+{
+	const Slot &slot = g_slots[tl_bound.target];
+	ID3D12PipelineState *part[4];
+	for (int i = 0; i < 4; ++i)
+		if (!(part[i] = slot.part[i].load(std::memory_order_acquire))) return false;
+	return light_draw(cl, part, tl_bound.twin, slot.g.RTVFormats[0], draw);
+}
+static void STDMETHODCALLTYPE h_Draw(ID3D12GraphicsCommandList *cl, UINT vc, UINT ic, UINT sv, UINT si)
+{
+	const BoundPass &b = tl_bound;
+	if (b.bloom) bloom_draw();
+	if (b.twin && b.is(COMPOSITE) && meter_wanted()) meter_draw(cl, b.target, b.twin, vc, ic, sv, si);
+	if (b.light && draw_light(cl, { vc, ic, sv, si })) return;
+	o_Draw(cl, vc, ic, sv, si);
 }
 
 static std::atomic<bool> g_logFrameTime{ false };
@@ -96,21 +87,29 @@ static void frame_time_tick()
 	}
 }
 
+static void log_new_size(int target, UINT x, UINT y)
+{
+	static std::atomic<unsigned> last[kNumTargets];
+	const unsigned key = (x << 16) | (y & 0xffff);
+	if (last[target].exchange(key, std::memory_order_relaxed) == key) return;
+	logf("dispatch %s: %ux%u groups (= %ux%u px at 16x16)%s", kTargets[target].label, x, y, x * 16, y * 16,
+		active() ? "" : " [vanilla]");
+}
 static void STDMETHODCALLTYPE h_Dispatch(ID3D12GraphicsCommandList *cl, UINT x, UINT y, UINT z)
 {
-	if (tl_expo && meter_dispatch(cl, x, y, z)) return;
-	const int t = tl_target;
-	if (t >= 0)
+	const BoundPass &b = tl_bound;
+	if (b.exposure && meter_dispatch(cl, x, y, z)) return;
+	if (b.target >= 0)
 	{
 		read_dof_constants();
-		if (kTargets[t].kind == PREP && g_logFrameTime.load(std::memory_order_relaxed)) frame_time_tick();
-		const unsigned key = (x << 16) | (y & 0xffff);
-		if (g_lastGrid[t].exchange(key, std::memory_order_relaxed) != key)
-			logf("dispatch %s: %ux%u groups (= %ux%u px at 16x16)%s", kTargets[t].label, x, y, x * 16, y * 16,
-				active() ? "" : " [vanilla]");
-		if (kTargets[t].kind == PREP && z == 1) near_prep(cl, tl_orig, tl_twin, x, y);
-		if (kTargets[t].kind == PREP && past_prep(cl, tl_orig, tl_twin, x, y, z)) return;
-		if (kTargets[t].kind == FILL && kTargets[t].field && past_fill(cl, tl_orig, tl_twin, x, y, z)) return;
+		log_new_size(b.target, x, y);
 	}
+	if (b.is(PREP))
+	{
+		if (g_logFrameTime.load(std::memory_order_relaxed)) frame_time_tick();
+		if (z == 1) near_prep(cl, b.orig, b.twin, x, y);
+		if (past_prep(cl, b.orig, b.twin, x, y, z)) return;
+	}
+	if (b.is(FILL) && kTargets[b.target].field && past_fill(cl, b.orig, b.twin, x, y, z)) return;
 	o_Dispatch(cl, x, y, z);
 }

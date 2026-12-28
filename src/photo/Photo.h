@@ -1,14 +1,22 @@
 #pragma once
 
-#include "../lens/Look.h"
+#include "../lens/Focus.h"
 #include "../game/Targets.h"
 
+static bool usable_view(float fov, float aspect) { return fov > 0.5f && fov < 170 && aspect > 0.2f && aspect < 8; }
 struct Camera
 {
 	int pos[3];
 	float q[4], fov, aspect;
 	ULONGLONG at;
+
+	bool fresh() const { return GetTickCount64() - at < 500 && usable_view(fov, aspect); }
 };
+static float live_focus(const MvSettings &set, const DofInfo &dof, const Camera &cam)
+{
+	FocusOn on;
+	return cam.fresh() ? photo_focus(set, dof, cam.pos, cam.q, cam.fov, cam.aspect, on) : dof.focus;
+}
 
 struct LiveView
 {
@@ -27,6 +35,8 @@ struct FrameLog
 	int idx[64], num, passes;
 	ULONGLONG at;
 	char log[700];
+
+	int drawn(int lag) const { return std::max(num - 1 - lag, 0) & 63; }
 };
 struct Photo
 {

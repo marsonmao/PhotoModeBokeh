@@ -90,15 +90,12 @@ static void past_frame()
 		s = g_mv;
 		cam = g_live.cam;
 		const DofInfo d = g_live.dof;
-		FocusOn on;
-		const bool seen = now - cam.at < 500 && cam.fov > 0.5f && cam.fov < 170 && cam.aspect > 0.2f && cam.aspect < 8;
-		lens[0] = seen ? photo_focus(s, d, cam.pos, cam.q, cam.fov, cam.aspect, on) : d.focus;
+		lens[0] = live_focus(s, d, cam);
 		lens[1] = lens_coc(s, d);
 		lens[2] = sharp_zone(s, d);
-		if (!seen) cam.at = 0;
 	}
 	const int calm =
-		past_still(s, cam.at != 0 && !p.again.exchange(false), cam.pos, cam.q, cam.fov, cam.aspect, lens, x, y, now);
+		past_still(s, cam.fresh() && !p.again.exchange(false), cam.pos, cam.q, cam.fov, cam.aspect, lens, x, y, now);
 	const bool fits = p.buf.load(std::memory_order_acquire) && p.size.load() >= p.need.load();
 	const bool still = p.ran && fits && calm > 3;
 	g_pastStill = still ? 1.0f : 0.0f;
