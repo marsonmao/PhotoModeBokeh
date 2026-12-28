@@ -62,10 +62,10 @@ extern "C" __declspec(dllexport) bool Main(HMODULE self, uint8_t reason, const v
 			return true;
 		}
 		install_multiview();
-		install_d3d12_hooks();
+		if (g_mvReady) install_d3d12_hooks();
 		write_status("waiting");
 		g_worker = std::thread(worker);
-		cover::start();
+		if (g_mvReady) cover::start();
 	}
 	else if (reason == 1)
 	{

@@ -38,6 +38,7 @@ exact files of a release. `unchecked`: never looked at in the game. `tests/relea
 | rail-edge | Photo at Big discs and Night lights: a slightly blurred railing in front of a bright sign has a hard, jagged edge. Fine at Highlight boost 0; live and 1.3.1 not checked | | | open |
 | people | Other characters and male V: autofocus only tested offline | | | unchecked |
 | close-up | Autofocus very close to the face aimed behind the eyes | run: close-up at 12 cm | close-up | fixed |
+| wrong-shaders | Game code known, but its blur shaders are not: the panel asks to open Photo Mode, also inside it (never seen in the game) | run: known code with shaders of another version | | fixed |
 | hotkeys | The three hotkeys: only tested offline | | | unchecked |
 | real-rr | A ray reconstruction photo on a real NVIDIA card: only imitated on AMD | | | unchecked |
 
@@ -49,6 +50,8 @@ Closed without a cause: soft grey smears in the bangs of one photo (grey-smear),
 - **photo-twice:** the photo rendered twice, first round over 3 s, as with ray reconstruction. Log: "photo starts again (second pass), on". Same
   picture as photo-normal.
 - **texts:** every text and tooltip of the panel fits the game's own aperture slider.
+- **game-version:** the same zip on 2.31, 2.5 and 2.51. Log: "ready, game" with the right version, "photo starts, on", "photo result: ok".
+  photo-normal and close-up are good there.
 - **plugin-off:** the mod used once, then a start without the DLL: after about 20 s the panel says "Plugin not running".
 - **many-photos:** 80 photos in one visit of at least 25 minutes, two characters known, aperture 4: all as strong as the live view. Not in the log:
   "not known", "older than the photo", "still not ready", "game 1.000 m" by itself.

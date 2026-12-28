@@ -16,7 +16,7 @@ you frame the shot and in the photo you save. One mod, no ReShade, and photos ar
 
 ## Requirements
 
-- Cyberpunk 2077 **2.5** (PC). Other versions are not supported.
+- Cyberpunk 2077 **2.31**, **2.5** or **2.51** (PC). On other versions the mod changes nothing.
 - [RED4ext](https://github.com/WopsS/RED4ext) and
   [Cyber Engine Tweaks](https://github.com/maximegmd/CyberEngineTweaks) for that game version
 
@@ -62,7 +62,7 @@ The code is built in layers. A layer uses only those below it (`tests/layers.sh`
 | `src/hooks/` | where the game's calls arrive and which pass gets them |
 | `src/passes/` | what we add to a frame: blur, hair, exposure, bloom, averaging in real light |
 | `src/photo/` | a Space photo from the key press to the saved picture |
-| `src/game/` | what we know about the game: its shaders, its graphics device |
+| `src/game/` | what we know about the game: its versions (`Games.h`), its shaders, its graphics device |
 | `src/lens/` | settings, lens maths, autofocus: no game and no graphics card |
 | `src/base/` | log, version |
 | `src/shaders/` | the blur itself, one file per job; the build joins them into `PhotoBokeh.hlsl`, compiled when the game runs. `light`, `meter` and `near` are built into the DLL |

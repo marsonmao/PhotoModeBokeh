@@ -10,13 +10,18 @@ float4 vs(uint id : SV_VertexID) : SV_Position { const float2 p[3] = { float2(-1
 float4 ps(float4 q : SV_Position) : SV_Target { return PICTURE ? soft.Load(int3(q.xy, 0)) : scene.Load(int3(q.xy, 0)); }
 #else
 cbuffer COM : register(b6) { float2 Scale, Offset; float Warp, Gain; };
-Texture2D<float4> pic : register(t0); Texture2D<float> factor : register(t1); Texture2D<float> mask : register(t2);
+Texture2D<float4> pic : register(t0); Texture2D<float> factor : register(t1);
+#if MASK
+Texture2D<float> mask : register(t2);
+#endif
 struct E { float a, b, c, d, e, f, g; }; StructuredBuffer<E> expo : register(t3); RWTexture2D<float> o : register(u0);
 [numthreads(64, 1, 1)] void cs(uint3 g : SV_GroupID, uint i : SV_GroupIndex)
 {
 	const uint2 id = g.xy * 8 + uint2(i >> 1 & 7, (i & 1) | (i >> 3 & 6)); const float2 p = (id * Scale + Offset) * 2 - 1;
 	const float2 uv = saturate((p * exp2(log2(sqrt(dot(p, p))) * Warp) + p) * 0.25 / sqrt(exp2(Warp * 0.5)) + 0.5);
+#if MASK
 	if (mask.SampleLevel(smp, uv, 0) >= 0.9) { o[id] = 0; return; }
+#endif
 	const float3 c = pic.SampleLevel(smp, uv, 0, int2(-2, -1)).rgb + pic.SampleLevel(smp, uv, 0).rgb + pic.SampleLevel(smp, uv, 0, int2(2, 1)).rgb;
 	o[id] = max(0, Gain / 3 * factor.SampleLevel(smp, uv, 0) * dot(c, float3(0.2126, 0.7152, 0.0722))) * expo[0].d;
 }
@@ -32,6 +37,10 @@ static void must(HRESULT hr, const char *what)
 }
 int main(int argc, char **argv)
 {
+	static Game game;
+	for (const Game &known : kGames)
+		if (!strcmp(known.name, argv[1])) game = known;
+	g_game = &game;
 	g_log = stdout;
 	g_mvReady = true;
 	MH_Initialize();
@@ -69,7 +78,8 @@ int main(int argc, char **argv)
 	ID3D12InfoQueue *iq = nullptr;
 	d->QueryInterface(__uuidof(ID3D12InfoQueue), (void **)&iq);
 	auto code = [&](const char *entry, const char *prof, const char *pic) {
-		const D3D_SHADER_MACRO m[] = { { pic ? "PICTURE" : "X", pic ? pic : "1" }, { nullptr, nullptr } };
+		const D3D_SHADER_MACRO m[] = { { "MASK", game.exposureMask ? "1" : "0" },
+			{ pic ? "PICTURE" : "X", pic ? pic : "1" }, { nullptr, nullptr } };
 		ID3DBlob *c = nullptr, *e = nullptr;
 		if (FAILED(comp(kHlsl, strlen(kHlsl), "t", m, nullptr, entry, prof, 0, 0, &c, &e)))
 		{
@@ -101,8 +111,8 @@ int main(int argc, char **argv)
 			 0, sb->GetBufferPointer(), sb->GetBufferSize(), __uuidof(ID3D12RootSignature), (void **)&sig),
 		"sig");
 	std::vector<uint8_t> cs;
-	if (argc > 1)
-		if (FILE *q = fopen(argv[1], "rb"))
+	if (argc > 2)
+		if (FILE *q = fopen(argv[2], "rb"))
 		{
 			cs.resize(1 << 20);
 			cs.resize(fread(cs.data(), 1, cs.size(), q));
@@ -114,7 +124,7 @@ int main(int argc, char **argv)
 	{
 		cs = code("cs", "cs_5_1", nullptr);
 		for (int i = 0; i < 6; ++i) snprintf(hash + 2 * i, 3, "%02x", cs[4 + i]);
-		kMeterHash = hash;
+		game.shader[EXPOSURE] = hash;
 	}
 	D3D12_COMPUTE_PIPELINE_STATE_DESC cd = {};
 	cd.pRootSignature = sig;
@@ -416,7 +426,8 @@ int main(int argc, char **argv)
 		again - vanilla, same / 655.36);
 	test(blurred - vanilla > 0.5, "the test picture shows the defect");
 	test(fabs(fixed - vanilla) < 0.03, "ours measures the sharp picture");
-	test(z2 == z0 && z0 > 0, "the game's mask is kept");
+	test(z2 == z0 && (z0 > 0) == game.exposureMask,
+		game.exposureMask ? "the game's mask is kept" : "this game has no mask");
 	test(fabs(stale - blurred) < 1e-6 && fabs(off - blurred) < 1e-6,
 		"without a sharp picture, or switched off: the game's pass");
 	test(fabs(again - blurred) < 1e-6 && z5 == z1, "the game's root arguments are back");

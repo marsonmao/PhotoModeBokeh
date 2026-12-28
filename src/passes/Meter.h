@@ -7,7 +7,6 @@
 #include "RootArgs.h"
 
 constexpr UINT kMeterW = 960, kMeterH = 540, kMeterPitch = kMeterW * 8;
-static const char *kMeterHash = "5e8aceca7cd4";
 static const char kMeterShader[] = {
 #embed "../shaders/meter.hlsl"
 	, 0
@@ -51,11 +50,7 @@ static HRESULT STDMETHODCALLTYPE h_CreateSig(
 
 static void meter_see(const D3D12_SHADER_BYTECODE &cs, ID3D12PipelineState *pso, ID3D12RootSignature *rs, UINT nodeMask)
 {
-	const uint8_t *p = (const uint8_t *)cs.pShaderBytecode;
-	if (!p || cs.BytecodeLength < 20 || !pso || !rs) return;
-	char h[13];
-	for (int i = 0; i < 6; ++i) snprintf(h + 2 * i, 3, "%02x", p[4 + i]);
-	if (memcmp(p, "DXBC", 4) || memcmp(h, kMeterHash, 12)) return;
+	if (!pso || !rs || shader_of(cs.pShaderBytecode, cs.BytecodeLength) != EXPOSURE) return;
 	std::lock_guard<std::mutex> lk(g_slotMx);
 	pso->AddRef();
 	rs->AddRef();
@@ -130,7 +125,8 @@ template <class C> static void meter_build(ID3D12Device *dev, C compile)
 	Meter &m = g_meter;
 	if (!m.on || m.broken || !m.orig.load()) return;
 	auto code = [&](const char *entry, const char *target, bool draw) {
-		const D3D_SHADER_MACRO defs[] = { { draw ? "DRAW" : "MAP", "1" }, { nullptr, nullptr } };
+		const D3D_SHADER_MACRO defs[] = { { "DRAW", draw ? "1" : "0" }, { "MASK", g_game->exposureMask ? "1" : "0" },
+			{ nullptr, nullptr } };
 		ID3DBlob *c = nullptr, *e = nullptr;
 		if (FAILED(compile(kMeterShader, sizeof kMeterShader - 1, "meter", defs, nullptr, entry, target,
 				D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &c, &e)))

@@ -110,6 +110,7 @@ For tests, added by hand to `settings.json`:
 | `hair` | 0 = the hair mask comes from one frame |
 | `log_frame_time` | 1 = log the mean frame time |
 
-`METER_SHADER` in `local.env` can point to the game's own exposure shader, then `tests/meter.sh` checks against that one too.
+`local.env` can point to files of the game versions, then the tests use those too: `METER_SHADER_25` and `METER_SHADER_231` (exposure shaders,
+`tests/meter.sh`), `GAME_231_EXE` and `GAME_251_EXE` (program files, `tests/run.sh`).
 
 `tests/guard.h` checks the Direct3D calls of the `light`, `meter` and `history` tests: states, barriers, copies, ends of buffers.

@@ -116,6 +116,23 @@ static void add_lens_frame(const AccEntry &e, const uint8_t *picture)
 	if (g_cat.on) g_top.cat.push_back(grid);
 }
 
+static float brightness(const AccEntry &e)
+{
+	const size_t pixels = image_pixels(e);
+	double sum = 0;
+	size_t seen = 0;
+	for (size_t i = 0; i < pixels; i += 1009, ++seen)
+		sum += e.img->data[i * 4] + e.img->data[i * 4 + 1] + e.img->data[i * 4 + 2];
+	return seen ? (float)(sum / seen / 3 / e.count) : 0;
+}
+static void log_result(bool made, float mean)
+{
+	const char *verdict = !made         ? "PROBLEM, not made by the mod"
+		: mean > 0.001f && mean < 1.01f ? "ok"
+										: "PROBLEM, picture not right";
+	logf("photo result: %s, average brightness %.3f", verdict, mean);
+}
+
 static void finish_light_photo(const AccEntry &e)
 {
 	const int frames = g_photo.lightFrames.load();
@@ -153,6 +170,9 @@ static bool h_AccAdd(Acc *acc, void *src)
 
 static bool h_AccFinish(Acc *acc, void *a, void *b, void *c)
 {
+	const bool ours = g_average.data;
+	bool made = false;
+	float mean = 0;
 	for (uint32_t i = 0; i < acc->num; ++i)
 	{
 		const AccEntry &e = acc->entries[i];
@@ -161,7 +181,10 @@ static bool h_AccFinish(Acc *acc, void *a, void *b, void *c)
 			finish_light_photo(e);
 		else
 			finish_lens_photo(e);
+		made = true;
+		mean = brightness(e);
 	}
+	if (ours) log_result(made, mean);
 	g_average.stop();
 	top_free();
 	return o_AccFinish(acc, a, b, c);

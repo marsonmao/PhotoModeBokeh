@@ -215,20 +215,14 @@ int main(int, char **argv)
 		for (int k = 0; k < 6; ++k) snprintf(hash[i] + 2 * k, 3, "%02x", ((uint8_t *)b->GetBufferPointer())[4 + k]);
 		return hash[i];
 	};
+	static Game mine = *g_game;
+	g_game = &mine;
 	for (int i = 0; i < 6; ++i)
 	{
 		cs[i] = code(i + 1, "cs", "cs_5_1");
-		const char *h = name(i, cs[i]);
-		if (i < 5)
-			kTargets[slot[i]].hashPrefix = h;
-		else
-			kMeterHash = h;
+		mine.shader[i < 5 ? kTargets[slot[i]].shader : EXPOSURE] = name(i, cs[i]);
 	}
-	{
-		const char *h = name(6, ps);
-		for (int t = 0; t < kNumTargets; ++t)
-			if (kTargets[t].kind == COMPOSITE) kTargets[t].hashPrefix = h;
-	}
+	mine.shader[LAST_PASS] = name(6, ps);
 	auto signature = [&](ID3D12Device *d) {
 		D3D12_DESCRIPTOR_RANGE r[2] = { { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 4, 0, 0, 0 },
 			{ D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, 0 } };
