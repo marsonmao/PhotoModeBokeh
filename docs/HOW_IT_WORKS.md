@@ -8,35 +8,35 @@ Mode's blur runs. Building starts when the game first draws, so it doesn't slow 
 shape ...) is not compiled into the shader: the plugin writes it behind the game's own constants of the first and last pass (`set_look`),
 and the first pass hands it to the passes in between in six hidden pixels. So a change shows in the next frame, and a photo right
 after it does not wait. Quality does need other shaders: they are compiled with the system's
-`d3dcompiler_47.dll` and kept. A photo waits for them (6 s at most, `photo_wait` in `src/MultiView.h`), then
+`d3dcompiler_47.dll` and kept. A photo waits for them (6 s at most, `photo_wait` in `src/photo/Photo.h`), then
 it takes the shaders of the choice before; new ones are put in after the photo. Settings stay as they are
 while a photo is taken. The plugin reports its state in `status.json` for the panel.
 
 **Lens.** Focus distance and aperture are read from the constants the game passes to its blur, and replaced by one lens
-formula, the same in the live view and in photos (`set_lens` in `src/DofConstants.h`).
+formula, the same in the live view and in photos (`set_lens` in `src/passes/DofConstants.h`).
 
 **Highlights.** Before the blur, everything brighter than white is made brighter or dimmer by one rule for all pixels (`Raise` in the
 shader). The blur itself only averages, as a lens does. At 1 the rule changes nothing ([why](decisions/20261227-highlights.md)).
 
 **Bloom strength.** The game adds its glow in the tone mapping pass, after the blur. The slider multiplies that one value
-(`src/Bloom.h`, [why](decisions/20261228-bloom.md)).
+(`src/passes/Bloom.h`, [why](decisions/20261228-bloom.md)).
 
 **Autofocus.** The game's autofocus uses the straight-line distance to the head bone, but blur goes by depth, so it lands behind V,
 more so away from the middle of the picture. The panel writes where the characters' eyes, head and body are, and the plugin takes
-the depth of what the picture shows: the nearest eye, else the head, else the body (`photo_focus` in `src/MultiView.h`). Without
+the depth of what the picture shows: the nearest eye, else the head, else the body (`photo_focus` in `src/lens/Focus.h`). Without
 anybody in the picture the game's distance is kept.
 
 **Photos.** The game renders a photo as 25 frames and averages them. For each of the first 22 frames the plugin moves the camera to
 another point of the lens and shifts the view so that the focus plane stays still. Each frame's blur fills only its own
-share of the disc, so the average has the same disc as the live view (`src/MultiView.h`). The last 3 frames
+share of the disc, so the average has the same disc as the live view (`src/lens/Averaging.h`). The last 3 frames
 show the finished average, and only those go into the photo.
 
 **Exposure.** The game sets the exposure from the average (logarithmic) brightness of the picture after the blur. Large light discs cover
 dark areas, so the average goes up and the picture gets darker. The plugin draws the picture without blur into a small copy
-first, and the game's exposure pass measures that one (`src/Meter.h`).
+first, and the game's exposure pass measures that one (`src/passes/Meter.h`).
 
 **Averaging.** The frames are added up as real light on the graphics card, inside the blur's last pass and before the game limits the
-picture to white (`src/Light.h`). In 4K this needs about 500 MB of graphics memory while a photo is taken. If it cannot run, the
+picture to white (`src/passes/Light.h`). In 4K this needs about 500 MB of graphics memory while a photo is taken. If it cannot run, the
 finished pictures are averaged instead. The rules, and what the tests in `tests/` hold them to (brightness on a scale of 0 to 255):
 
 | Rule | Limit | Now |
@@ -61,4 +61,4 @@ The lens points are taken in a mixed order, because many lights get brighter in 
 missing, the mod changes nothing and the panel says so.
 
 **Other programs around the graphics device.** ReShade and similar programs hand the game a wrapped device. The plugin works on the
-real one beneath it (`src/Wrapped.h`), so its hooks and objects always belong together. If that is not possible it changes nothing.
+real one beneath it (`src/game/Wrapped.h`), so its hooks and objects always belong together. If that is not possible it changes nothing.

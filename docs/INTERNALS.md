@@ -20,7 +20,7 @@ Each pass gets 256 bytes, of which the game uses 14 floats:
 | 10 | not needed by us | sharp zone, part of the focus distance |
 | 11 | 0 | -1 = live view, -2 - n = photo frame n |
 | 12, 13 | used part of the buffer | same |
-| 16 to 31 | unused | look settings, `g_look`, in the order of `LOOK_` in `MultiView.h` |
+| 16 to 31 | unused | look settings, `g_look`, in the order of `LOOK_` in `Look.h` |
 
 - The limits lie 20 % before and behind the focus (ratio 1.5). They are equal when the autofocus has lost its target.
 - The game writes fresh constants every frame. `parse_dof` rejects changed ones, so they are changed once.
@@ -71,7 +71,7 @@ They are joined in this order (`SHADER_PARTS` in `env.sh`); a file only uses the
 ## Photos
 
 - 8 warm-up frames, then 25 that count, up to 8 s apart. No lens points in the warm-up: the lights still settle.
-- Must match: `lens_order` in `MultiView.h` and `LENS_ORDER` in the shader; `cell_samples` and `CellProfile`.
+- Must match: `lens_order` in `Lens.h` and `LENS_ORDER` in the shader; `cell_samples` and `CellProfile`.
 - Every frame fills its own share of the disc, or 22 soft spots add up to a soft rim.
 - A frame's sharp zone is moved back into place (`ZoneUv`), or the moving camera blurs it.
 - A spark seen by one lens point counts at most twice the next brightest frame. Sharp things are averaged as seen on screen, so one odd frame
