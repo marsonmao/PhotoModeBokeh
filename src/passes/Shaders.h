@@ -1,5 +1,8 @@
 #pragma once
 
+#include "../lens/Lens.h"
+#include "../game/Targets.h"
+
 static MvSettings photo_settings(MvSettings s) { s.photo = true; return s; }
 
 using PFN_Compile = HRESULT(WINAPI *)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob **, ID3DBlob **);

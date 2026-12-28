@@ -1,5 +1,11 @@
 #pragma once
 
+#include "../base/Log.h"
+#include "../game/Commands.h"
+#include "Buffers.h"
+#include "RenderTargets.h"
+#include "RootArgs.h"
+
 constexpr UINT kMeterW = 960, kMeterH = 540, kMeterPitch = kMeterW * 8;
 static const char *kMeterHash = "5e8aceca7cd4";
 static const char *kMeterShader = R"(

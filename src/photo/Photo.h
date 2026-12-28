@@ -1,5 +1,8 @@
 #pragma once
 
+#include "../lens/Look.h"
+#include "../game/Targets.h"
+
 struct Camera { int pos[3]; float q[4], fov, aspect; ULONGLONG at; };
 
 struct LiveView
@@ -30,6 +33,7 @@ struct Photo
 	float aspect = 0;
 	float nearOver = 0;
 	FrameLog frames = {};
+	std::atomic<int> focusPasses{ 0 };
 
 	bool lit = false;
 	std::atomic<bool> lightFailed{ false };
@@ -46,6 +50,5 @@ struct Photo
 static Photo g_photo;
 static bool photo_shaders_in_use() { return g_photo.on && g_photo.running() && g_photoSet.load(std::memory_order_acquire); }
 
-extern std::atomic<int> g_focusSet;
 static std::atomic<bool> g_lightReady{ false };
 static std::atomic<int> g_lightFails{ 0 };

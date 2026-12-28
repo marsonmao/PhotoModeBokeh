@@ -1,5 +1,10 @@
 #pragma once
 
+#include "../base/Log.h"
+#include "../lens/Averaging.h"
+#include "Cover.h"
+#include "Photo.h"
+
 struct AccImage { float *data; uint64_t pad; uint32_t rows; uint32_t pad2[3]; uint16_t pitch; };
 struct AccEntry { AccImage *img; uint64_t pad; uint32_t pad2; uint32_t count; };
 struct Acc { uint8_t pad[0x28]; AccEntry *entries; uint32_t cap, num; };

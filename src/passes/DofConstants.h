@@ -1,5 +1,9 @@
 #pragma once
 
+#include "../lens/Focus.h"
+#include "../game/Hook.h"
+#include "../photo/Photo.h"
+
 struct RangeTag;
 struct UploadRange { D3D12_GPU_VIRTUAL_ADDRESS va; UINT64 size; const uint8_t *cpu; RangeTag *tag; ID3D12Resource *res; };
 static std::mutex g_upMx;
@@ -77,7 +81,6 @@ static void set_lens(float *c, float F, float coc, float zone, float shiftX, flo
 }
 
 constexpr int kLookAt = 16;
-std::atomic<int> g_focusSet{ 0 };
 static std::atomic<float> g_pastStill{ 0 }, g_pastRoom{ 0 };
 static void read_dof_constants()
 {
@@ -125,7 +128,7 @@ static void read_dof_constants()
 				set_lens(c, seen ? photo_focus(s, d, cam.pos, cam.q, cam.fov, cam.aspect, on) : d.focus, lens_coc(s, d), sharp_zone(s, d), 0, 0);
 			}
 			uint8_t *to = const_cast<uint8_t *>(it->second.cpu) + off;
-			memcpy(to + 16, c + 4, 32); float look[LOOK_SIZE]; memcpy(look, s.look[photo_shaders_in_use()], sizeof look); if (want <= 0) look[LOOK_HELD] = g_pastStill, look[LOOK_ROOM] = g_pastRoom; memcpy(to + kLookAt * 4, look, sizeof look); g_focusSet.fetch_add(want > 0, std::memory_order_relaxed);
+			memcpy(to + 16, c + 4, 32); float look[LOOK_SIZE]; memcpy(look, s.look[photo_shaders_in_use()], sizeof look); if (want <= 0) look[LOOK_HELD] = g_pastStill, look[LOOK_ROOM] = g_pastRoom; memcpy(to + kLookAt * 4, look, sizeof look); g_photo.focusPasses.fetch_add(want > 0, std::memory_order_relaxed);
 		}
 	}
 	if (want > 0) return;
@@ -153,16 +156,14 @@ static void read_dof_constants()
 	g_live.dof = d; g_live.dofAt = GetTickCount64();
 }
 
-static bool hook(void *target, void *detour, void **orig, const char *what);
 static void install_constant_hooks(ID3D12Device *dev)
 {
-	auto vt = [](void *o, int i) { return (*reinterpret_cast<void ***>(o))[i]; };
 	D3D12_HEAP_PROPERTIES hp = {}; hp.Type = D3D12_HEAP_TYPE_UPLOAD;
 	D3D12_RESOURCE_DESC d = {}; d.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; d.Width = 256; d.Height = d.DepthOrArraySize = d.MipLevels = 1; d.SampleDesc.Count = 1; d.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
 	ID3D12Resource *res = nullptr;
 	if (FAILED(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, __uuidof(ID3D12Resource), (void **)&res)) || !res) { logf("temp buffer failed: focus distance not readable"); return; }
-	hook(vt(res, 9), (void *)h_Unmap, (void **)&o_Unmap, "ID3D12Resource::Unmap");
-	hook(vt(res, 8), (void *)h_Map, (void **)&o_Map, "ID3D12Resource::Map");
+	hook(vfunc(res, 9), (void *)h_Unmap, (void **)&o_Unmap, "ID3D12Resource::Unmap");
+	hook(vfunc(res, 8), (void *)h_Map, (void **)&o_Map, "ID3D12Resource::Map");
 	res->Release();
-	hook(vt(dev, 17), (void *)h_CreateCbv, (void **)&o_CreateCbv, "ID3D12Device::CreateConstantBufferView");
+	hook(vfunc(dev, 17), (void *)h_CreateCbv, (void **)&o_CreateCbv, "ID3D12Device::CreateConstantBufferView");
 }

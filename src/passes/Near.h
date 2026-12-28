@@ -1,5 +1,7 @@
 #pragma once
 
+#include "History.h"
+
 static const char *kNearShader = R"(
 cbuffer COM : register(b6, space0) { float4 c0, c1, c2; float2 c3; float4 look[4]; };
 cbuffer SPC : register(b12, space0) { float4 g12[157]; };

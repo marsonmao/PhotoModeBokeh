@@ -1,5 +1,9 @@
 #pragma once
 
+#include "../base/Version.h"
+#include "../game/Wrapped.h"
+#include "../photo/Photo.h"
+
 struct Retired { IUnknown *pso; std::chrono::steady_clock::time_point at; };
 static std::deque<Retired> g_retired;
 

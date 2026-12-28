@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Common.h"
+
 static std::wstring g_dir;
 static std::wstring g_cetDir;
 static FILE *g_log = nullptr;

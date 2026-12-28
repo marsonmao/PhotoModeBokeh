@@ -1,4 +1,7 @@
 #pragma once
+
+#include "../base/Common.h"
+
 #include <cstdio>
 #include <cstdlib>
 #include <string>

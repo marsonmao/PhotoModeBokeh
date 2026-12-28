@@ -1,5 +1,8 @@
 #pragma once
 
+#include "../lens/Focus.h"
+#include "ShaderWait.h"
+
 constexpr int kOffPos = 0x2c50, kOffQuat = 0x2c60, kOffFov = 0x2c70, kOffAspect = 0x2c78, kOffShift = 0x2c80, kOffJitter = 0x25c8;
 
 struct GameView
@@ -112,7 +115,7 @@ static void end_photo()
 {
 	if (g_photo.on)
 		logf("moving camera: photo done, %d frame updates, focus set in %d passes; passes (ms) before each frame:%s, after %d",
-			g_photo.updates, g_focusSet.exchange(0), g_photo.frames.log, g_photo.frames.passes);
+			g_photo.updates, g_photo.focusPasses.exchange(0), g_photo.frames.log, g_photo.frames.passes);
 	drop_photo();
 	g_photo.seenAt = 0;
 	g_photo.updateAt = 0;

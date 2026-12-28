@@ -1,57 +1,9 @@
-#include <windows.h>
-#include <algorithm>
-#include <d3d12.h>
-#include <d3dcompiler.h>
-#include <atomic>
-#include <chrono>
-#include <cstdio>
-#include <cstring>
-#include <deque>
-#include <functional>
-#include <map>
-#include <mutex>
-#include <string>
-#include <thread>
-#include <vector>
-#include <cmath>
-#include <cstddef>
-#include "MinHook.h"
+#include "base/Version.h"
+#include "plugin/Worker.h"
 
 struct R4SemVer { uint8_t major; uint16_t minor; uint32_t patch; uint32_t prType; uint32_t prNumber; };
 struct R4FileVer { uint16_t major, minor, build, revision; };
 struct R4PluginInfo { R4SemVer sdk; const wchar_t *name; const wchar_t *author; R4SemVer version; R4FileVer runtime; };
-
-static const wchar_t *kName = L"Photo Mode Bokeh";
-#define PB_VERSION_MAJOR 1
-#define PB_VERSION_MINOR 4
-#define PB_VERSION_PATCH 1
-
-#include "plugin/Log.h"
-#include "game/Targets.h"
-#include "game/Wrapped.h"
-#include "photo/Cover.h"
-#include "lens/Settings.h"
-#include "lens/Look.h"
-#include "lens/Lens.h"
-#include "lens/Focus.h"
-#include "photo/Photo.h"
-#include "photo/ShaderWait.h"
-#include "photo/PhotoCamera.h"
-#include "lens/Averaging.h"
-#include "photo/PhotoAverage.h"
-#include "game/GameCode.h"
-#include "passes/DofConstants.h"
-#include "passes/Bloom.h"
-#include "game/Pipelines.h"
-#include "passes/Light.h"
-#include "passes/Meter.h"
-#include "passes/History.h"
-#include "passes/Near.h"
-#include "game/Commands.h"
-#include "game/Hooks.h"
-#include "passes/Shaders.h"
-#include "plugin/Status.h"
-#include "plugin/Worker.h"
 
 extern "C" __declspec(dllexport) void Query(R4PluginInfo *info)
 {

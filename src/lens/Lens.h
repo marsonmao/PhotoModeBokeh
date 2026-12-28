@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Look.h"
+
 constexpr float kUnitsPerMetre = 131072;
 template <class T> struct Axes { T right[3], up[3], ahead[3]; };
 template <class T> static Axes<T> camera_axes(const float q[4])

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Lens.h"
+
 constexpr double kHeadRadius = 0.11, kPartRadius[kBodyParts] = { 0.13, 0.12, 0.03, 0.03, 0.04, 0.04, 0.07, 0.07, 0.05, 0.05 };
 
 enum FocusOn { kGameFocus, kEye, kHeadBack, kBodyPart };

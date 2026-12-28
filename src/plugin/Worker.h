@@ -1,5 +1,10 @@
 #pragma once
 
+#include "../hooks/GameCode.h"
+#include "../hooks/Install.h"
+#include "../passes/Shaders.h"
+#include "Status.h"
+
 static std::atomic<bool> g_stop{ false };
 static std::thread g_worker;
 

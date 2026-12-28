@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../base/Common.h"
+
 static std::atomic<int> g_photoStep{ 0 };
 static HANDLE g_coverWake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 static std::atomic<bool> g_coverStop{ false };

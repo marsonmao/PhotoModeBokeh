@@ -1,5 +1,7 @@
 #pragma once
 
+#include "DofConstants.h"
+
 struct Binding { uint32_t type, space, low, high; bool operator==(const Binding &) const = default; };
 constexpr Binding kToneMap[] = { { 2, 0, 0, 0 }, { 2, 0, 6, 6 }, { 2, 0, 12, 12 }, { 3, 0, 0, 0 }, { 3, 0, 1, 1 }, { 3, 0, 4, 6 }, { 3, 0, 51, 51 } };
 

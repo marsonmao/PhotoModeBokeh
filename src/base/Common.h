@@ -1,0 +1,20 @@
+#pragma once
+
+#include <windows.h>
+#include <algorithm>
+#include <d3d12.h>
+#include <d3dcompiler.h>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+#include <cmath>
+#include <cstddef>
+#include "MinHook.h"

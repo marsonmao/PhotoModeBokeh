@@ -1,5 +1,8 @@
 #pragma once
 
+#include "../photo/PhotoAverage.h"
+#include "../photo/PhotoCamera.h"
+
 static uint8_t *find_unique(const uint8_t *b, size_t n, const std::vector<uint8_t> &pat, const char *what)
 {
 	const uint8_t *hit = nullptr; int count = 0;

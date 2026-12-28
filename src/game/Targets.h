@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../base/Common.h"
+
 static std::atomic<bool> g_photoSet{ false }, g_photoWhole{ false };
 enum Kind { GATHER = 0, FILL = 1, PREP = 2, COMPOSITE = 3 };
 constexpr int kNumTargets = 9;

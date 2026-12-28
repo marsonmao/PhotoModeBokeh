@@ -1,5 +1,8 @@
 #pragma once
 
+#include "Targets.h"
+#include "../base/Log.h"
+
 constexpr int kDeviceFns = 44;
 static void *g_deviceFns[kDeviceFns] = {};
 static std::atomic<const char *> g_blocked{ nullptr };

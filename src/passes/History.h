@@ -1,5 +1,9 @@
 #pragma once
 
+#include "../lens/Focus.h"
+#include "DofConstants.h"
+#include "Meter.h"
+
 struct Past
 {
 	struct Pass { std::atomic<ID3D12PipelineState *> twin{ nullptr }; std::atomic<ID3D12PipelineState *> orig{ nullptr }; ID3D12RootSignature *ours = nullptr, *game = nullptr; UINT extra = 0; } prep, fill;

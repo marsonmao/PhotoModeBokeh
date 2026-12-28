@@ -1,5 +1,9 @@
 #pragma once
 
+#include "../base/Log.h"
+#include "Cover.h"
+#include "Photo.h"
+
 static HANDLE g_wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 static std::atomic<bool> g_photoWait{ false }, g_canPhoto{ false }, g_workerOn{ false };
 static std::atomic<uint64_t> g_readStamp{ 0 };

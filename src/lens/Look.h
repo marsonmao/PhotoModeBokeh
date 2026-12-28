@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Settings.h"
+
 struct DofInfo { float focus, coc, scale, ndcPerTexel, farSlope; bool lost = false; };
 constexpr int kFrames = 25;
 constexpr int kLens = 22, kShow = kFrames;

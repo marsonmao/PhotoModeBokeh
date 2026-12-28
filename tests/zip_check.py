@@ -1,5 +1,5 @@
 import glob, os, re, sys, zipfile
-src = open("src/PhotoBokeh.cpp", encoding="utf-8").read(); bad = False
+src = open("src/base/Version.h", encoding="utf-8").read(); bad = False
 def check(ok, what):
     global bad; print("ok   " if ok else "FAIL ", what); bad |= not ok
 ver = ".".join(re.search(r"#define PB_VERSION_%s (\d+)" % k, src)[1] for k in ("MAJOR", "MINOR", "PATCH"))
