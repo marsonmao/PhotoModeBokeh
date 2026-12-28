@@ -569,11 +569,6 @@ struct Settings
 	int blades = 0;
 	float bladeRotation = 0.0f;
 	int quality = 96;
-	bool smooth = true;
-	bool cleanEdges = true;
-	int debugView = 0;
-	int edgeFix = -1;
-	int prepSplit = -1;
 	float catEye = 0.0f;
 	float anamorphic = 0.0f;
 	float discEdge = 0.0f;
@@ -633,10 +628,6 @@ static bool load_settings(const std::wstring &path, Settings &out, std::string &
 	if (json_num(s, "blades", v)) { int b = (int)v; st.blades = (b < 5) ? 0 : clampv(b, 5, 9); }
 	if (json_num(s, "blade_rotation", v)) st.bladeRotation = (float)v;
 	if (json_num(s, "quality", v)) st.quality = clampv((int)v, 16, 128);
-	if (json_num(s, "smooth", v)) st.smooth = v != 0;
-	if (json_num(s, "clean_edges", v)) st.cleanEdges = v != 0;
-	if (json_num(s, "debug_view", v)) st.debugView = clampv((int)v, 0, 3);
-	if (json_num(s, "edge_fix", v)) st.edgeFix = clampv((int)v, -1, 1);
 	if (json_num(s, "cat_eye", v)) st.catEye = clampv((float)v, 0.0f, 1.0f);
 	if (json_num(s, "anamorphic", v)) st.anamorphic = clampv((float)v, 0.0f, 1.0f);
 	if (json_num(s, "disc_edge", v)) st.discEdge = clampv((float)v, -1.0f, 1.0f);
@@ -645,7 +636,6 @@ static bool load_settings(const std::wstring &path, Settings &out, std::string &
 	if (json_num(s, "focus_view", v)) st.focusView = v != 0;
 	if (json_num(s, "photo_mode", v)) st.photoMode = v != 0;
 	if (json_num(s, "log_frame_time", v)) st.logFrameTime = v != 0;
-	if (json_num(s, "prep_split", v)) st.prepSplit = clampv((int)v, -1, 1);
 	if (json_num(s, "moving_camera", v)) st.movingCamera = v != 0;
 	if (json_num(s, "gap_fill", v)) st.gapFill = clampv((float)v, 0.0f, 1.0f);
 	if (json_num(s, "mv_lag", v)) st.mv.lag = clampv((int)v, 0, 8);
@@ -674,9 +664,8 @@ static bool load_settings(const std::wstring &path, Settings &out, std::string &
 
 static bool same_shader_settings(const Settings &a, const Settings &b)
 {
-	return a.quality == b.quality && a.smooth == b.smooth && a.cleanEdges == b.cleanEdges && a.debugView == b.debugView && a.edgeFix == b.edgeFix && a.prepSplit == b.prepSplit;
+	return a.quality == b.quality;
 }
-static bool hair_memory(const Settings &s) { return s.smooth && s.debugView == 0 && (s.edgeFix >= 0 ? s.edgeFix : s.cleanEdges); }
 
 static Settings photo_settings(Settings s) { s.cells = cells_on(s.mv); s.lensCoc = true; return s; }
 
@@ -686,7 +675,7 @@ static PFN_Compile g_compile = nullptr;
 static bool light_on(const Settings &s) { return s.mv.hdr && s.lensCoc && cells_on(s.mv) && !g_lightBroken.load(); }
 static std::string shader_key(const Settings &s)
 {
-	char b[64]; snprintf(b, sizeof b, "%d %d%d%d %d%d %d %d %d", s.quality, (int)s.cells, (int)light_on(s), (int)s.lensCoc, (int)s.smooth, (int)s.cleanEdges, s.edgeFix, s.prepSplit, s.debugView);
+	char b[64]; snprintf(b, sizeof b, "%d %d%d%d", s.quality, (int)s.cells, (int)light_on(s), (int)s.lensCoc);
 	return b;
 }
 
@@ -700,11 +689,11 @@ static void run_jobs(const std::vector<std::function<void()>> &jobs)
 static ID3DBlob *compile_variant(const std::string &src, const Settings &st, int field, Kind kind, std::string &err, bool vertex = false, int part = 0, bool past = false)
 {
 	auto num = [](int v) { return std::to_string(v); };
-	const std::string pa = num(part), f = num(field), sc = num(kind == GATHER || kind == FILL ? st.quality : 128), fi = num(st.smooth && st.debugView != 3), ef = num(st.edgeFix >= 0 ? st.edgeFix : st.cleanEdges), ps = num(st.prepSplit >= 0 ? st.prepSplit : st.cleanEdges), dv = num(st.debugView);
+	const std::string pa = num(part), f = num(field), sc = num(kind == GATHER || kind == FILL ? st.quality : 128);
 	const D3D_SHADER_MACRO macros[] = {
 		{ "HISTORY", past ? "1" : "0" },
 		{ "PART", pa.c_str() }, { "POINTS", lens_points(st.mv) == kLens ? "22" : "25" }, { "CELLS", st.cells ? "1" : "0" }, { "LENS_COC", st.lensCoc ? "1" : "0" },
-		{ "FIELD", f.c_str() }, { "SAMPLE_COUNT", sc.c_str() }, { "FILL", fi.c_str() }, { "EDGE_FIX", ef.c_str() }, { "PREP_SPLIT", ps.c_str() }, { "DEBUG_VIEW", dv.c_str() }, { nullptr, nullptr } };
+		{ "FIELD", f.c_str() }, { "SAMPLE_COUNT", sc.c_str() }, { nullptr, nullptr } };
 	std::string key = std::string(kind == GATHER ? "g" : kind == FILL ? "f" : kind == PREP ? "p" : vertex ? "v" : "c"); for (const auto *m = macros; m->Name; ++m) { key += m->Definition; key += ' '; }
 	{ std::lock_guard<std::mutex> lk(g_codeMx); auto it = g_code.find(key); if (it != g_code.end()) { it->second->AddRef(); return it->second; } }
 	ID3DBlob *code = nullptr, *errs = nullptr;
@@ -841,8 +830,8 @@ static void worker()
 	buildErr = fail ? err.empty() ? "pipeline" : err : "";
 	if (fail) logf("build failed: %s", err.c_str());
 	else
-		logf("%s: built %d twins in %.0f ms (quality %d, smooth %d, clean edges %d, edge_fix %d, prep_split %d, debug %d) complete %d", v ? "photo" : "live", found, ms,
-			cur.quality, (int)cur.smooth, (int)cur.cleanEdges, cur.edgeFix, cur.prepSplit, cur.debugView, (int)(v ? g_photoSet : g_complete).load());
+		logf("%s: built %d twins in %.0f ms (quality %d) complete %d", v ? "photo" : "live", found, ms,
+			cur.quality, (int)(v ? g_photoSet : g_complete).load());
 	};
 
 	while (!g_stop.load())
@@ -903,7 +892,7 @@ static void worker()
 		light_idle(); free_retired();
 		if (dev && g_compile && g_complete) meter_build(dev, g_compile);
 		if (dev && g_compile && g_complete && haveBuilt && !failed && (g_photoSet || !g_mvReady || !cur.movingCamera))
-			past_build(dev, cur.hair && g_mvReady && g_gate && hair_memory(built), shader_key(built) + std::to_string(pastGen),
+			past_build(dev, cur.hair && g_mvReady && g_gate, shader_key(built) + std::to_string(pastGen),
 				[&](int field, Kind kind, std::string &e) { return compile_variant(src, built, field, kind, e, false, 0, true); }, [&](IUnknown *o) { if (o) g_retired.push_back({ o, now }); });
 		if (dev && g_compile && g_complete) near_build(dev, g_mvReady && g_gate && cur.movingCamera, g_compile);
 		g_noteArgs = meter_wanted() || past_wanted() || g_nearPass.ready;

@@ -116,24 +116,15 @@ void Gather(uint2 px)
 #if CELLS
     CellFrame();
 #endif
-#if SPREAD && !FIELD
+#if !FIELD
     GatherNearSpread(px);
 #else
     const float2 texel = TEXEL;
     const float2 uv    = (float2(px) + 0.5) * texel;
     float        tile   = FieldCoc(g_tileCoc.SampleLevel(g_smp, uv, 0.0));
     const float4 centre = g_colorCoc.SampleLevel(g_smp, uv, 0.0);
-#if DEBUG_VIEW
-    {
-        if (DEBUG_VIEW == 3) { g_outReal[px] = float4(centre.rgb, tile); PutKnown(px, tile); return; }
-        const float v = DEBUG_VIEW == 1 ? centre.a : tile;
-        g_outReal[px] = float4(saturate(v * 0.05), 0.0, 1.0, tile);
-        PutKnown(px, tile);
-        return;
-    }
-#endif
 
-#if SPREAD && FIELD
+#if FIELD
     float3 bCol = 0.0, fCol = 0.0; float bW = 0.0, fW = 0.0, fAll = 0.0, fCoc = 0.0; float4 own = float4(centre.rgb, 1.0);
     const float nearR = min(g_tileCoc.SampleLevel(g_smp, uv, 0.0).x * Strength, MaxRadius);
     [branch]
@@ -174,7 +165,7 @@ void Gather(uint2 px)
     [branch]
     if (!(tile > 0.0))
     {
-#if SPREAD && FIELD
+#if FIELD
         if (nearR > 0.5) { g_outReal[px] = float4(bW > 0.0 ? bCol / bW : own.rgb, 0.0); PutKnown(px, LikeLive() ? ONLY_BEHIND : 0.0, LikeLive() && centre.a < 0.0 && !(bW > 0.0)); return; }
 #endif
         g_outReal[px] = float4(centre.rgb, 0.0);
@@ -182,7 +173,7 @@ void Gather(uint2 px)
         return;
     }
 
-#if FAR_OWN && FIELD
+#if FIELD
     const float radius = min((centre.a > 0.0 ? centre.a : tile) * Strength, MaxRadius);
 #else
     const float radius = min(tile * Strength, MaxRadius);
@@ -200,7 +191,6 @@ void Gather(uint2 px)
     }
 #endif
 
-#if SOLID_DISC
     uint ring = 1, slot = 0;
     [loop]
     for (uint i = 1; i < RING_TAPS; ++i)
@@ -208,32 +198,21 @@ void Gather(uint2 px)
         const float r01 = (float)ring / ((float)RINGS + 0.5);
         const float ang = RingAngle(ring, slot);
         if (++slot == 6 * ring) { slot = 0; ++ring; }
-#else
-    [loop]
-    for (uint i = 0; i < SAMPLE_COUNT; ++i)
-    {
-        const float r01 = sqrt(((float)i + 0.5) / (float)SAMPLE_COUNT);
-        const float ang = (float)i * GOLDEN_ANGLE + rot;
-#endif
         float s, c;
         sincos(ang, s, c);
         const float  dist = r01 * radius;
         const float2 suv  = saturate(uv + float2(c, s) * Squash * (dist * ShapeScale(ang)) * texel);
 
-#if EDGE_FIX
         const float4 tap    = g_colorCoc.Load(int3(min(int2(suv * layerSize), int2(layerSize) - 1), 0));
-#else
-        const float4 tap    = g_colorCoc.SampleLevel(g_smp, suv, 0.0);
-#endif
-#if FAR_OWN && FIELD
+#if FIELD
         const float  tapR   = min(tap.a * Strength, MaxRadius);
 #else
         const float  tapR   = min(FieldCoc(g_tileCoc.SampleLevel(g_smp, suv, 0.0)) * Strength, MaxRadius);
 #endif
         float        cover  = saturate(tapR - dist + 1.0);
-#if BEHIND_OUT && FIELD
+#if LENS_COC && FIELD
         if (centre.a > 0.0) cover *= 1.0 - saturate((tap.a - centre.a) * Strength - 1.0) * smoothstep(1.3, 2.0, tap.a / centre.a);
-#elif FRONT && FAR_OWN && FIELD
+#elif HAIR && FIELD
         if (centre.a > 0.0 && Shares > 0.5) cover *= 1.0 - saturate((tap.a - centre.a) * Strength - 1.0) * smoothstep(1.3, 2.0, tap.a / centre.a);
 #endif
         const float  q      = dist / max(tapR, 1.0);
@@ -243,7 +222,7 @@ void Gather(uint2 px)
         wsum += w; flat += cover;
     }
 
-#if SPREAD && FIELD
+#if FIELD
     float3 outc = wsum > 1e-3 ? acc / wsum : fW > 0.0 ? fCol / fW : own.rgb;
 #else
     float3 outc = wsum > 1e-3 ? acc / wsum : centre.rgb;
@@ -251,16 +230,15 @@ void Gather(uint2 px)
 #if LENS_COC
     wsum = flat;
 #endif
-#if SPREAD && FIELD
+#if FIELD
     if (bW > 0.0) { outc = (outc * fAll + bCol) / hidden; wsum *= fAll / hidden; }
 #endif
-#if FAR_OWN && FIELD
+#if FIELD
     g_outReal[px] = float4(outc, radius / max(Strength, 1e-4));
 #else
     g_outReal[px] = float4(outc, tile);
 #endif
-#if SOLID_DISC
-#if SMOOTH_BEHIND && FIELD
+#if FIELD
     if (LikeLive() && hidden > 0.0 && wsum < BEHIND_FEW * (float)RING_TAPS) wsum = (wsum / (BEHIND_FEW * (float)RING_TAPS) - 1.0) * (float)RING_TAPS / BEHIND_UNIT;
     const bool none = LikeLive() && nearR > 0.5 && !(centre.a > 0.0) && hidden <= 0.0 && wsum <= 1e-3, lone = none && centre.a < 0.0;
     if (none) wsum = ONLY_BEHIND * (float)RING_TAPS;
@@ -268,9 +246,6 @@ void Gather(uint2 px)
     const bool lone = false;
 #endif
     PutKnown(px, wsum / (float)RING_TAPS, lone);
-#else
-    PutKnown(px, wsum / (float)SAMPLE_COUNT);
-#endif
 #endif
 }
 

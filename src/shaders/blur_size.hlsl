@@ -1,9 +1,3 @@
-#ifndef PREP_SPLIT
-#define PREP_SPLIT 1
-#endif
-#ifndef PREP_ERODE
-#define PREP_ERODE (EDGE_FIX && !LENS_COC)
-#endif
 
 cbuffer SPC : register(b12, space0) { float4 g12[157]; };
 SamplerState         p_pt     : register(s0, space0);
@@ -151,12 +145,8 @@ float2 CompMask(float z, float wide = 0.0)
     const float2 nf = NearFar(z);
     const float nearC = nf.x, farC = nf.y;
     float2 m = float2(pow(abs(farC), 0.0625), pow(abs(nearC), 0.0625));
-#if SOLID_DISC
     m = max(m, pow(saturate(float2(farC, nearC) / max(MAX_COC * LEAK_FULL, 1e-6)), 0.0625));
-#endif
-#if FAR_OWN
     m.x = smoothstep(lerp(0.4, 2.0, wide), lerp(1.5, 6.0, wide), farC * COC_TEXELS * Strength);
-#endif
     return m;
 }
 

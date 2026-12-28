@@ -28,7 +28,7 @@ int main(int argc, char **a)
 	bool fly = false; for (int i = 3; i < argc; ++i) if (!strcmp(a[i], "@fly")) fly = true;
 	bool by_value = false; float look_v[16] = {}; for (int i = 3; i < argc; ++i) if (!strcmp(a[i], "@look")) by_value = true;
 	int part = 0; auto shader = [&](const char *entry, int field) {
-		std::vector<std::pair<std::string, std::string>> v = { { "FIELD", field ? "1" : "0" }, { "SAMPLE_COUNT", "128" }, { "RADIUS_SCALE", std::to_string(strength * gap) }, { "MAX_RADIUS", std::to_string(live || m.move == 1 ? maxR : maxR * m.gap) }, { "HIGHLIGHTS", std::to_string(highlights) }, { "DISC_EDGE", live ? "0" : "(-1.0)" }, { "CELLS", live ? "0" : "1" }, { "GAP", std::to_string(m.gap) }, { "MOVE", std::to_string(live ? 1.f : m.move) }, { "LENS_COC", live ? "0" : "1" }, { "FILL", "1" }, { "EDGE_FIX", "1" }, { "PREP_SPLIT", "1" }, { "PART", std::to_string(part) }, { "POINTS", light ? "22" : "25" } };
+		std::vector<std::pair<std::string, std::string>> v = { { "FIELD", field ? "1" : "0" }, { "SAMPLE_COUNT", "128" }, { "RADIUS_SCALE", std::to_string(strength * gap) }, { "MAX_RADIUS", std::to_string(live || m.move == 1 ? maxR : maxR * m.gap) }, { "HIGHLIGHTS", std::to_string(highlights) }, { "DISC_EDGE", live ? "0" : "(-1.0)" }, { "CELLS", live ? "0" : "1" }, { "GAP", std::to_string(m.gap) }, { "MOVE", std::to_string(live ? 1.f : m.move) }, { "LENS_COC", live ? "0" : "1" }, { "PART", std::to_string(part) }, { "POINTS", light ? "22" : "25" } };
 		for (int i = 3; i < argc; ++i) { if (a[i][0] == '@') continue; std::string q = a[i]; const size_t e = q.find('='); if (q.compare(0, e, "HIGHLIGHTS")) v.push_back({ q.substr(0, e), q.substr(e + 1) }); }
 		if (by_value)
 		{

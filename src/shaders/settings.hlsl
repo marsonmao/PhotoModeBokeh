@@ -19,33 +19,15 @@
 #ifndef BLADE_ROT
 #define BLADE_ROT 0.0
 #endif
-#ifndef FILL
-#define FILL 1
-#endif
-#ifndef EDGE_FIX
-#define EDGE_FIX 1
-#endif
-#ifndef DEBUG_VIEW
-#define DEBUG_VIEW 0
-#endif
 #ifndef EDGE_SOFT
 #define EDGE_SOFT 0.5
 #endif
 
-#ifndef FAR_OWN
-#define FAR_OWN EDGE_FIX
-#endif
 #ifndef LENS_COC
 #define LENS_COC 0
 #endif
-#ifndef BEHIND_OUT
-#define BEHIND_OUT (FAR_OWN && LENS_COC)
-#endif
 #ifndef SMALL_BLUR
 #define SMALL_BLUR 1.25
-#endif
-#ifndef SOLID_DISC
-#define SOLID_DISC FILL
 #endif
 #ifndef FILL_CELL
 #define FILL_CELL 1.25
@@ -59,16 +41,11 @@
 #define BEHIND_FEW 0.3
 #define BEHIND_RINGS 8
 #endif
-#define SPREAD (SOLID_DISC && EDGE_FIX && DEBUG_VIEW == 0)
-#define SMOOTH_BEHIND SPREAD
 #define BEHIND_UNIT 16.0
-#if EDGE_FIX && !LENS_COC
+#if !LENS_COC
 #define HAIR 1
 #else
 #define HAIR 0
-#endif
-#ifndef FRONT
-#define FRONT (HAIR && SPREAD)
 #endif
 #define FRONT_FROM 1.3
 #if HISTORY

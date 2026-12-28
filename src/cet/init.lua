@@ -6,8 +6,6 @@ local DEFAULTS = {
     blade_rotation = 0,
     highlights = 1.0,
     quality = 128,
-    smooth = true,
-    clean_edges = true,
     cat_eye = 0.0,
     anamorphic = 0.0,
     disc_edge = 0.0,
@@ -84,7 +82,7 @@ local function load()
                 if DEFAULTS[k] == nil or type(v) == type(DEFAULTS[k]) then S[k] = v end
             end
             if type(S.highlight_gain) == "number" then S.highlights = 1 + S.highlight_gain * 1.5 / 8 end
-            S.photo_mode, S.focus_view, S.eyes, S.bodies, S.autofocus, S.highlight_gain, S.highlight_threshold, S.glow = nil, nil, nil, nil, nil, nil, nil, nil
+            S.photo_mode, S.focus_view, S.eyes, S.bodies, S.autofocus, S.highlight_gain, S.highlight_threshold, S.glow, S.smooth, S.clean_edges = nil
         end
     end
 end
@@ -304,8 +302,6 @@ local HINTS = {
     quality     = "Samples per pixel. Higher = smoother discs, slightly slower.\nA new choice takes a few seconds the first time.",
     moving_camera = "Space photos only: the camera moves a few centimetres between the frames of a photo, like light\nthrough a real lens. Cleaner hair and edges, no extra photo time. The live view stays the same.",
     eye_focus   = "Photo Mode's autofocus lands behind V, more so near the edge of the picture. This puts it on the nearest eye,\non the back of the head if V looks away, or on the body if the head is not in the picture.\nWith Photo Mode's autofocus off, your own focus distance is used.",
-    smooth      = "Fills discs so they look solid instead of grainy.\nLeave on; off gives slightly crisper but speckled discs.",
-    clean_edges = "Stops sharp subjects leaking a pale ghost outline into the blurred background.\nVanilla has this flaw too.",
 }
 
 registerForEvent("onDraw", function()
@@ -361,9 +357,7 @@ registerForEvent("onDraw", function()
 
         ImGui.Spacing()
         if ImGui.CollapsingHeader("Advanced") then
-            S.clean_edges, c = ImGui.Checkbox("Clean edges (no ghost halo)", S.clean_edges); changed(c); help(HINTS.clean_edges)
             S.quality = combo("Quality", S.quality, QUALITIES, QUALITY_VALUE, HINTS.quality)
-            S.smooth, c = ImGui.Checkbox("Solid discs", S.smooth); changed(c); help(HINTS.smooth)
             S.max_radius = stepper("Blur size limit", S.max_radius, 16, 96, 4, nil, true, HINTS.limit)
         end
         ImGui.EndDisabled()
