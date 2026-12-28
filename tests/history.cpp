@@ -18,7 +18,7 @@ int main(int argc, char **argv)
 	auto signature = [&](bool known) { ss[2].MaxLOD = known ? 100.f : 90.f; D3D12_ROOT_SIGNATURE_DESC rd = { 2, p, 3, ss, D3D12_ROOT_SIGNATURE_FLAG_NONE }; ID3DBlob *sb = nullptr; must(((PFN_D3D12_SERIALIZE_ROOT_SIGNATURE)GetProcAddress(dd, "D3D12SerializeRootSignature"))(&rd, D3D_ROOT_SIGNATURE_VERSION_1, &sb, nullptr), "sig");
 		ID3D12RootSignature *s = nullptr; must((known ? d->CreateRootSignature(0, sb->GetBufferPointer(), sb->GetBufferSize(), __uuidof(ID3D12RootSignature), (void **)&s) : o_CreateSig(d, 0, sb->GetBufferPointer(), sb->GetBufferSize(), __uuidof(ID3D12RootSignature), (void **)&s)), "signature"); return s; };
 	ID3D12RootSignature *sig = signature(true);
-	Settings st; set_look(st); g_mv = st.mv; std::string err;
+	const MvSettings st = lens_settings({}); g_mv = st; std::string err;
 	auto pipeline = [&](int field, Kind kind, ID3D12RootSignature *rs) { ID3DBlob *c = compile_variant(src, st, field, kind, err); if (!c) { puts(err.c_str()); exit(1); } D3D12_COMPUTE_PIPELINE_STATE_DESC cd = {}; cd.pRootSignature = rs; cd.CS = { c->GetBufferPointer(), c->GetBufferSize() }; ID3D12PipelineState *q = nullptr; must(d->CreateComputePipelineState(&cd, __uuidof(ID3D12PipelineState), (void **)&q), "pipeline"); return q; };
 	ID3D12PipelineState *orig[2] = { pipeline(0, PREP, sig), pipeline(1, FILL, sig) }; const int slot[2] = { 4, 2 };
 	for (int i = 0; i < 2; ++i) { Slot &s = g_slots[slot[i]]; s.twin[0] = pipeline(i, i ? FILL : PREP, sig); s.orig = orig[i]; s.rootSig = sig; } g_complete = true;

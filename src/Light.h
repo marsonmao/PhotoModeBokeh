@@ -285,7 +285,7 @@ constexpr int kGridBytes = 65 * 37 * 4;
 static void light_grids(const MvSettings &s, uint8_t *to)
 {
 	static CatGrid g; static float is[8];
-	const float now[8] = { s.gap, (float)s.blades, s.bladeRot, s.anamorphic, s.discEdge, s.fringe, s.catEye, 1 }; if (g_light.filled && !memcmp(is, now, sizeof is)) return;
+	const float now[8] = { s.gap, (float)s.blades, s.bladeRotation, s.anamorphic, s.discEdge, s.fringe, s.catEye, 1 }; if (g_light.filled && !memcmp(is, now, sizeof is)) return;
 	g_light.filled = true; memcpy(is, now, sizeof is);
 	for (int n = 0; n < lens_points(s); ++n)
 	{

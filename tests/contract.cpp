@@ -1,16 +1,31 @@
 #include "../src/PhotoBokeh.cpp"
-int wmain(int n, wchar_t **a)
+static double value_of(const Settings &s, const Setting &one)
 {
-	for (int i = 1; i < n; ++i)
+	return std::visit([&](auto member) { return (double)(s.*member); }, one.value);
+}
+static void print_settings(const Settings &s)
+{
+	putchar('{');
+	for (const Setting &one : kSettings) printf("\"%s\":%.9g,", one.key, value_of(s, one));
+	printf("\"bodies\":[");
+	const double *numbers = (const double *)s.bodies;
+	for (size_t i = 0; i < s.bodyNum * sizeof(Body) / sizeof(double); ++i) printf("%s%.9g", i ? "," : "", numbers[i]);
+	puts("]}");
+}
+static void print_limits()
+{
+	putchar('{');
+	for (const Setting &one : kSettings) printf("%s\"%s\":[%.9g,%.9g]", &one == kSettings ? "" : ",", one.key, one.lo, one.hi);
+	puts("}");
+}
+int wmain(int count, wchar_t **paths)
+{
+	if (count == 1) { print_limits(); print_settings({}); }
+	for (int i = 1; i < count; ++i)
 	{
-		Settings s; std::string t; if (!load_settings(a[i], s, t)) { puts("null"); continue; }
-		printf("{\"enabled\":%d,\"strength\":%.9g,\"max_radius\":%.9g,\"blades\":%d,\"blade_rotation\":%.9g,\"highlights\":%.9g,\"bloom\":%.9g,\"quality\":%d,",
-			s.enabled, s.strength, s.maxRadius, s.blades, s.bladeRotation, s.highlights, s.bloom, s.quality);
-		printf("\"cat_eye\":%.9g,\"anamorphic\":%.9g,\"disc_edge\":%.9g,\"fringe\":%.9g,\"sharp_depth\":%.9g,\"moving_camera\":%d,\"photo_mode\":%d,\"focus_view\":%d,\"eye_focus\":%d,\"autofocus\":%d,\"bodies\":[",
-			s.catEye, s.anamorphic, s.discEdge, s.fringe, s.sharpDepth, s.movingCamera, s.photoMode, s.focusView, s.mv.eyeFocus, s.mv.autoFocus);
-		const char *c = ""; auto p3 = [&](const double *p) { for (int k = 0; k < 3; ++k) { printf("%s%.9g", c, p[k]); c = ","; } };
-		for (int b = 0; b < s.mv.bodyNum; ++b) { const Body &o = s.mv.bodies[b]; p3(o.eye[0]); p3(o.eye[1]); p3(o.head); p3(o.ahead); for (auto &q : o.part) p3(q); }
-		puts("]}");
+		std::string json;
+		if (read_settings_file(paths[i], json)) print_settings(parse_settings(json)); else puts("null");
 	}
-	fflush(stdout); TerminateProcess(GetCurrentProcess(), 0);
+	fflush(stdout);
+	TerminateProcess(GetCurrentProcess(), 0);
 }

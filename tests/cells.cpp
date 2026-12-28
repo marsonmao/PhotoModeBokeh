@@ -19,7 +19,7 @@ int main(int argc, char **a)
 	int bad = 0;
 	for (const Case &c : { Case{ "round", 1, 0, 0, 0, 0, 0 }, { "cat-eye 1", 1, 0, 1, 0, 0, 0 }, { "6 blades", 1, 6, 0, 0, 0, 0 }, { "anamorphic", 1, 0, 0, 1, 0, 0 }, { "bright rim", 1, 0, 0, 0, 1, 0 }, { "soft rim", 1, 0, 0, 0, -1, 0 }, { "fringe", 1, 0, 0, 0, 0, 1 }, { "near, cat-eye 1", 0, 0, 1, 0, 0, 0 } })
 	{
-		MvSettings m; m.gap = gap; m.hdr = argc > 3; m.blades = c.blades; m.bladeRot = 10; m.catEye = c.cat; m.anamorphic = c.ana; m.discEdge = c.edge; m.fringe = c.fringe;
+		MvSettings m; m.gap = gap; m.hdr = argc > 3; m.blades = c.blades; m.bladeRotation = 10; m.catEye = c.cat; m.anamorphic = c.ana; m.discEdge = c.edge; m.fringe = c.fringe;
 		auto shader = [&](bool photo, const char *entry) {
 			char v[10][32]; const float vals[] = { photo ? R * gap : R, 96, (float)c.blades, 10 * 3.14159265f / 180, c.cat, c.ana, photo ? -1.f : c.edge, c.fringe, gap, c.edge }; for (int i = 0; i < 10; ++i) snprintf(v[i], 32, i == 2 ? "%.0f" : "(%.5f)", vals[i]);
 			const D3D_SHADER_MACRO mc[] = { { "FIELD", c.field ? "1" : "0" }, { "SAMPLE_COUNT", "128" }, { "POINTS", argc > 3 ? "22" : "25" }, { "RADIUS_SCALE", v[0] }, { "MAX_RADIUS", v[1] }, { "BLADES", v[2] }, { "BLADE_ROT", v[3] }, { "CAT_EYE", v[4] }, { "ANAMORPHIC", v[5] }, { "DISC_EDGE", v[6] }, { "FRINGE", v[7] }, { "GAP", v[8] }, { "LOOK_EDGE", v[9] }, { "CELLS", photo ? "1" : "0" }, { "LENS_COC", photo ? "1" : "0" }, { nullptr, nullptr } };
