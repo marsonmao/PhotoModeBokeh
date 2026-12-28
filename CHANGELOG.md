@@ -1,15 +1,29 @@
 # Changelog
 
-## Unreleased
+## 1.5.0
 - Works on game version 2.31 too, next to 2.5.
 - On a game version the mod does not know, it no longer touches the graphics functions at all.
+
+## 1.4.0
+- New slider "Highlights" instead of Highlight boost and Highlight threshold. 1 = lights as a real lens shows them, higher = brighter light
+  discs, lower = dimmer ones. The same live and in the photo.
+- Your saved settings are converted: Highlight boost 0 becomes 1, boost 8 becomes 2.5. "Big discs" and "Night lights" use 2.5 and look a
+  little different from before.
+- Fixed in photos: small lamps on a blurred person no longer become white discs or leave faint dots, and light, blurred hair no longer gets
+  golden sparkles.
+- "Dreamy glow" is gone: the game's own glow now follows Highlights. Above 1, a face in front of bright lights can get some haze.
+- Fixed: ground, walls or fences close behind a strongly blurred person no longer shine through, for example as a dark hole beside an arm.
+
+## 1.3.4
+- Fixed: white lines in photos on some NVIDIA setups with DLSS Ray Reconstruction. Photos now use only sub-pixel offsets the game uses too.
+- Fixed: with Highlight boost above 0, a photo could free graphics memory for the glow while the graphics card was still using it. The glow of a
+  photo is now also right from its first frame, not only after a second.
 
 ## 1.3.3
 - Fixed: a bright sign no longer leaves a patch of its colour on the shoulder of a blurred person in front of it.
 - The mod now builds its shaders after the game has finished preparing its own, so it no longer slows down that part of the start.
 - Fixed: in the live view with an upscaler, thin hair no longer has tiny square outlines around its tips.
-- Known issue since 1.3.2, not fixed yet: some NVIDIA players get horizontal white lines in saved photos. Until then, untick
-  "Real lens blur in Space photos".
+- Known issue since 1.3.2, fixed in 1.3.4: some NVIDIA players get horizontal white lines in saved photos.
 
 ## 1.3.2
 - New default look, close to a real fast lens: Strength 1.5 and no Highlight boost. Lights keep their colour, a person close to the camera

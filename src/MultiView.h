@@ -8,18 +8,17 @@ constexpr int kBodies = 8, kBodyParts = 10;
 constexpr double kHeadRadius = 0.11, kPartRadius[kBodyParts] = { 0.13, 0.12, 0.03, 0.03, 0.04, 0.04, 0.07, 0.07, 0.05, 0.05 };
 struct Body { double eye[2][3], head[3], ahead[3], part[kBodyParts][3]; };
 
-enum { LOOK_STRENGTH, LOOK_MAX_RADIUS, LOOK_GAIN, LOOK_GAIN_FROM, LOOK_BLADES, LOOK_BLADE_ROT, LOOK_ANAMORPHIC, LOOK_CAT_EYE,
+enum { LOOK_STRENGTH, LOOK_MAX_RADIUS, LOOK_FREE, LOOK_HIGHLIGHTS, LOOK_BLADES, LOOK_BLADE_ROT, LOOK_ANAMORPHIC, LOOK_CAT_EYE,
 	LOOK_DISC_EDGE, LOOK_FRINGE, LOOK_EDGE, LOOK_GAP, LOOK_FOCUS_VIEW, LOOK_HELD, LOOK_ROOM, LOOK_VALID, LOOK_SIZE, LOOK_CHOSEN = LOOK_HELD };
 struct MvSettings
 {
 	bool on = false;
-	float strength = 3, maxRadius = 64, gain = 1, bladeRot = 0, anamorphic = 0, discEdge = 0, fringe = 0, catEye = 0;
+	float strength = 3, maxRadius = 64, highlights = 1, bladeRot = 0, anamorphic = 0, discEdge = 0, fringe = 0, catEye = 0;
 	int blades = 0;
 	float gap = 0, move = 1, whole[4] = {};
 	bool light = true;
 	float sharpDepth = 20;
 	bool hdr = true;
-	float boost = 1, boostFrom = 1;
 	bool calm = true;
 	int lag = 0;
 	bool eyeFocus = true;
@@ -113,7 +112,8 @@ static LensPoint lens_point(const MvSettings &s, int n)
 	const double k = l * s.move;
 	return { (float)(-cos(a) * k * shape * (1.0 - 0.5 * s.anamorphic)), (float)(sin(a) * k * shape), (float)l, (float)(-cos(a) * k), (float)(-sin(a) * k) };
 }
-static float lens_jitter(int m, int step) { return m < kLens ? (m * step % kLens + 0.5f) / kLens - 0.1f : 0.4f; }
+constexpr float kPixelStep = 0.8f;
+static float lens_jitter(int m, int step) { return m < kLens ? fminf(fmaxf((m * step % kLens + 0.5f) / kLens - 0.1f, 0), kPixelStep) : kPixelStep / 2; }
 static double smooth01(double a, double b, double x) { x = (x - a) / (b - a); x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 * x); }
 static double lens_profile(const MvSettings &s, double l)
 {
@@ -433,14 +433,6 @@ static_assert(offsetof(AccImage, rows) == 0x10 && offsetof(AccImage, pitch) == 0
 
 static double srgb_to_lin(double v) { return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4); }
 static double lin_to_srgb(double v) { return v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1.0 / 2.4) - 0.055; }
-struct LightCurve
-{
-	double white = 1, k = 0;
-	void set(double w) { white = w < 1 ? 1 : w; k = 1 - 1 / white; }
-	double fwd(double v) const { const double l = srgb_to_lin(v); return l / (1 - k * l); }
-	double inv(double h) const { return lin_to_srgb(h / (1 + k * h)); }
-};
-static LightCurve g_curve;
 static float g_accLut[3][256];
 static struct { bool on; int W, H; CatGrid sum; } g_cat = {};
 static MvSettings g_accSet;
@@ -483,13 +475,13 @@ static void open5(const uint8_t *src, uint8_t *out, uint8_t *tmp, int W, int H, 
 	for (int y = y0 - 2; y < y1 + 2; ++y) { for (int d = 0; d < 5; ++d) r[d] = src + clampy(y + d - 2) * P; rows5(r, line, true); line5(line, b + (y - y0 + 2) * P, true); }
 	for (int y = y0; y < y1; ++y) { for (int d = 0; d < 5; ++d) r[d] = b + (y - y0 + d) * P; rows5(r, line, false); line5(line, out + (y - y0) * P, false); }
 }
-static void top_add(const uint8_t *src, int frame, const LightCurve &c, int W, int H)
+static void top_add(const uint8_t *src, int frame, int W, int H)
 {
-	static uint8_t narrow[256][256]; static double at = 0;
-	if (at != c.white)
+	static uint8_t narrow[256][256];
+	if (!narrow[255][0])
 	{
-		at = c.white; double lin[256], fwd[256]; for (int i = 0; i < 256; ++i) { lin[i] = srgb_to_lin(i / 255.0); fwd[i] = c.fwd(i / 255.0); }
-		for (int v = 0; v < 256; ++v) for (int o = 0; o < 256; ++o) { const double all = fwd[v] - lin[v] / 3, x = all > 0.02 ? (fwd[v] - fmax(lin[v] / 3, fwd[o])) / all : 0; narrow[v][o] = (uint8_t)lround(7 * (x < 0 ? 0 : x)); }
+		double lin[256]; for (int i = 0; i < 256; ++i) lin[i] = srgb_to_lin(i / 255.0);
+		for (int v = 0; v < 256; ++v) for (int o = 0; o < 256; ++o) { const double all = lin[v] * 2 / 3, x = all > 0.02 ? (lin[v] - fmax(lin[v] / 3, lin[o])) / all : 0; narrow[v][o] = (uint8_t)lround(7 * (x < 0 ? 0 : x)); }
 	}
 	constexpr int B = 32; const size_t P = (size_t)W * 4;
 	in_threads((H + B - 1) / B, [&](size_t from, size_t to) {
@@ -511,10 +503,10 @@ static void top_add(const uint8_t *src, int frame, const LightCurve &c, int W, i
 		}
 	});
 }
-static size_t top_limit(float *dst, const LightCurve &c)
+static size_t top_limit(float *dst)
 {
 	const int W = g_top.W, H = g_top.H;
-	float lin[256], fwd[256]; for (int i = 0; i < 256; ++i) { lin[i] = (float)srgb_to_lin(i / 255.0); fwd[i] = (float)c.fwd(i / 255.0); }
+	float lin[256]; for (int i = 0; i < 256; ++i) lin[i] = (float)srgb_to_lin(i / 255.0);
 	std::atomic<size_t> total{ 0 };
 	in_threads(g_top.px, [&](size_t from, size_t to) {
 		size_t num = 0;
@@ -523,10 +515,10 @@ static size_t top_limit(float *dst, const LightCurve &c)
 			bool any = false;
 			for (int ch = 0; ch < 3; ++ch)
 			{
-				const size_t i = p * 4 + ch; const int k[2] = { g_top.v[0][i] + 32768, g_top.v[1][i] + 32768 }; if (!((k[0] | k[1]) & 7)) continue; const float third = fwd[(g_top.v[2][i] + 32768) >> 8];
+				const size_t i = p * 4 + ch; const int k[2] = { g_top.v[0][i] + 32768, g_top.v[1][i] + 32768 }; if (!((k[0] | k[1]) & 7)) continue; const float third = lin[(g_top.v[2][i] + 32768) >> 8];
 				for (int r = 0; r < 2; ++r)
 				{
-					const int v = k[r] >> 8, n = k[r] >> 3 & 31; const float low = r ? fwd[v] / 3 : 0, wide = fwd[v] - (fwd[v] - lin[v] / 3) * (k[r] & 7) / 7, plain = wide > low ? wide : low, extra = fwd[v] - (plain > third ? plain : third);
+					const int v = k[r] >> 8, n = k[r] >> 3 & 31; const float low = r ? lin[v] / 3 : 0, wide = lin[v] - lin[v] * 2 / 3 * (k[r] & 7) / 7, plain = wide > low ? wide : low, extra = lin[v] - (plain > third ? plain : third);
 					if (extra <= 0.02f) continue;
 					float w = g_top.w[n][ch];
 					if (!g_top.cat.empty())
@@ -579,12 +571,12 @@ static void acc_even(float *dst, int W, int H, uint32_t count, const CatGrid &su
 	std::thread th[4]; for (int i = 0; i < 4; ++i) th[i] = std::thread(run, H * i / 4, H * (i + 1) / 4);
 	for (auto &x : th) x.join();
 }
-static void acc_finish(float *dst, size_t px, uint32_t count, const LightCurve &c)
+static void acc_finish(float *dst, size_t px, uint32_t count)
 {
 	constexpr int N = 1 << 14;
 	std::vector<float> t(N + 2);
-	for (int i = 0; i < N + 2; ++i) { const double u = (double)i / N; t[i] = (float)(c.inv(u * u * c.white) * count); }
-	const float s = (float)(1.0 / (count * c.white));
+	for (int i = 0; i < N + 2; ++i) { const double u = (double)i / N; t[i] = (float)(lin_to_srgb(u * u) * count); }
+	const float s = 1.0f / count;
 	auto run = [&](size_t a, size_t b) {
 		for (float *p = dst + a * 4, *e = dst + b * 4; p < e; p += 4)
 			for (int k = 0; k < 3; ++k)
@@ -632,8 +624,7 @@ static bool h_AccAdd(Acc *acc, void *src)
 		if (g_run && g_mv.light)
 		{
 			g_accSet = g_mv; g_accTrack = { e.img->data, 0 };
-			g_curve.set(1.0 + 1.75 * g_mv.gain);
-			logf("moving camera: averaging light, white counts %.2f, image %p, %u rows x %u bytes", g_curve.white, (void *)e.img->data, e.img->rows, e.img->pitch);
+			logf("moving camera: averaging light, image %p, %u rows x %u bytes", (void *)e.img->data, e.img->rows, e.img->pitch);
 			const size_t px = (size_t)e.img->rows * e.img->pitch / 16; const int W = (int)lround(sqrt((double)px * g_photoAspect)), H = W > 0 ? (int)(px / W) : 0;
 			const bool fits = W >= kGx && H >= kGy && (size_t)W * H == px;
 			if (g_accSet.catEye > 0)
@@ -653,7 +644,7 @@ static bool h_AccAdd(Acc *acc, void *src)
 	}
 	float w[3] = { 1, 1, 1 };
 	if (e.count < kFrames) lens_weights(g_accSet, (int)e.count, w);
-	for (int c = 0; c < 3; ++c) for (int i = 0; i < 256; ++i) g_accLut[c][i] = (float)(g_curve.fwd(i / 255.0) * (g_cat.on ? 1 : w[c]));
+	for (int c = 0; c < 3; ++c) for (int i = 0; i < 256; ++i) g_accLut[c][i] = (float)(srgb_to_lin(i / 255.0) * (g_cat.on ? 1 : w[c]));
 	const uint8_t *pic = *reinterpret_cast<const uint8_t **>(static_cast<uint8_t *>(src) + 8);
 	static CatGrid g;
 	if (g_cat.on)
@@ -663,14 +654,23 @@ static bool h_AccAdd(Acc *acc, void *src)
 		acc_add_cat(e.img->data, pic, g_cat.W, g_cat.H, g_accLut, g);
 	}
 	else acc_add(e.img->data, pic, (size_t)e.img->rows * e.img->pitch / 16, g_accLut);
-	if (g_top.px && e.count < 32) { top_add(pic, (int)e.count, g_curve, g_top.W, g_top.H); memcpy(g_top.w[e.count], w, sizeof w); if (g_cat.on) g_top.cat.push_back(g); }
+	if (g_top.px && e.count < 32) { top_add(pic, (int)e.count, g_top.W, g_top.H); memcpy(g_top.w[e.count], w, sizeof w); if (g_cat.on) g_top.cat.push_back(g); }
 	++e.count; g_accTrack.count = e.count; photo_step((int)e.count + 1);
 	return true;
+}
+
+static float brightness(const AccEntry &e)
+{
+	const size_t px = (size_t)e.img->rows * e.img->pitch / 16; double sum = 0; size_t n = 0;
+	for (size_t i = 0; i < px; i += 1009, ++n) sum += e.img->data[i * 4] + e.img->data[i * 4 + 1] + e.img->data[i * 4 + 2];
+	return n ? (float)(sum / n / 3 / e.count) : 0;
 }
 
 static bool h_AccFinish(Acc *acc, void *a, void *b, void *c)
 {
 	if (g_accTrack.data)
+	{
+		bool made = false; float mean = 0;
 		for (uint32_t i = 0; i < acc->num; ++i)
 		{
 			AccEntry &e = acc->entries[i];
@@ -678,14 +678,16 @@ static bool h_AccFinish(Acc *acc, void *a, void *b, void *c)
 			if (g_accLight)
 			{
 				logf("light: photo made from the average of %d frames, shown in %d%s", g_lightFrames.load(), g_show.num, g_lightFrames.load() == kLens && g_show.num && !g_lightFail ? "" : " - NOT complete");
-				show_finish(e.img->data, (size_t)e.img->rows * e.img->pitch / 4, e.count); continue;
+				show_finish(e.img->data, (size_t)e.img->rows * e.img->pitch / 4, e.count); made = true; mean = brightness(e); continue;
 			}
 			const ULONGLONG t = GetTickCount64();
-			if (g_top.px && e.count >= 8 && e.count <= 32) { const size_t n = top_limit(e.img->data, g_curve); logf("moving camera: sparks calmed in %zu pixels", n); }
+			if (g_top.px && e.count >= 8 && e.count <= 32) { const size_t n = top_limit(e.img->data); logf("moving camera: sparks calmed in %zu pixels", n); }
 			if (g_cat.on) acc_even(e.img->data, g_cat.W, g_cat.H, e.count, g_cat.sum);
-			acc_finish(e.img->data, (size_t)e.img->rows * e.img->pitch / 16, e.count, g_curve);
-			logf("moving camera: %u frames averaged, converted back in %llu ms", e.count, GetTickCount64() - t);
+			acc_finish(e.img->data, (size_t)e.img->rows * e.img->pitch / 16, e.count);
+			logf("moving camera: %u frames averaged, converted back in %llu ms", e.count, GetTickCount64() - t); made = true; mean = brightness(e);
 		}
+		logf("photo result: %s, average brightness %.3f", !made ? "PROBLEM, not made by the mod" : mean > 0.001f && mean < 1.01f ? "ok" : "PROBLEM, picture not right", mean);
+	}
 	g_accTrack = {}; top_free();
 	return o_AccFinish(acc, a, b, c);
 }

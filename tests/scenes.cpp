@@ -14,9 +14,9 @@ static void save(const char *name, const std::vector<uint16_t> &a, const std::ve
 }
 int main(int argc, char **a)
 {
-	if (argc < 6) { puts("scenes OLD_SHADER NEW_SHADER SCENE_FOLDER live|moving|photo OUT.bmp [@strength=] [@gain=] [@focus=] [@move=] [@first=] [@frames=] [@software] [DEFINE=VALUE]"); return 2; }
-	const bool photo = !strcmp(a[4], "photo"), moving = !strcmp(a[4], "moving"); float strength = 1.5f, gain = 0, focus = 1, move = 1; int first = 0, frames = photo ? 3 : 12; bool software = false; Gpu::Defines extra;
-	for (int i = 6; i < argc; ++i) { if (sscanf(a[i], "@strength=%f", &strength) + sscanf(a[i], "@gain=%f", &gain) + sscanf(a[i], "@focus=%f", &focus) + sscanf(a[i], "@move=%f", &move) + sscanf(a[i], "@first=%d", &first) + sscanf(a[i], "@frames=%d", &frames) > 0) continue; if (!strcmp(a[i], "@software")) software = true; else if (const char *e = strchr(a[i], '=')) extra.push_back({ std::string(a[i], e - a[i]), e + 1 }); }
+	if (argc < 6) { puts("scenes OLD_SHADER NEW_SHADER SCENE_FOLDER live|moving|photo OUT.bmp [@strength=] [@highlights=] [@focus=] [@move=] [@first=] [@frames=] [@software] [DEFINE=VALUE]"); return 2; }
+	const bool photo = !strcmp(a[4], "photo"), moving = !strcmp(a[4], "moving"); float strength = 1.5f, highlights = 1, focus = 1, move = 1; int first = 0, frames = photo ? 3 : 12; bool software = false; Gpu::Defines extra;
+	for (int i = 6; i < argc; ++i) { if (sscanf(a[i], "@strength=%f", &strength) + sscanf(a[i], "@highlights=%f", &highlights) + sscanf(a[i], "@focus=%f", &focus) + sscanf(a[i], "@move=%f", &move) + sscanf(a[i], "@first=%d", &first) + sscanf(a[i], "@frames=%d", &frames) > 0) continue; if (!strcmp(a[i], "@software")) software = true; else if (const char *e = strchr(a[i], '=')) extra.push_back({ std::string(a[i], e - a[i]), e + 1 }); }
 	Gpu g; if (!g.open(software)) return 2; Side side[2];
 	for (int k = 0; k < 2; ++k) if ((side[k].text = Gpu::source(a[1 + k])).empty()) { printf("no shader %s\n", a[1 + k]); return 2; }
 	std::vector<std::thread> th; for (Side &s : side)
@@ -39,7 +39,7 @@ int main(int argc, char **a)
 		}
 		float k[32]; memcpy(k, b.data() + 16, 48); memcpy(k + 12, b.data() + 64, 16); k[5] *= focus; const LensPoint p = lens_point(m, i * 7 + 2); const float reach = 2 * k[6] * k[9] * strength;
 		if (photo) k[4] = p.x * reach / W, k[7] = -p.y * reach / H, k[11] = -2.f - i;
-		const float look[16] = { photo ? strength * m.gap : strength, photo && move < 1 ? 80 * m.gap : 80, gain, 0.2f, 0, 0, 0, 0, photo ? -1.f : 0, 0, 0, m.gap, 0, photo ? 1 - move : moving || !i ? 0.f : 1.f, photo ? 0 : (float)(W * H), 1 }; memcpy(k + kLookAt, look, 64); if (first) memcpy(k, b.data() + 16, 128); g.constants(6, k, 128); g.constants(12, b.data() + 256, 157 * 16);
+		const float look[16] = { photo ? strength * m.gap : strength, photo && move < 1 ? 80 * m.gap : 80, 0, highlights, 0, 0, 0, 0, photo ? -1.f : 0, 0, 0, m.gap, 0, photo ? 1 - move : moving || !i ? 0.f : 1.f, photo ? 0 : (float)(W * H), 1 }; memcpy(k + kLookAt, look, 64); if (first) memcpy(k, b.data() + 16, 128), memcpy(k + kLookAt + LOOK_FREE, look + LOOK_FREE, 8); g.constants(6, k, 128); g.constants(12, b.data() + 256, 157 * 16);
 		g.x->UpdateSubresource(col.t, 0, nullptr, b.data() + 4096, W * 8, 0); g.x->UpdateSubresource(dep.t, 0, nullptr, b.data() + 4096 + (size_t)W * H * 8, dw * 4, 0); std::vector<uint16_t> pic[2][5];
 		for (int z = 0; z < 2; ++z)
 		{
@@ -54,6 +54,6 @@ int main(int argc, char **a)
 		}
 	}
 	if (!done || !lit) { printf("FAIL  %s %s: %s\n", a[3], a[4], done ? "the picture is empty" : "no frames"); return 1; }
-	const double share = 100. * odd / (done * (double)W * H * 4 * (photo ? 5 : 1)), mean = total / done / (photo ? 5 : 1); const bool ok = photo ? most == 0 : share < 0.001 && mean < 0.0005; const char *name = strrchr(a[3], '/'); printf("%s  %-6s %-6s strength %g, boost %g, focus x%g, %d frames: ", ok ? "ok  " : "FAIL", name ? name + 1 : a[3], a[4], strength, gain, focus, done);
-	if (most == 0) puts("the same picture"); else printf("%s, most %.1f of 255, mean %.5f, off by more than 2: %.4f %%%s%s\n", ok ? "the same but for the noise of two runs" : "changed", most, mean, share, ok ? "" : ", see old | new | difference in ", ok ? "" : a[5]); return !ok;
+	const double share = 100. * odd / (done * (double)W * H * 4 * (photo ? 5 : 1)), mean = total / done / (photo ? 5 : 1); const bool ok = photo ? most == 0 : share < 0.001 && mean < 0.0005; const char *name = strrchr(a[3], '/'); printf("%s  %-6s %-6s strength %g, highlights %g, focus x%g, %d frames: ", ok ? "ok  " : "FAIL", name ? name + 1 : a[3], a[4], strength, highlights, focus, done);
+	if (most == 0) puts("the same picture"); else printf("%s, most %.2f of 255, mean %.5f, off by more than 2: %.4f %%%s%s\n", ok ? "the same but for the noise of two runs" : "changed", most, mean, share, ok ? "" : ", see old | new | difference in ", ok ? "" : a[5]); return !ok;
 }

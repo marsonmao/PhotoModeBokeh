@@ -3,7 +3,7 @@
 static std::atomic<int> g_slow{ 0 }; static ID3D12PipelineState *g_liveWas, *g_photoWas; static PFN_Compile g_fast;
 static HRESULT WINAPI slow_compile(LPCVOID a, SIZE_T b, LPCSTR c, const D3D_SHADER_MACRO *d, ID3DInclude *e, LPCSTR f, LPCSTR g, UINT h, UINT i, ID3DBlob **j, ID3DBlob **k) { while (g_slow == 1 || (g_slow == 2 && g_slots[0].twin[0] != g_liveWas)) Sleep(5); return g_fast(a, b, c, d, e, f, g, h, i, j, k); }
 static int g_quality = 128; static bool g_open = true;
-static void write_settings(float strength, bool on = true) { FILE *f = _wfopen((g_cetDir + L"settings.json").c_str(), L"wb"); fprintf(f, "{\"strength\":%.3f,\"max_radius\":80,\"quality\":%d,\"highlight_gain\":8,\"highlight_threshold\":0.2,\"photo_mode\":%s,\"enabled\":%s}", strength, g_quality, g_open ? "true" : "false", on ? "true" : "false"); fclose(f); }
+static void write_settings(float strength, bool on = true) { FILE *f = _wfopen((g_cetDir + L"settings.json").c_str(), L"wb"); fprintf(f, "{\"strength\":%.3f,\"max_radius\":80,\"quality\":%d,\"highlights\":2.5,\"photo_mode\":%s,\"enabled\":%s}", strength, g_quality, g_open ? "true" : "false", on ? "true" : "false"); fclose(f); }
 static std::string status() { FILE *f = _wfopen((g_cetDir + L"status.json").c_str(), L"rb"); if (!f) return ""; char b[600]; b[fread(b, 1, 599, f)] = 0; fclose(f); const char *p = strstr(b, "\"state\":\""); return p ? std::string(p + 9, strcspn(p + 9, "\"")) : ""; }
 static double now_ms() { LARGE_INTEGER c, q; QueryPerformanceCounter(&c); QueryPerformanceFrequency(&q); return 1000.0 * c.QuadPart / q.QuadPart; }
 static double ms(ULONGLONG t) { return (double)(GetTickCount64() - t); }

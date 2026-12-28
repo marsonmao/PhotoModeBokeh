@@ -22,8 +22,8 @@ struct R4PluginInfo { R4SemVer sdk; const wchar_t *name; const wchar_t *author; 
 
 static const wchar_t *kName = L"Photo Mode Bokeh";
 #define PB_VERSION_MAJOR 1
-#define PB_VERSION_MINOR 3
-#define PB_VERSION_PATCH 3
+#define PB_VERSION_MINOR 5
+#define PB_VERSION_PATCH 0
 
 static std::wstring g_dir;
 static std::wstring g_cetDir;
@@ -180,7 +180,6 @@ static ID3D12PipelineState *as_pso(REFIID riid, void *p)
 }
 
 static void meter_see(const D3D12_SHADER_BYTECODE &cs, ID3D12PipelineState *pso, ID3D12RootSignature *rs, UINT nodeMask);
-static void bloom_see(const D3D12_SHADER_BYTECODE &ps, ID3D12PipelineState *pso);
 static HRESULT STDMETHODCALLTYPE h_CreateCompute(ID3D12Device *dev, const D3D12_COMPUTE_PIPELINE_STATE_DESC *d, REFIID riid, void **pp)
 {
 	const HRESULT hr = o_CreateCompute(dev, d, riid, pp);
@@ -198,7 +197,6 @@ static HRESULT STDMETHODCALLTYPE h_CreateGraphics(ID3D12Device *dev, const D3D12
 	const HRESULT hr = o_CreateGraphics(dev, d, riid, pp);
 	if (SUCCEEDED(hr) && d && pp && *pp)
 	{
-		bloom_see(d->PS, as_pso(riid, *pp));
 		const int t = match_target(d->PS.pShaderBytecode, d->PS.BytecodeLength);
 		if (t >= 0 && kTargets[t].kind == COMPOSITE) register_graphics(t, dev, as_pso(riid, *pp), *d, "CreateGraphicsPipelineState");
 	}
@@ -210,7 +208,6 @@ static HRESULT STDMETHODCALLTYPE h_LoadGraphics(ID3D12PipelineLibrary *lib, LPCW
 	const HRESULT hr = o_LoadGraphics(lib, name, d, riid, pp);
 	if (SUCCEEDED(hr) && d && pp && *pp)
 	{
-		bloom_see(d->PS, as_pso(riid, *pp));
 		const int t = match_target(d->PS.pShaderBytecode, d->PS.BytecodeLength);
 		if (t >= 0 && kTargets[t].kind == COMPOSITE)
 		{
@@ -344,7 +341,6 @@ static void check_stream(ID3D12Device *dev, const D3D12_PIPELINE_STATE_STREAM_DE
 	}
 	else if (g.PS.BytecodeLength)
 	{
-		bloom_see(g.PS, as_pso(riid, pso));
 		const int t = match_target(g.PS.pShaderBytecode, g.PS.BytecodeLength);
 		if (t >= 0 && kTargets[t].kind == COMPOSITE) register_graphics(t, dev, as_pso(riid, pso), g, via);
 	}
@@ -394,34 +390,31 @@ static HRESULT STDMETHODCALLTYPE h_LoadStream(ID3D12PipelineLibrary1 *lib, LPCWS
 
 #include "Light.h"
 #include "Meter.h"
-#include "Bloom.h"
 #include "History.h"
 #include "Near.h"
 static thread_local int tl_meter = -1;
 static thread_local ID3D12PipelineState *tl_meterPso = nullptr;
-static thread_local bool tl_expo = false, tl_bloom = false;
+static thread_local bool tl_expo = false;
 static thread_local int tl_light = -1;
 static thread_local ID3D12PipelineState *tl_lightPso = nullptr;
 static thread_local ID3D12PipelineState *tl_orig = nullptr, *tl_twin = nullptr;
 
 static void STDMETHODCALLTYPE h_Draw(ID3D12GraphicsCommandList *cl, UINT vc, UINT ic, UINT sv, UINT si)
 {
-	if (tl_meter >= 0 && meter_wanted()) meter_draw(cl, tl_meter, tl_meterPso, vc, ic, sv, si, bloom_wanted());
+	if (tl_meter >= 0 && meter_wanted()) meter_draw(cl, tl_meter, tl_meterPso, vc, ic, sv, si);
 	if (tl_light >= 0)
 	{
 		const Slot &s = g_slots[tl_light]; ID3D12PipelineState *p[4]; bool all = true; for (int i = 0; i < 4; ++i) all &= (p[i] = s.part[i].load(std::memory_order_acquire)) != nullptr;
-		if (all && light_draw(cl, p, tl_lightPso, s.g.RTVFormats[0], o_SetPSO, vc, ic, sv, si)) { bloom_take(cl, tl_lightPso); return; }
+		if (all && light_draw(cl, p, tl_lightPso, s.g.RTVFormats[0], o_SetPSO, vc, ic, sv, si)) return;
 	}
 	o_Draw(cl, vc, ic, sv, si);
-	if (tl_meter >= 0) bloom_take(cl, tl_meterPso);
-	else if (tl_bloom) bloom_put(cl, tl_orig);
 }
 
 static std::atomic<bool> g_gameDraws{ false };
 static void STDMETHODCALLTYPE h_SetPSO(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *pso)
 {
 	if (!g_gameDraws.load(std::memory_order_relaxed) && !g_gameDraws.exchange(true)) logf("the game draws: its shaders are ready, building ours");
-	tl_target = -1; tl_light = -1; tl_meter = -1; tl_orig = pso; tl_twin = nullptr; tl_expo = pso && pso == g_meter.orig.load(std::memory_order_relaxed); tl_bloom = bloom_is(pso);
+	tl_target = -1; tl_light = -1; tl_meter = -1; tl_orig = pso; tl_twin = nullptr; tl_expo = pso && pso == g_meter.orig.load(std::memory_order_relaxed);
 	if (pso)
 		for (int t = 0; t < kNumTargets; ++t)
 			if (g_slots[t].orig.load(std::memory_order_relaxed) == pso) { tl_target = t; break; }
@@ -573,8 +566,7 @@ struct Settings
 	bool enabled = true;
 	float strength = 3.0f;
 	float maxRadius = 64.0f;
-	float highlightGain = 1.0f;
-	float highlightThreshold = 1.0f;
+	float highlights = 1.0f;
 	int blades = 0;
 	float bladeRotation = 0.0f;
 	int quality = 96;
@@ -593,12 +585,11 @@ struct Settings
 	bool movingCamera = true;
 	float gapFill = 0.5f;
 	bool gapCells = true;
-	float gapGain = -1.0f;
 	bool cells = false;
 	float gapEdge = -1.0f;
 	MvSettings mv;
 	bool lensCoc = false;
-	bool meter = true, hair = true; float glow = 0;
+	bool meter = true, hair = true;
 	bool logFrameTime = false;
 };
 
@@ -619,10 +610,10 @@ template <typename T> static T clampv(T v, T lo, T hi) { return v < lo ? lo : v 
 static void set_look(Settings &st)
 {
 	const float deg = 3.14159265f / 180.0f;
-	const float live[LOOK_SIZE] = { st.strength, st.maxRadius, st.highlightGain, st.highlightThreshold, (float)st.blades, st.bladeRotation * deg, st.anamorphic, st.catEye,
+	const float live[LOOK_SIZE] = { st.strength, st.maxRadius, 0, st.highlights, (float)st.blades, st.bladeRotation * deg, st.anamorphic, st.catEye,
 		st.discEdge, st.fringe, 0, st.gapFill, st.focusView ? 1.0f : 0.0f, 0, 0, 1  };
 	memcpy(st.mv.look[0], live, sizeof live); memcpy(st.mv.look[1], live, sizeof live);
-	float *p = st.mv.look[1]; p[LOOK_STRENGTH] *= st.gapFill; p[LOOK_GAIN] = st.mv.boost; p[LOOK_DISC_EDGE] = st.gapEdge; p[LOOK_EDGE] = st.discEdge; p[LOOK_FOCUS_VIEW] = 0;
+	float *p = st.mv.look[1]; p[LOOK_STRENGTH] *= st.gapFill; p[LOOK_DISC_EDGE] = st.gapEdge; p[LOOK_EDGE] = st.discEdge; p[LOOK_FOCUS_VIEW] = 0;
 }
 
 static bool load_settings(const std::wstring &path, Settings &out, std::string &s)
@@ -639,8 +630,7 @@ static bool load_settings(const std::wstring &path, Settings &out, std::string &
 	if (json_num(s, "enabled", v)) st.enabled = v != 0;
 	if (json_num(s, "strength", v)) st.strength = clampv((float)v, 0.25f, 6.0f);
 	if (json_num(s, "max_radius", v)) st.maxRadius = clampv((float)v, 8.0f, 96.0f);
-	if (json_num(s, "highlight_gain", v)) st.highlightGain = clampv((float)v, 0.0f, 16.0f);
-	if (json_num(s, "highlight_threshold", v)) st.highlightThreshold = clampv((float)v, 0.0f, 16.0f);
+	if (json_num(s, "highlights", v)) st.highlights = clampv((float)v, 0.0f, 8.0f);
 	if (json_num(s, "blades", v)) { int b = (int)v; st.blades = (b < 5) ? 0 : clampv(b, 5, 9); }
 	if (json_num(s, "blade_rotation", v)) st.bladeRotation = (float)v;
 	if (json_num(s, "quality", v)) st.quality = clampv((int)v, 16, 128);
@@ -660,11 +650,9 @@ static bool load_settings(const std::wstring &path, Settings &out, std::string &
 	if (json_num(s, "moving_camera", v)) st.movingCamera = v != 0;
 	if (json_num(s, "gap_fill", v)) st.gapFill = clampv((float)v, 0.0f, 1.0f);
 	if (json_num(s, "mv_lag", v)) st.mv.lag = clampv((int)v, 0, 8);
-	if (json_num(s, "gap_gain", v)) st.gapGain = clampv((float)v, -1.0f, 16.0f);
 	if (json_num(s, "gap_cells", v)) st.gapCells = v != 0;
 	if (json_num(s, "gap_edge", v)) st.gapEdge = clampv((float)v, -1.0f, 1.0f);
 	if (json_num(s, "meter", v)) st.meter = v != 0;
-	if (json_num(s, "glow", v)) st.glow = clampv((float)v, 0.0f, 1.0f);
 	if (json_num(s, "hair", v)) st.hair = v != 0;
 	if (json_num(s, "mv_light", v)) st.mv.light = v != 0;
 	if (json_num(s, "mv_light_gpu", v)) st.mv.hdr = v != 0;
@@ -678,7 +666,7 @@ static bool load_settings(const std::wstring &path, Settings &out, std::string &
 		st.mv.bodyNum = n / kEach; memcpy(st.mv.bodies, e, sizeof(Body) * st.mv.bodyNum);
 	}
 	st.mv.sharpDepth = st.sharpDepth;
-	st.mv.on = st.movingCamera; st.mv.strength = st.strength; st.mv.maxRadius = st.maxRadius; st.mv.gain = st.highlightGain; st.mv.boost = st.gapGain >= 0 ? st.gapGain : st.highlightGain; st.mv.boostFrom = st.highlightThreshold;
+	st.mv.on = st.movingCamera; st.mv.strength = st.strength; st.mv.maxRadius = st.maxRadius; st.mv.highlights = st.highlights;
 	st.mv.blades = st.blades; st.mv.bladeRot = st.bladeRotation; st.mv.anamorphic = st.anamorphic; st.mv.discEdge = st.discEdge; st.mv.fringe = st.fringe; st.mv.catEye = st.catEye; st.mv.gap = st.gapCells ? st.gapFill : 0;
 	set_look(st);
 	out = st;
@@ -716,7 +704,7 @@ static ID3DBlob *compile_variant(const std::string &src, const Settings &st, int
 	const std::string pa = num(part), f = num(field), sc = num(kind == GATHER || kind == FILL ? st.quality : 128), fi = num(st.smooth && st.debugView != 3), ef = num(st.edgeFix >= 0 ? st.edgeFix : st.cleanEdges), ps = num(st.prepSplit >= 0 ? st.prepSplit : st.cleanEdges), dv = num(st.debugView);
 	const D3D_SHADER_MACRO macros[] = {
 		{ "HISTORY", past ? "1" : "0" },
-		{ "PART", pa.c_str() }, { "LIGHT", light_on(st) ? "1" : "0" }, { "POINTS", lens_points(st.mv) == kLens ? "22" : "25" }, { "CELLS", st.cells ? "1" : "0" }, { "LENS_COC", st.lensCoc ? "1" : "0" },
+		{ "PART", pa.c_str() }, { "POINTS", lens_points(st.mv) == kLens ? "22" : "25" }, { "CELLS", st.cells ? "1" : "0" }, { "LENS_COC", st.lensCoc ? "1" : "0" },
 		{ "FIELD", f.c_str() }, { "SAMPLE_COUNT", sc.c_str() }, { "FILL", fi.c_str() }, { "EDGE_FIX", ef.c_str() }, { "PREP_SPLIT", ps.c_str() }, { "DEBUG_VIEW", dv.c_str() }, { nullptr, nullptr } };
 	std::string key = std::string(kind == GATHER ? "g" : kind == FILL ? "f" : kind == PREP ? "p" : vertex ? "v" : "c"); for (const auto *m = macros; m->Name; ++m) { key += m->Definition; key += ' '; }
 	{ std::lock_guard<std::mutex> lk(g_codeMx); auto it = g_code.find(key); if (it != g_code.end()) { it->second->AddRef(); return it->second; } }
@@ -870,7 +858,7 @@ static void worker()
 			unread = 0; lastSettings = fa.ftLastWriteTime;
 			g_enabled = cur.enabled;
 			g_gate = cur.photoMode != 0;
-			g_logFrameTime = cur.logFrameTime; g_meter.on = cur.meter; g_bloom.keep = cur.glow;
+			g_logFrameTime = cur.logFrameTime; g_meter.on = cur.meter;
 			changed = text != lastText; lastText = text;
 		}
 		if (GetFileAttributesExW(shaderPath.c_str(), GetFileExInfoStandard, &fa) && CompareFileTime(&fa.ftLastWriteTime, &lastShader) != 0)
@@ -913,8 +901,8 @@ static void worker()
 		write_status(failed ? "error" : state_text(cur), g_blocked ? g_blocked.load() : buildErr);
 
 		const auto now = std::chrono::steady_clock::now();
-		light_idle(); bloom_idle();
-		if (dev && g_compile && g_complete) { meter_build(dev, g_compile); bloom_build(dev, g_compile); }
+		light_idle(); free_retired();
+		if (dev && g_compile && g_complete) meter_build(dev, g_compile);
 		if (dev && g_compile && g_complete && haveBuilt && !failed && (g_photoSet || !g_mvReady || !cur.movingCamera))
 			past_build(dev, cur.hair && g_mvReady && g_gate && hair_memory(built), shader_key(built) + std::to_string(pastGen),
 				[&](int field, Kind kind, std::string &e) { return compile_variant(src, built, field, kind, e, false, 0, true); }, [&](IUnknown *o) { if (o) g_retired.push_back({ o, now }); });

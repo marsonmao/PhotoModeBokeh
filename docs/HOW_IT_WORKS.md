@@ -17,6 +17,9 @@ while a photo is taken. The plugin reports its state in `status.json` for the pa
 **Lens.** Focus distance and aperture are read from the constants the game passes to its blur, and replaced by one lens
 formula, the same in the live view and in photos (`set_lens` in `src/DofConstants.h`).
 
+**Highlights.** Before the blur, everything brighter than white is made brighter or dimmer by one rule for all pixels (`Raise` in the
+shader). The blur itself only averages, as a lens does. At 1 the rule changes nothing ([why](decisions/20261227-highlights.md)).
+
 **Autofocus.** The game's autofocus uses the straight-line distance to the head bone, but blur goes by depth, so it lands behind V,
 more so away from the middle of the picture. The panel writes where the characters' eyes, head and body are, and the plugin takes
 the depth of what the picture shows: the nearest eye, else the head, else the body (`photo_focus` in `src/MultiView.h`). Without
@@ -31,26 +34,22 @@ show the finished average, and only those go into the photo.
 dark areas, so the average goes up and the picture gets darker. The plugin draws the picture without blur into a small copy
 first, and the game's exposure pass measures that one (`src/Meter.h`).
 
-**Glow.** The game adds a glow around lights after the blur. It takes the whole picture, so the brighter light discs would
-lay a haze over hair and faces. The plugin compares the blurred picture with the sharp one and gives the glow only as much light as the lamps
-had before the blur. The picture itself stays as it is (`src/Bloom.h`). "Dreamy glow" lets a part of the haze through; at 1 the
-plugin leaves the glow alone.
-
 **Averaging.** The frames are added up as real light on the graphics card, inside the blur's last pass and before the game limits the
 picture to white (`src/Light.h`). In 4K this needs about 500 MB of graphics memory while a photo is taken. If it cannot run, the
 finished pictures are averaged instead. The rules, and what the tests in `tests/` hold them to (brightness on a scale of 0 to 255):
 
 | Rule | Limit | Now |
 |---|---|---|
-| Large lights look like in the live view | 5 off (rms) | 1.2 |
-| Light discs: centre / rim like in the live view | 4 / 8 off | 1.8 / 5.1 |
+| Large lights look like in the live view | 5 off (rms) | 1.7 |
+| Light discs: centre / rim like in the live view | 4 / 8 off | 2.0 / 6.5 |
 | Disc shape: round, blades, oval, cat-eye | 20 % error | 8.7 to 14.9 % |
 | A light that gets brighter during the photo gives no ring | centre 0.9 to 1.1 of the rim | 1.05 |
-| Edge of a blurred object in front of a light | 0.25 px off a straight line | 0.08 px |
-| Light on a blurred object in front | 94 to 106 % of the live view | 98 % |
+| Edge of a blurred object in front of a light | 0.25 px off a straight line | 0.06 px |
+| Share of the background a blurred person in front covers, against a calculated lens | 3 % off live, 2 % photo | 2.4 %, 1.1 % |
+| Light of a lamp, behind or on a blurred person, against a calculated lens | 0.85 to 1.15 | 1.00 to 1.03 |
+| Bright spots on glinting hair in photos, against a calculated lens | 1 % of the picture more | none more |
+| Light on a blurred object in front | 94 to 106 % of the live view | 98 to 102 % |
 | Light much nearer than the focus: full round disc | 250 everywhere in it | 255 |
-| Glow over a person in front of lights, against the game's own | 0.8 to 1.1 times | 0.99 to 1.02 (without the correction 6 to 12) |
-| Glow around the lamps, against the game's own | 0.8 to 1.2 times | 0.98 to 1.01 |
 | Exposure with strong blur against no blur | 0.03 stops | 0.004 |
 | A ray-tracing spark in one frame, far out of focus | 60 on a base of 48 | 52 |
 | The same on something sharp or nearly sharp | 80 (120 nearly sharp) on a base of 48 | 79 |

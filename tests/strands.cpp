@@ -54,17 +54,17 @@ static double srgb(double v) { return 255 * lin_to_srgb(v < 0 ? 0 : v > 1 ? 1 : 
 int main(int argc, char **a)
 {
 	const std::string s = Gpu::source(a[1]);
-	int ds = 3, tile = 1, frames = 9, warm = 0, still = 0, move = -1, all = 0, lights = -1; float swing = 0, calm = 1e9f, haze[2] = { 1e9f, 1e9f }; bool vanilla = false; double top[5] = { 1e9, 1e9, 1e9, 1e9, 1e9 }; float strength = 4, radius = RL, gain = 8; const char *out_name = nullptr; std::vector<std::pair<std::string, std::string>> extra;
+	int ds = 3, tile = 1, frames = 9, warm = 0, still = 0, move = -1, all = 0, lights = -1; float swing = 0, calm = 1e9f, haze[2] = { 1e9f, 1e9f }; bool vanilla = false; double top[5] = { 1e9, 1e9, 1e9, 1e9, 1e9 }; float strength = 4, radius = RL, highlights = 8; const char *out_name = nullptr; std::vector<std::pair<std::string, std::string>> extra;
 	for (int i = 2; i < argc; ++i)
 	{
-		if (sscanf(a[i], "@ds=%d", &ds) + sscanf(a[i], "@tile=%d", &tile) + sscanf(a[i], "@hard=%d", &g_hard) + sscanf(a[i], "@tint=%f", &g_tint) + sscanf(a[i], "@wall=%f", &g_wall) + sscanf(a[i], "@frames=%d", &frames) + sscanf(a[i], "@warm=%d", &warm) + sscanf(a[i], "@still=%d", &still) + sscanf(a[i], "@move=%d", &move) + sscanf(a[i], "@all=%d", &all) + sscanf(a[i], "@swing=%f", &swing) + sscanf(a[i], "@lights=%d", &lights) + sscanf(a[i], "@calm=%f", &calm) + sscanf(a[i], "@haze=%f,%f", haze, haze + 1) + sscanf(a[i], "@own=%f,%f", g_own, g_own + 1) + sscanf(a[i], "@radius=%f", &radius) + sscanf(a[i], "@lamp=%f", &g_lamp) + sscanf(a[i], "@strength=%f", &strength) + sscanf(a[i], "@gain=%f", &gain) > 0) continue;
+		if (sscanf(a[i], "@ds=%d", &ds) + sscanf(a[i], "@tile=%d", &tile) + sscanf(a[i], "@hard=%d", &g_hard) + sscanf(a[i], "@tint=%f", &g_tint) + sscanf(a[i], "@wall=%f", &g_wall) + sscanf(a[i], "@frames=%d", &frames) + sscanf(a[i], "@warm=%d", &warm) + sscanf(a[i], "@still=%d", &still) + sscanf(a[i], "@move=%d", &move) + sscanf(a[i], "@all=%d", &all) + sscanf(a[i], "@swing=%f", &swing) + sscanf(a[i], "@lights=%d", &lights) + sscanf(a[i], "@calm=%f", &calm) + sscanf(a[i], "@haze=%f,%f", haze, haze + 1) + sscanf(a[i], "@own=%f,%f", g_own, g_own + 1) + sscanf(a[i], "@radius=%f", &radius) + sscanf(a[i], "@lamp=%f", &g_lamp) + sscanf(a[i], "@strength=%f", &strength) + sscanf(a[i], "@highlights=%f", &highlights) > 0) continue;
 		if (!strcmp(a[i], "@vanilla")) vanilla = true; else if (!strcmp(a[i], "@same")) g_same = true; else if (!strcmp(a[i], "@posts")) g_posts = true; else if (!strcmp(a[i], "@light")) { g_blond = true; kHair[0] = 0.36f; kHair[1] = 0.31f; kHair[2] = 0.24f; } else if (!strcmp(a[i], "@body")) g_scene = 1; else if (!strcmp(a[i], "@ramp")) g_scene = 2; else if (!strcmp(a[i], "@fringe")) g_scene = 3; else if (!strcmp(a[i], "@head")) g_scene = 4; else if (!strcmp(a[i], "@sign")) g_scene = 4, g_sign = true; else if (sscanf(a[i], "@barrel=%d", &g_barrel) == 1) g_scene = 4, g_sign = true; else if (sscanf(a[i], "@max=%lf,%lf,%lf,%lf,%lf", top, top + 1, top + 2, top + 3, top + 4) > 0) {} else if (!strncmp(a[i], "@out=", 5)) out_name = a[i] + 5; else { std::string q = a[i]; const size_t e = q.find('='); if (e != std::string::npos && a[i][0] != '@') extra.push_back({ q.substr(0, e), q.substr(e + 1) }); }
 	}
 	for (int i = 2; i < argc; ++i) if (!strncmp(a[i], "@own=", 5)) { g_deep = true; if (!strchr(a[i], ',')) g_own[1] = g_own[0]; } g_disc = radius;
 	Gpu gpu; if (!gpu.open(true)) return 2; ID3D11DeviceContext *x = gpu.x;
 	const float maxR = 80;
 	auto shader = [&](const char *entry, int field) {
-		std::vector<std::pair<std::string, std::string>> v = { { "FIELD", field ? "1" : "0" }, { "RADIUS_SCALE", std::to_string(strength) }, { "MAX_RADIUS", std::to_string(maxR) }, { "HL_GAIN", std::to_string(gain) }, { "FILL", "1" }, { "EDGE_FIX", vanilla ? "0" : "1" }, { "PREP_SPLIT", vanilla ? "0" : "1" }, { "TILE", std::to_string(tile) } };
+		std::vector<std::pair<std::string, std::string>> v = { { "FIELD", field ? "1" : "0" }, { "RADIUS_SCALE", std::to_string(strength) }, { "MAX_RADIUS", std::to_string(maxR) }, { "HIGHLIGHTS", std::to_string(highlights) }, { "FILL", "1" }, { "EDGE_FIX", vanilla ? "0" : "1" }, { "PREP_SPLIT", vanilla ? "0" : "1" }, { "TILE", std::to_string(tile) } };
 		for (auto &p : extra) v.push_back(p);
 		return gpu.shader(s, entry, v); };
 	std::vector<float> g(157 * 4); g[100] = 1; g[104] = 1; gpu.constants(12, g.data(), 157 * 16);
@@ -99,7 +99,7 @@ int main(int argc, char **a)
 	};
 	auto run = [&](const T &dep, const T &c, float *to) {
 		float k[32] = { 1.f / hw, 1.f / hh, 0, 0, 0, FOCUS, coc, 0, coc, 8.64f, ZONE, -1, 1, 1, 1, 1 };
-		const float look[16] = { strength, maxR, gain, 0.2f, 0, 0, 0, 0, 0, 0, 0, 0.5f, 0, keep, (float)(W * H), 1 }; memcpy(k + 16, look, 64); gpu.constants(6, k, 128);
+		const float look[16] = { strength, maxR, 0, highlights, 0, 0, 0, 0, 0, 0, 0, 0.5f, 0, keep, (float)(W * H), 1 }; memcpy(k + 16, look, 64); gpu.constants(6, k, 128);
 		pass(cp, { dep, c }, { pn, pf, pc }, hw, hh); pass(ct, { pc, pc }, { T{}, T{}, tc }, hw / tile, hh / tile); pass(gf, { pf, tc }, { g0, g1 }, hw, hh); pass(ff, { g0, g1, tc }, { fl }, hw, hh); pass(gn, { pn, tc }, { g0, g1 }, hw, hh); pass(fn, { g0, g1, tc }, { nl }, hw, hh);
 		pass(cc, { nl, fl, c, dep }, { out }, W, H); gpu.read(out, raw);
 		for (int q = 0; q < W * H; ++q) for (int j = 0; j < 3; ++j) to[q * 3 + j] = raw[q * 4 + j]; };
@@ -149,7 +149,7 @@ int main(int argc, char **a)
 	printf("flicker %.2f, jumping %.2f %%, haze %.1f %.1f\n", fc ? fl2 / fc : 0, 100. * jump / fmax(fc, 1), haze_mid, haze_mean);
 	if (g_hard >= 0) { const bool fine = hard <= g_hard; printf("%s  no contour inside the head, limit %d\n", fine ? "ok  " : "FAIL", g_hard); return !fine; }
 	const double got[5] = { sqrt(r[0].e / fmax(r[0].k, 1)), sqrt(r[1].e / fmax(r[1].k, 1)), sqrt(r[2].e / fmax(r[2].k, 1)), 100 * r[0].lost / fmax(r[0].thick, 1), 100 * r[0].pale / fmax(r[0].open, 1) };
-	bool ok = !fc || fl2 / fc <= calm; if (!ok) printf("FAIL  flicker above %.1f\n", calm); if (haze_mid > haze[0] || haze_mean > haze[1]) { ok = false; printf("FAIL  haze above %.1f %.1f\n", haze[0], haze[1]); } for (int i = 0; i < 5; ++i) ok = ok && got[i] <= top[i]; if (top[0] < 1e8) printf("%s  limits: light %.0f, lamp %.0f, dark %.0f, strands lost %.0f %%, light dark %.0f %%\n", ok ? "ok  " : "FAIL", top[0], top[1], top[2], top[3], top[4]);
+	bool ok = !fc || fl2 / fc <= calm; if (!ok) printf("FAIL  flicker above %.1f\n", calm); if (haze_mid > haze[0] || haze_mean > haze[1]) { ok = false; printf("FAIL  haze above %.1f %.1f\n", haze[0], haze[1]); } for (int i = 0; i < 5; ++i) ok = ok && got[i] <= top[i]; if (top[0] < 1e8) printf("%s  limits: light %g, lamp %g, dark %g, strands lost %g %%, light dark %g %%\n", ok ? "ok  " : "FAIL", top[0], top[1], top[2], top[3], top[4]);
 	if (out_name) { FILE *o = fopen(out_name, "wb"); fwrite(img.data(), 1, img.size(), o); fclose(o); }
 	return !ok;
 }

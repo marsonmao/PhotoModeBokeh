@@ -1,6 +1,6 @@
 #include "../src/PhotoBokeh.cpp"
 #include <d3d11.h>
-struct Case { const char *name; int field, blades; float cat, ana, edge, fringe, gain; };
+struct Case { const char *name; int field, blades; float cat, ana, edge, fringe; };
 int main(int argc, char **a)
 {
 	FILE *f = fopen(a[1], "rb"); std::string s; char b[8192]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0) s.append(b, n); fclose(f);
@@ -17,12 +17,12 @@ int main(int argc, char **a)
 	ID3D11Texture2D *g0 = tex(F4, nullptr, 0, RW, false), *g1 = tex(F4, nullptr, 0, RW, false), *o0 = tex(F4, nullptr, 0, RW, false), *rd = tex(F4, nullptr, 0, 0, true);
 	ID3D11UnorderedAccessView *ug[2] = { uav(g0), uav(g1) }, *uo = uav(o0), *none[2] = {}; ID3D11ShaderResourceView *sg[2] = { srv(g0), srv(g1) }, *nos[3] = {};
 	int bad = 0;
-	for (const Case &c : { Case{ "round", 1, 0, 0, 0, 0, 0, 0 }, { "boost 8", 1, 0, 0, 0, 0, 0, 8 }, { "cat-eye 1", 1, 0, 1, 0, 0, 0, 0 }, { "6 blades", 1, 6, 0, 0, 0, 0, 0 }, { "anamorphic", 1, 0, 0, 1, 0, 0, 0 }, { "bright rim", 1, 0, 0, 0, 1, 0, 0 }, { "soft rim", 1, 0, 0, 0, -1, 0, 0 }, { "fringe", 1, 0, 0, 0, 0, 1, 0 }, { "near, cat-eye 1", 0, 0, 1, 0, 0, 0, 0 } })
+	for (const Case &c : { Case{ "round", 1, 0, 0, 0, 0, 0 }, { "cat-eye 1", 1, 0, 1, 0, 0, 0 }, { "6 blades", 1, 6, 0, 0, 0, 0 }, { "anamorphic", 1, 0, 0, 1, 0, 0 }, { "bright rim", 1, 0, 0, 0, 1, 0 }, { "soft rim", 1, 0, 0, 0, -1, 0 }, { "fringe", 1, 0, 0, 0, 0, 1 }, { "near, cat-eye 1", 0, 0, 1, 0, 0, 0 } })
 	{
 		MvSettings m; m.gap = gap; m.hdr = argc > 3; m.blades = c.blades; m.bladeRot = 10; m.catEye = c.cat; m.anamorphic = c.ana; m.discEdge = c.edge; m.fringe = c.fringe;
 		auto shader = [&](bool photo, const char *entry) {
-			char v[12][32]; const float vals[] = { photo ? R * gap : R, 96, c.gain, 0.2f, (float)c.blades, 10 * 3.14159265f / 180, c.cat, c.ana, photo ? -1.f : c.edge, c.fringe, gap, c.edge }; for (int i = 0; i < 12; ++i) snprintf(v[i], 32, i == 4 ? "%.0f" : "(%.5f)", vals[i]);
-			const D3D_SHADER_MACRO mc[] = { { "FIELD", c.field ? "1" : "0" }, { "SAMPLE_COUNT", "128" }, { "POINTS", argc > 3 ? "22" : "25" }, { "RADIUS_SCALE", v[0] }, { "MAX_RADIUS", v[1] }, { "HL_GAIN", v[2] }, { "HL_THRESHOLD", v[3] }, { "BLADES", v[4] }, { "BLADE_ROT", v[5] }, { "CAT_EYE", v[6] }, { "ANAMORPHIC", v[7] }, { "DISC_EDGE", v[8] }, { "FRINGE", v[9] }, { "GAP", v[10] }, { "LOOK_EDGE", v[11] }, { "CELLS", photo ? "1" : "0" }, { "LENS_COC", photo ? "1" : "0" }, { nullptr, nullptr } };
+			char v[10][32]; const float vals[] = { photo ? R * gap : R, 96, (float)c.blades, 10 * 3.14159265f / 180, c.cat, c.ana, photo ? -1.f : c.edge, c.fringe, gap, c.edge }; for (int i = 0; i < 10; ++i) snprintf(v[i], 32, i == 2 ? "%.0f" : "(%.5f)", vals[i]);
+			const D3D_SHADER_MACRO mc[] = { { "FIELD", c.field ? "1" : "0" }, { "SAMPLE_COUNT", "128" }, { "POINTS", argc > 3 ? "22" : "25" }, { "RADIUS_SCALE", v[0] }, { "MAX_RADIUS", v[1] }, { "BLADES", v[2] }, { "BLADE_ROT", v[3] }, { "CAT_EYE", v[4] }, { "ANAMORPHIC", v[5] }, { "DISC_EDGE", v[6] }, { "FRINGE", v[7] }, { "GAP", v[8] }, { "LOOK_EDGE", v[9] }, { "CELLS", photo ? "1" : "0" }, { "LENS_COC", photo ? "1" : "0" }, { nullptr, nullptr } };
 			ID3DBlob *code = nullptr, *e = nullptr; ID3D11ComputeShader *r = nullptr; if (FAILED(comp(s.data(), s.size(), "t", mc, nullptr, entry, "cs_5_0", 1 << 15, 0, &code, &e))) { puts((char *)e->GetBufferPointer()); exit(1); }
 			d->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &r); code->Release(); return r; };
 		auto run = [&](ID3D11ComputeShader *g, ID3D11ComputeShader *fl, float lx, float ly, int frame, std::vector<float> &out) {
@@ -52,7 +52,7 @@ int main(int argc, char **a)
 		for (size_t j = 1; j < sum.size(); j += 4) { const double u = (live[j] - .05) / sl, v = (sum[j] - .05) / sp; err += (u - v) * (u - v); nrm += u * u; }
 		double tint = 0; if (c.fringe > 0) { double dl = 0, dp = 0; for (size_t j = 0; j < sum.size(); j += 4) if (hypot((int)(j / 4 % (2 * B)) - B, (int)(j / 4 / (2 * B)) - B) < R * 0.9) { dl += fabs(live[j] - live[j + 2]); dp += fabs(sum[j] - sum[j + 2]); } tint = dp / dl; }
 		const double e = sqrt(err / nrm); const bool ok = e < 0.2; bad += !ok; printf("%s  %-16s shape error %.1f %%, light %.2f of the live view", ok ? "ok  " : "FAIL", c.name, e * 100, sp / sl); if (tint > 0) printf(", tint %.2f", tint); puts(""); fflush(stdout);
-		if (a[2]) { char q[300]; snprintf(q, sizeof q, "%s_%d_%d_%.0f_%.0f_%.0f_%.0f.f32", a[2], c.field, c.blades, c.cat, c.ana, c.edge, c.fringe + c.gain); f = fopen(q, "wb"); fwrite(live.data(), 4, live.size(), f); fwrite(sum.data(), 4, sum.size(), f); fclose(f); }
+		if (a[2]) { char q[300]; snprintf(q, sizeof q, "%s_%d_%d_%.0f_%.0f_%.0f_%.0f.f32", a[2], c.field, c.blades, c.cat, c.ana, c.edge, c.fringe); f = fopen(q, "wb"); fwrite(live.data(), 4, live.size(), f); fwrite(sum.data(), 4, sum.size(), f); fclose(f); }
 	}
 	puts(bad ? "FAILED" : "ALL PASS"); return bad;
 }

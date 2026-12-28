@@ -13,7 +13,6 @@ exact files of a release. `unchecked`: never looked at in the game. `tests/relea
 | aperture-text | Texts say 1 to 100; the slider is 1.2 to 16 without other mods | lua | texts | fixed |
 | wrapped-device | Crash on start with ReShade | wrapped | with-reshade | fixed |
 | foreign-constants | 1 photo in 20 far too weak: another pass's constants taken for the blur's | run: constants of another pass | many-photos | fixed |
-| photo-glow | Haze of light over hair and face that vanilla lacks | bloom: glow over the person as in the game | glow | fixed |
 | long-session | After long in Photo Mode photos lose the light average or the whole mod, live hair flickers | run: minutes in Photo Mode | many-photos | fixed |
 | black-photo | A photo more than 10 s after the last one could be black (never seen in the game) | light: the new memory was at the old address | many-photos | fixed |
 | near-pattern | An object far in front of the focus breaks into patterned discs in the photo, the background shows through | foreground: photo, light on an object far over the blur limit | near-photo | fixed |
@@ -32,9 +31,12 @@ exact files of a release. `unchecked`: never looked at in the game. `tests/relea
 | live-sparkle | Live with path tracing: a one-frame spark flashes as a light disc (1 in 24 frames) | | | open |
 | rim-glint | Tiny glint (about 30 px at 4K) where a rim light meets the edge of a slightly blurred object | | | open |
 | scan-lines | Photo on an RTX 5070 Ti with 1.3.2: a row of coloured noise every 64 rows, already in the picture before the blur. Not seen on AMD, cause unknown | | | open |
-| gold-sparkle | Photo only: golden sparkles on light, blurred hair tips at Highlight boost 8. Also in 1.3.1. Left as it is: hardly visible at the default look, and a stricter spark limit darkens real small lamps | | | open |
-| lamp-discs | Photo only: small lamps on a blurred person become bright white discs; gone with Highlight boost 0. Also in 1.3.1 | | | open |
+| gold-sparkle | Photo only: golden sparkles on light, blurred hair tips at Highlight boost 8. Also in 1.3.1 | highlights: glints on hair | bright-lamps | fixed |
+| lamp-discs | Photo only: small lamps on a blurred person become bright white discs; gone with Highlight boost 0. Also in 1.3.1 | highlights: a small lamp on a blurred person | bright-lamps | fixed |
+| lamp-specks | Photo: faint dots inside the blur where a strongly blurred person wears tiny, very bright lamps. Hidden by the large discs of Highlight boost 8 before | highlights: tiny lamps on a strongly blurred person | bright-lamps | fixed |
 | cyan-patch | A blurred person in front of a wall and a bright sign further away: a patch in the colour of the sign on the shoulder, live and in the photo (1.3.1: only live) | strands: sign above a wall; foreground: blurred object in front of a wall | near-head | fixed |
+| near-share | Photo with something at a slightly different distance beside a strongly blurred person in front: up to 15 % of the background shows through solid parts, with faint steps | | | open |
+| near-order | Ground, a wall or a fence that is a little blurred itself shines through a strongly blurred person in front of it: a dark hole between arm and body, a visible outline. Live worse than the photo | person: in front of slightly blurred ground | near-photo | fixed |
 | sign-over-face | A bright sign right behind the head of a strongly blurred person shines over the face, much more in the photo than live. Seen in one view, upscaler off. Also in 1.3.1 | | | open |
 | rail-edge | Photo at Big discs and Night lights: a slightly blurred railing in front of a bright sign has a hard, jagged edge. Fine at Highlight boost 0; live and 1.3.1 not checked | | | open |
 | people | Other characters and male V: autofocus only tested offline | | | unchecked |
@@ -54,7 +56,7 @@ Closed without a cause: soft grey smears in the bangs of one photo (grey-smear),
 - **plugin-off:** the mod used once, then a start without the DLL: after about 20 s the panel says "Plugin not running".
 - **many-photos:** 80 photos in one visit of at least 25 minutes, two characters known, aperture 4: all as strong as the live view. Not in the log:
   "not known", "older than the photo", "still not ready", "game 1.000 m" by itself.
-- **upscaler-off:** upscaler off, glow 1, a dark part of the view for 90 s: no green flash.
+- **upscaler-off:** upscaler off, a dark part of the view for 90 s: no green flash.
 - **quality-photo:** a quality not used since the start, then a photo at once. Log: "photo starts, on", waited less than 3 s.
 - **first-quality:** a shader file new to the driver (one constant changed a little), an unused quality, then a photo at once. Log: "the set before is
   used" and "photo starts, on". The photo looks like the live view, the next one has the new quality.
@@ -73,8 +75,8 @@ Closed without a cause: soft grey smears in the bangs of one photo (grey-smear),
   release.
 - **live-motion:** the same view while V changes the pose, while the camera moves, and one second after: no traces of old hair, no square
   outlines at the tips.
-- **glow:** V in front of neon signs, Portrait and Default, live and photo: face as in vanilla, no visible haze on the hair, lamps keep a halo. Log:
-  "glow: running". "Dreamy glow" at 0.5 and 1: the haze comes back, live and photo alike.
+- **bright-lamps:** Big discs and Night lights, V with light hair blurred in front of and behind the focus, small lamps on and behind her: lamps as bright in
+  the photo as live, no white discs or fine dots on V, no golden sparkles.
 - **near-head:** live, V close and strongly blurred, neon signs behind, upscaler on and off: head smooth from rim to middle, no darker shape with an
   edge. With a dark thing between V and the focus (a barrel) and a sign above it: no patch of the sign on either,
   also in a photo at 4 / 8.
