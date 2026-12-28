@@ -31,7 +31,7 @@ static void barrier(ID3D12GraphicsCommandList *, UINT n, const D3D12_RESOURCE_BA
 {
 	for (const auto &b : std::span(list, n))
 	{
-		if (b.Type == D3D12_RESOURCE_BARRIER_TYPE_UAV) { for (auto &[p, r] : g_known) r.dirty = false; continue; }
+		if (b.Type == D3D12_RESOURCE_BARRIER_TYPE_UAV) { for (auto &[p, r] : g_known) if (!b.UAV.pResource || b.UAV.pResource == p) r.dirty = false; continue; }
 		const auto &t = b.Transition; Resource *r = known(t.pResource, "barrier"); if (!r) continue;
 		if (t.StateBefore == t.StateAfter) wrong("barrier: %s changes nothing", r->name.c_str());
 		r->dirty = false;
