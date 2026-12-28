@@ -158,14 +158,19 @@ static Settings parse_settings(const std::string &json)
 	return s;
 }
 
-static bool read_settings_file(const std::wstring &path, std::string &json)
+static bool read_text_file(const std::wstring &path, std::string &text)
 {
 	FILE *file = _wfopen(path.c_str(), L"rb");
 	if (!file) return false;
-	json.clear();
-	char part[4096];
-	while (const size_t n = fread(part, 1, sizeof part, file)) json.append(part, n);
+	text.clear();
+	char part[8192];
+	while (const size_t n = fread(part, 1, sizeof part, file)) text.append(part, n);
 	fclose(file);
+	return true;
+}
+static bool read_settings_file(const std::wstring &path, std::string &json)
+{
+	if (!read_text_file(path, json)) return false;
 	const size_t last = json.find_last_not_of(" \t\r\n");
 	return last != std::string::npos && json[last] == '}';
 }

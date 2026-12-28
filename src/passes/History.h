@@ -176,8 +176,7 @@ static bool past_fill(
 	return true;
 }
 
-template <class C, class R>
-static void past_build(ID3D12Device *dev, bool want, const std::string &key, C compile, R retire)
+template <class C> static void past_build(ID3D12Device *dev, bool want, const std::string &key, C compile)
 {
 	Past &p = g_past;
 	p.on = want && !p.broken;
@@ -199,7 +198,7 @@ static void past_build(ID3D12Device *dev, bool want, const std::string &key, C c
 	{
 		ID3D12Resource *b = light_buffer(dev, need, false);
 		if (!b) return fail("no memory");
-		if (ID3D12Resource *old = p.buf.exchange(nullptr)) retire(old);
+		retire(p.buf.exchange(nullptr));
 		p.size = need;
 		p.buf.store(b, std::memory_order_release);
 	}
@@ -245,7 +244,7 @@ static void past_build(ID3D12Device *dev, bool want, const std::string &key, C c
 		cs->Release();
 		if (FAILED(hr)) return fail("pipeline");
 		w.orig = nullptr;
-		if (ID3D12PipelineState *old = w.twin.exchange(nullptr)) retire(old);
+		retire(w.twin.exchange(nullptr));
 		w.ours = sig;
 		w.extra = extra;
 		w.game = game[i];

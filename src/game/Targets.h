@@ -51,4 +51,5 @@ static bool active()
 	return g_mvReady.load(std::memory_order_relaxed) && g_enabled.load(std::memory_order_relaxed) &&
 		g_gate.load(std::memory_order_relaxed) && g_complete.load(std::memory_order_acquire);
 }
+static int g_shaders = 0;
 static std::atomic<uint32_t> g_rebuildGen{ 1 };

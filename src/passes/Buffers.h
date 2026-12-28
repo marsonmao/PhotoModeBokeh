@@ -19,23 +19,27 @@ static ID3D12Resource *light_buffer(ID3D12Device *dev, UINT64 size, bool upload)
 		(void **)&r);
 	return r;
 }
-static std::mutex g_oldMx;
-static std::vector<std::pair<ID3D12Resource *, ULONGLONG>> g_old;
-static void retire(ID3D12Resource *&r)
+
+struct Retired
 {
-	if (r)
-	{
-		std::lock_guard<std::mutex> lk(g_oldMx);
-		g_old.push_back({ r, GetTickCount64() });
-		r = nullptr;
-	}
+	IUnknown *object;
+	ULONGLONG due;
+};
+static std::mutex g_retiredMx;
+static std::vector<Retired> g_retired;
+static void retire(IUnknown *object, ULONGLONG keep = 5000)
+{
+	if (!object) return;
+	std::lock_guard<std::mutex> lk(g_retiredMx);
+	g_retired.push_back({ object, GetTickCount64() + keep });
 }
 static void free_retired()
 {
-	std::lock_guard<std::mutex> lk(g_oldMx);
-	while (!g_old.empty() && GetTickCount64() - g_old.front().second > 2000)
-	{
-		g_old.front().first->Release();
-		g_old.erase(g_old.begin());
-	}
+	std::lock_guard<std::mutex> lk(g_retiredMx);
+	const ULONGLONG now = GetTickCount64();
+	std::erase_if(g_retired, [&](const Retired &r) {
+		if (now < r.due) return false;
+		r.object->Release();
+		return true;
+	});
 }

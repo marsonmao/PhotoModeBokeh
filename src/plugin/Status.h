@@ -4,13 +4,6 @@
 #include "../game/Wrapped.h"
 #include "../photo/Photo.h"
 
-struct Retired
-{
-	IUnknown *pso;
-	std::chrono::steady_clock::time_point at;
-};
-static std::deque<Retired> g_retired;
-
 static void write_status(const std::string &state, const std::string &err = "")
 {
 	if (g_cetDir.empty()) return;
@@ -38,7 +31,6 @@ static void write_status(const std::string &state, const std::string &err = "")
 	}
 }
 
-static int g_shaders = 0;
 static const char *state_text(const Settings &s)
 {
 	if (g_blocked) return "blocked";

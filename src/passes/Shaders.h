@@ -24,6 +24,16 @@ static std::string shader_key(const MvSettings &s)
 
 static std::mutex g_codeMx;
 static std::map<std::string, ID3DBlob *> g_code;
+static void clear_code_locked()
+{
+	for (auto &c : g_code) c.second->Release();
+	g_code.clear();
+}
+static void forget_code()
+{
+	std::lock_guard<std::mutex> lk(g_codeMx);
+	clear_code_locked();
+}
 static void run_jobs(const std::vector<std::function<void()>> &jobs)
 {
 	std::atomic<size_t> next{ 0 };
@@ -79,11 +89,7 @@ static ID3DBlob *compile_variant(const std::string &src, const MvSettings &st, i
 		return nullptr;
 	}
 	std::lock_guard<std::mutex> lk(g_codeMx);
-	if (g_code.size() > 200)
-	{
-		for (auto &c : g_code) c.second->Release();
-		g_code.clear();
-	}
+	if (g_code.size() > 200) clear_code_locked();
 	if (g_code.emplace(key, code).second) code->AddRef();
 	return code;
 }

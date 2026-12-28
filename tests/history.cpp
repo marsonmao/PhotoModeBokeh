@@ -233,12 +233,9 @@ int main(int argc, char **argv)
 	ULONGLONG shift = 0;
 	(void)shift;
 	auto frame = [&](Set &s, std::vector<float> *mask, bool fresh = true) {
-		past_build(
-			d, true, "k",
-			[&](int field, Kind kind, std::string &e) {
-				return compile_variant(src, st, field, kind, e, false, 0, true);
-			},
-			[&](IUnknown *o) { (void)o; });
+		past_build(d, true, "k", [&](int field, Kind kind, std::string &e) {
+			return compile_variant(src, st, field, kind, e, false, 0, true);
+		});
 		g_noteArgs = past_wanted();
 		if (fresh) run();
 		g_live.cam.at = GetTickCount64();

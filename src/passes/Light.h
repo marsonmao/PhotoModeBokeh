@@ -155,9 +155,8 @@ template <class F> static bool light_build(ID3D12Device *dev, F compile)
 }
 static void light_drop()
 {
-	retire(g_light.pic);
-	retire(g_light.sum);
-	retire(g_light.grid);
+	for (ID3D12Resource **buffer : { &g_light.pic, &g_light.sum, &g_light.grid })
+		retire(std::exchange(*buffer, nullptr), 2000);
 	g_light.picSize = g_light.sumSize = 0;
 	g_light.gridCpu = nullptr;
 }

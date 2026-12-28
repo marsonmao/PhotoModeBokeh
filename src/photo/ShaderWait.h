@@ -4,22 +4,22 @@
 #include "Cover.h"
 #include "Photo.h"
 
+static std::atomic<bool> g_stop{ false };
 static HANDLE g_wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 static std::atomic<bool> g_photoWait{ false }, g_canPhoto{ false }, g_workerOn{ false };
 static std::atomic<uint64_t> g_readStamp{ 0 };
 static std::wstring g_settingsPath;
+static uint64_t file_time(const FILETIME &t) { return (uint64_t)t.dwHighDateTime << 32 | t.dwLowDateTime; }
 static uint64_t file_stamp(const std::wstring &p)
 {
 	WIN32_FILE_ATTRIBUTE_DATA a;
-	return GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &a)
-		? (uint64_t)a.ftLastWriteTime.dwHighDateTime << 32 | a.ftLastWriteTime.dwLowDateTime
-		: 0;
+	return GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &a) ? file_time(a.ftLastWriteTime) : 0;
 }
 static bool file_young(uint64_t stamp)
 {
 	FILETIME f;
 	GetSystemTimeAsFileTime(&f);
-	const uint64_t now = (uint64_t)f.dwHighDateTime << 32 | f.dwLowDateTime;
+	const uint64_t now = file_time(f);
 	return stamp <= now && now - stamp < 400000;
 }
 static void photo_unset()
