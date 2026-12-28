@@ -5,6 +5,7 @@ local DEFAULTS = {
     blades = 0,
     blade_rotation = 0,
     highlights = 1.0,
+    bloom = 1.0,
     quality = 128,
     cat_eye = 0.0,
     anamorphic = 0.0,
@@ -30,7 +31,7 @@ local STATES = {
     stopped     = { "Plugin not running: is RED4ext installed?", NOTE },
 }
 
-local LOOK_KEYS = { "strength", "max_radius", "blades", "blade_rotation", "highlights",
+local LOOK_KEYS = { "strength", "max_radius", "blades", "blade_rotation", "highlights", "bloom",
                     "cat_eye", "anamorphic", "disc_edge", "fringe" }
 local PRESETS = {
     { name = "Default",      hint = "Like a fast real lens: soft background, lights keep their colour.", v = {} },
@@ -293,6 +294,7 @@ local HINTS = {
     shape       = "Shape of the light discs.\nRound = modern lens; blades give polygon discs like a stopped-down lens.",
     rotation    = "Turns the polygon discs. Only for shapes with blades.",
     highlights  = "How bright lights are in the picture, sharp or blurred.\n1 = like a real lens. More: brighter discs. Less: lights fade into the blur.",
+    bloom       = "The soft glow around everything bright, sharp or blurred.\n1 = the game's own glow, 0 = none.",
     cat_eye     = "Squashes the discs towards the corners of the picture, like a fast lens wide open.",
     anamorphic  = "Tall oval discs, the look of anamorphic film lenses. 1 = half as wide as tall.",
     disc_edge   = "How each disc is filled.\nBelow 0: fades towards the rim (creamy). Above 0: bright rim (soap bubbles).",
@@ -346,6 +348,7 @@ registerForEvent("onDraw", function()
         ImGui.Text("Light discs")
         ImGui.Separator()
         S.highlights = stepper("Highlights", S.highlights, 0.0, 8.0, 0.1, S.highlights == 1 and "1.0 = real lens" or "%.1f", false, HINTS.highlights)
+        S.bloom = stepper("Bloom strength", S.bloom, 0.0, 8.0, 0.1, S.bloom == 1 and "1.0 = the game" or "%.1f", false, HINTS.bloom)
         S.blades = combo("Aperture shape", S.blades, SHAPES, SHAPE_VALUE, HINTS.shape)
         ImGui.BeginDisabled(S.blades == 0)
         S.blade_rotation = stepper("Blade rotation", S.blade_rotation, 0, 360, 5, "%.0f deg", false, HINTS.rotation)

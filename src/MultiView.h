@@ -13,7 +13,7 @@ enum { LOOK_STRENGTH, LOOK_MAX_RADIUS, LOOK_FREE, LOOK_HIGHLIGHTS, LOOK_BLADES, 
 struct MvSettings
 {
 	bool on = false;
-	float strength = 3, maxRadius = 64, highlights = 1, bladeRot = 0, anamorphic = 0, discEdge = 0, fringe = 0, catEye = 0;
+	float strength = 3, maxRadius = 64, highlights = 1, bloom = 1, bladeRot = 0, anamorphic = 0, discEdge = 0, fringe = 0, catEye = 0;
 	int blades = 0;
 	float gap = 0, move = 1, whole[4] = {};
 	bool light = true;

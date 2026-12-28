@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <algorithm>
 #include <d3d12.h>
 #include <d3dcompiler.h>
 #include <atomic>
@@ -86,6 +87,7 @@ static std::atomic<uint32_t> g_rebuildGen{ 1 };
 #include "Cover.h"
 #include "MultiView.h"
 #include "DofConstants.h"
+#include "Bloom.h"
 
 static int match_target(const void *code, size_t size)
 {
@@ -196,6 +198,7 @@ static HRESULT STDMETHODCALLTYPE h_CreateGraphics(ID3D12Device *dev, const D3D12
 	const HRESULT hr = o_CreateGraphics(dev, d, riid, pp);
 	if (SUCCEEDED(hr) && d && pp && *pp)
 	{
+		bloom_see(d->PS, as_pso(riid, *pp));
 		const int t = match_target(d->PS.pShaderBytecode, d->PS.BytecodeLength);
 		if (t >= 0 && kTargets[t].kind == COMPOSITE) register_graphics(t, dev, as_pso(riid, *pp), *d, "CreateGraphicsPipelineState");
 	}
@@ -207,6 +210,7 @@ static HRESULT STDMETHODCALLTYPE h_LoadGraphics(ID3D12PipelineLibrary *lib, LPCW
 	const HRESULT hr = o_LoadGraphics(lib, name, d, riid, pp);
 	if (SUCCEEDED(hr) && d && pp && *pp)
 	{
+		bloom_see(d->PS, as_pso(riid, *pp));
 		const int t = match_target(d->PS.pShaderBytecode, d->PS.BytecodeLength);
 		if (t >= 0 && kTargets[t].kind == COMPOSITE)
 		{
@@ -340,6 +344,7 @@ static void check_stream(ID3D12Device *dev, const D3D12_PIPELINE_STATE_STREAM_DE
 	}
 	else if (g.PS.BytecodeLength)
 	{
+		bloom_see(g.PS, as_pso(riid, pso));
 		const int t = match_target(g.PS.pShaderBytecode, g.PS.BytecodeLength);
 		if (t >= 0 && kTargets[t].kind == COMPOSITE) register_graphics(t, dev, as_pso(riid, pso), g, via);
 	}
@@ -393,13 +398,14 @@ static HRESULT STDMETHODCALLTYPE h_LoadStream(ID3D12PipelineLibrary1 *lib, LPCWS
 #include "Near.h"
 static thread_local int tl_meter = -1;
 static thread_local ID3D12PipelineState *tl_meterPso = nullptr;
-static thread_local bool tl_expo = false;
+static thread_local bool tl_expo = false, tl_bloom = false;
 static thread_local int tl_light = -1;
 static thread_local ID3D12PipelineState *tl_lightPso = nullptr;
 static thread_local ID3D12PipelineState *tl_orig = nullptr, *tl_twin = nullptr;
 
 static void STDMETHODCALLTYPE h_Draw(ID3D12GraphicsCommandList *cl, UINT vc, UINT ic, UINT sv, UINT si)
 {
+	if (tl_bloom) bloom_draw();
 	if (tl_meter >= 0 && meter_wanted()) meter_draw(cl, tl_meter, tl_meterPso, vc, ic, sv, si);
 	if (tl_light >= 0)
 	{
@@ -413,7 +419,7 @@ static std::atomic<bool> g_gameDraws{ false };
 static void STDMETHODCALLTYPE h_SetPSO(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *pso)
 {
 	if (!g_gameDraws.load(std::memory_order_relaxed) && !g_gameDraws.exchange(true)) logf("the game draws: its shaders are ready, building ours");
-	tl_target = -1; tl_light = -1; tl_meter = -1; tl_orig = pso; tl_twin = nullptr; tl_expo = pso && pso == g_meter.orig.load(std::memory_order_relaxed);
+	tl_target = -1; tl_light = -1; tl_meter = -1; tl_orig = pso; tl_twin = nullptr; tl_expo = pso && pso == g_meter.orig.load(std::memory_order_relaxed); tl_bloom = pso && bloom_pass(pso);
 	if (pso)
 		for (int t = 0; t < kNumTargets; ++t)
 			if (g_slots[t].orig.load(std::memory_order_relaxed) == pso) { tl_target = t; break; }
@@ -565,7 +571,7 @@ struct Settings
 	bool enabled = true;
 	float strength = 3.0f;
 	float maxRadius = 64.0f;
-	float highlights = 1.0f;
+	float highlights = 1.0f, bloom = 1.0f;
 	int blades = 0;
 	float bladeRotation = 0.0f;
 	int quality = 96;
@@ -625,6 +631,7 @@ static bool load_settings(const std::wstring &path, Settings &out, std::string &
 	if (json_num(s, "strength", v)) st.strength = clampv((float)v, 0.25f, 6.0f);
 	if (json_num(s, "max_radius", v)) st.maxRadius = clampv((float)v, 8.0f, 96.0f);
 	if (json_num(s, "highlights", v)) st.highlights = clampv((float)v, 0.0f, 8.0f);
+	if (json_num(s, "bloom", v)) st.bloom = clampv((float)v, 0.0f, 8.0f);
 	if (json_num(s, "blades", v)) { int b = (int)v; st.blades = (b < 5) ? 0 : clampv(b, 5, 9); }
 	if (json_num(s, "blade_rotation", v)) st.bladeRotation = (float)v;
 	if (json_num(s, "quality", v)) st.quality = clampv((int)v, 16, 128);
@@ -655,7 +662,7 @@ static bool load_settings(const std::wstring &path, Settings &out, std::string &
 		st.mv.bodyNum = n / kEach; memcpy(st.mv.bodies, e, sizeof(Body) * st.mv.bodyNum);
 	}
 	st.mv.sharpDepth = st.sharpDepth;
-	st.mv.on = st.movingCamera; st.mv.strength = st.strength; st.mv.maxRadius = st.maxRadius; st.mv.highlights = st.highlights;
+	st.mv.on = st.movingCamera; st.mv.strength = st.strength; st.mv.maxRadius = st.maxRadius; st.mv.highlights = st.highlights; st.mv.bloom = st.bloom;
 	st.mv.blades = st.blades; st.mv.bladeRot = st.bladeRotation; st.mv.anamorphic = st.anamorphic; st.mv.discEdge = st.discEdge; st.mv.fringe = st.fringe; st.mv.catEye = st.catEye; st.mv.gap = st.gapCells ? st.gapFill : 0;
 	set_look(st);
 	out = st;

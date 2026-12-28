@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- New slider "Bloom strength": the soft glow around everything bright. 1 = the game's own glow, 0 = none. The same live and in the photo.
 - "Clean edges" and "Solid discs" are gone from Advanced: both are always on, as they were by default. Off only brought back the pale outline
   or speckled discs.
 

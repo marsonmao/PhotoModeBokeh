@@ -18,6 +18,9 @@ formula, the same in the live view and in photos (`set_lens` in `src/DofConstant
 **Highlights.** Before the blur, everything brighter than white is made brighter or dimmer by one rule for all pixels (`Raise` in the
 shader). The blur itself only averages, as a lens does. At 1 the rule changes nothing ([why](decisions/20261227-highlights.md)).
 
+**Bloom strength.** The game adds its glow in the tone mapping pass, after the blur. The slider multiplies that one value
+(`src/Bloom.h`, [why](decisions/20261228-bloom.md)).
+
 **Autofocus.** The game's autofocus uses the straight-line distance to the head bone, but blur goes by depth, so it lands behind V,
 more so away from the middle of the picture. The panel writes where the characters' eyes, head and body are, and the plugin takes
 the depth of what the picture shows: the nearest eye, else the head, else the body (`photo_focus` in `src/MultiView.h`). Without
