@@ -49,11 +49,9 @@
 #endif
 #define FRONT_FROM 1.3
 #if HISTORY
-#define MASK_LOOP
-[loop]
+#define MASK_LOOP [loop]
 #else
-#define MASK_LOOP
-[unroll]
+#define MASK_LOOP [unroll]
 #endif
 
 #ifndef CAT_EYE
@@ -176,17 +174,15 @@ bool Shaped()
 {
 	return Blades >= 3 || Anamorphic != 0.0 || CatEye != 0.0 || DiscEdge != 0.0 || Fringe != 0.0 || LookEdge != 0.0;
 }
-#define RUN(pass)
-[branch]
-if (Shaped())
-	pass;
-else
-{
-	Blades = 0;
-	Anamorphic = CatEye = DiscEdge = Fringe = LookEdge = 0.0;
-	Squash = 1.0;
-	pass;
-}
+#define RUN(pass)                                                                                                      \
+	[branch] if (Shaped()) pass;                                                                                       \
+	else                                                                                                               \
+	{                                                                                                                  \
+		Blades = 0;                                                                                                    \
+		Anamorphic = CatEye = DiscEdge = Fringe = LookEdge = 0.0;                                                      \
+		Squash = 1.0;                                                                                                  \
+		pass;                                                                                                          \
+	}
 #define LOOK_TEXELS 6
 #define LOOK_UNIT 1024.0
 float3 LookTexel(uint i)

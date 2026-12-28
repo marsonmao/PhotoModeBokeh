@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../game/Targets.h"
 #include "../game/Uploads.h"
 #include "../lens/Look.h"
 
