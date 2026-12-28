@@ -3,7 +3,8 @@
 #include "../lens/Focus.h"
 #include "ShaderWait.h"
 
-constexpr int kOffPos = 0x2c50, kOffQuat = 0x2c60, kOffFov = 0x2c70, kOffAspect = 0x2c78, kOffShift = 0x2c80, kOffJitter = 0x25c8;
+constexpr int kOffPos = 0x2c50, kOffQuat = 0x2c60, kOffFov = 0x2c70, kOffAspect = 0x2c78, kOffShift = 0x2c80,
+			  kOffJitter = 0x25c8;
 
 struct GameView
 {
@@ -31,7 +32,8 @@ struct ViewState
 static ViewState g_views[8];
 static ViewState *find_view(const uint8_t *at)
 {
-	for (auto &v : g_views) if (v.view == at) return &v;
+	for (auto &v : g_views)
+		if (v.view == at) return &v;
 	return nullptr;
 }
 
@@ -82,7 +84,9 @@ static void remember_view(ViewState &state, const GameView &view)
 }
 static void restore_view(const ViewState &state, const GameView &view)
 {
-	auto undo = [](auto *now, const auto &last, const auto &org) { if (!memcmp(now, last, sizeof last)) memcpy(now, org, sizeof org); };
+	auto undo = [](auto *now, const auto &last, const auto &org) {
+		if (!memcmp(now, last, sizeof last)) memcpy(now, org, sizeof org);
+	};
 	undo(view.pos(), state.last, state.org);
 	undo(view.shift(), state.lastShift, state.orgShift);
 	undo(view.jitter(), state.lastJit, state.orgJit);
@@ -114,7 +118,8 @@ static void start_photo(bool again, ULONGLONG now)
 static void end_photo()
 {
 	if (g_photo.on)
-		logf("moving camera: photo done, %d frame updates, focus set in %d passes; passes (ms) before each frame:%s, after %d",
+		logf("moving camera: photo done, %d frame updates, focus set in %d passes; passes (ms) before each frame:%s, "
+			 "after %d",
 			g_photo.updates, g_photo.focusPasses.exchange(0), g_photo.frames.log, g_photo.frames.passes);
 	drop_photo();
 	g_photo.seenAt = 0;
@@ -127,9 +132,11 @@ static void leave_view(ViewState *state, ULONGLONG now)
 	if (state)
 	{
 		state->view = nullptr;
-		for (auto &v : g_views) if (v.view) return;
+		for (auto &v : g_views)
+			if (v.view) return;
 	}
-	else if (now - g_photo.updateAt < 3000) return;
+	else if (now - g_photo.updateAt < 3000)
+		return;
 	end_photo();
 }
 
@@ -153,14 +160,16 @@ static void aim_photo(const GameView &view)
 	static const char *const kOn[] = { "", " on an eye", " on the head", " on the body" };
 	Photo &p = g_photo;
 	photo_move(g_mv, p.nearOver);
-	if (g_mv.move < 1) logf("moving camera: something near blurs %.2f of the limit, camera moves %.0f %%", p.nearOver, g_mv.move * 100);
+	if (g_mv.move < 1)
+		logf(
+			"moving camera: something near blurs %.2f of the limit, camera moves %.0f %%", p.nearOver, g_mv.move * 100);
 	FocusOn on;
 	p.focus = photo_focus(g_mv, g_live.dof, view.pos(), view.turn(), view.fov(), view.aspect(), on);
 	p.aspect = view.aspect();
 	p.coc = lens_coc(g_mv, g_live.dof);
 	p.zone = sharp_zone(g_mv, g_live.dof);
-	logf("moving camera: focus %.3f m%s (game %.3f m, %d characters known), sharp zone %.1f %%, aperture %.1f",
-		p.focus, kOn[on], g_live.dof.focus, g_mv.bodyNum, p.zone * 100, 1 / g_live.dof.farSlope);
+	logf("moving camera: focus %.3f m%s (game %.3f m, %d characters known), sharp zone %.1f %%, aperture %.1f", p.focus,
+		kOn[on], g_live.dof.focus, g_mv.bodyNum, p.zone * 100, 1 / g_live.dof.farSlope);
 }
 
 static void note_frame(int frame, float u, float v, ULONGLONG now)
@@ -171,7 +180,8 @@ static void note_frame(int frame, float u, float v, ULONGLONG now)
 	f.uv[slot][0] = u;
 	f.uv[slot][1] = v;
 	const size_t used = strlen(f.log);
-	if (used < sizeof f.log - 12) snprintf(f.log + used, sizeof f.log - used, " %d(%d)", f.passes, f.at ? (int)(now - f.at) : 0);
+	if (used < sizeof f.log - 12)
+		snprintf(f.log + used, sizeof f.log - used, " %d(%d)", f.passes, f.at ? (int)(now - f.at) : 0);
 	f.passes = 0;
 	f.at = now;
 }
@@ -210,16 +220,32 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *at)
 	std::lock_guard<std::mutex> lk(g_mvMx);
 	const ULONGLONG now = GetTickCount64();
 	if (waited) skip_wait(waited, now);
-	if (idle) { store_live_camera(view); return; }
+	if (idle)
+	{
+		store_live_camera(view);
+		return;
+	}
 
 	ViewState *state = find_view(at);
-	if (state) { restore_view(*state, view); sample = photo_sample(view); }
-	if (sample < 0) { leave_view(state, now); return; }
+	if (state)
+	{
+		restore_view(*state, view);
+		sample = photo_sample(view);
+	}
+	if (sample < 0)
+	{
+		leave_view(state, now);
+		return;
+	}
 
 	if (starts_photo(sample, now)) start_photo(g_photo.on && sample == 0 && g_photo.lastSample > 0, now);
 	g_photo.lastSample = sample;
 	g_photo.updateAt = now;
-	if (!g_photo.on) { if (active()) store_live_camera(view); return; }
+	if (!g_photo.on)
+	{
+		if (active()) store_live_camera(view);
+		return;
+	}
 
 	if (!state) state = find_view(nullptr);
 	if (!state) return;
@@ -239,7 +265,11 @@ extern "C" __attribute__((used)) void pb_view_hit(uint8_t *at)
 	move_camera(*state, view, frame, now);
 }
 
-extern "C" { __attribute__((used)) void *pb_view_tramp = nullptr; void pb_view_stub(); }
+extern "C"
+{
+	__attribute__((used)) void *pb_view_tramp = nullptr;
+	void pb_view_stub();
+}
 asm(R"(
 	.text
 	.globl pb_view_stub

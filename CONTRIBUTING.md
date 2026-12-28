@@ -24,7 +24,8 @@ results with the before/after pictures. It is a draft until that is complete.
   "no picture".
 - Red box: the problem in Before. Green box: the same spot in After, only if it is fixed; if not, the title says so.
 
-**Done means:** no requirement is harmed, a bug fix has a test that failed before, the code is DRY and lean, and `CHANGELOG.md` says what the
+**Done means:** no requirement is harmed, a bug fix has a test that failed before, the code is DRY and lean, formatted
+(`python tests/format.py <clang-format>`), and `CHANGELOG.md` says what the
 player notices.
 
 **A release** is a tag on `main` (`v1.3.1`), whenever the maintainer decides; one fix is enough. The exact zip is first compared in the game

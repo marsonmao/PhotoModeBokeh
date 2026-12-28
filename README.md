@@ -41,7 +41,7 @@ Needs Git Bash, Python 3 and [llvm-mingw](https://github.com/mstorsjo/llvm-mingw
 
 ```bash
 git clone --recursive <this repo>
-echo 'LLVM_MINGW=/c/path/to/llvm-mingw' > local.env   # optional: PYTHON=..., GAME_DIR=...
+echo 'LLVM_MINGW=/c/path/to/llvm-mingw' > local.env   # optional: PYTHON=..., GAME_DIR=..., CLANG_FORMAT=...
 bash build.sh       # build/PhotoBokeh.dll
 bash package.sh     # release zip in dist/
 bash deploy.sh      # copy the build into the game
@@ -54,14 +54,18 @@ exe but never changes it).
 clean-up must change nothing (`tests/hlsl_check.py NEW OLD` shows whether two shaders compile to the same code); a fix shows its
 pictures in the pull request. The captures hold game data, so they are not in this repo: set `SCENES=...` in `local.env`.
 
+The code is built in layers. A layer uses only those below it (`tests/layers.sh` checks this):
+
 | Folder | Content |
 |---|---|
-| `src/plugin/`, `src/PhotoBokeh.cpp` | start and stop, log, status, the thread that reads settings and builds shaders |
-| `src/photo/` | a Space photo from the key press to the saved picture |
+| `src/plugin/`, `src/PhotoBokeh.cpp` | start and stop, status, the thread that reads settings and builds shaders |
+| `src/hooks/` | where the game's calls arrive and which pass gets them |
 | `src/passes/` | what we add to a frame: blur, hair, exposure, bloom, averaging in real light |
+| `src/photo/` | a Space photo from the key press to the saved picture |
+| `src/game/` | what we know about the game: its shaders, its graphics device |
 | `src/lens/` | settings, lens maths, autofocus: no game and no graphics card |
-| `src/game/` | the game itself: its code, its shaders, its Direct3D calls |
-| `src/shaders/` | the blur itself, one file per job; the build joins them into `PhotoBokeh.hlsl`, compiled when the game runs |
+| `src/base/` | log, version |
+| `src/shaders/` | the blur itself, one file per job; the build joins them into `PhotoBokeh.hlsl`, compiled when the game runs. `light`, `meter` and `near` are built into the DLL |
 | `src/cet/init.lua` | the panel and the focus slider |
 | `tests/` | offline tests |
 

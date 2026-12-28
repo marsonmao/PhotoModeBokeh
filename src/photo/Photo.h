@@ -3,7 +3,12 @@
 #include "../lens/Look.h"
 #include "../game/Targets.h"
 
-struct Camera { int pos[3]; float q[4], fov, aspect; ULONGLONG at; };
+struct Camera
+{
+	int pos[3];
+	float q[4], fov, aspect;
+	ULONGLONG at;
+};
 
 struct LiveView
 {
@@ -16,7 +21,13 @@ struct LiveView
 static LiveView g_live;
 
 constexpr ULONGLONG kPhotoGap = 60000;
-struct FrameLog { float uv[64][2]; int idx[64], num, passes; ULONGLONG at; char log[700]; };
+struct FrameLog
+{
+	float uv[64][2];
+	int idx[64], num, passes;
+	ULONGLONG at;
+	char log[700];
+};
 struct Photo
 {
 	std::atomic<bool> on{ false };
@@ -44,11 +55,17 @@ struct Photo
 		const ULONGLONG t = frameAt.load(std::memory_order_relaxed);
 		return t && GetTickCount64() - t < kPhotoGap;
 	}
-	bool holds_settings() const { return running() || GetTickCount64() - seenAt.load(std::memory_order_relaxed) < 1500; }
+	bool holds_settings() const
+	{
+		return running() || GetTickCount64() - seenAt.load(std::memory_order_relaxed) < 1500;
+	}
 	bool holds_shaders() const { return running() || GetTickCount64() - shadersGivenAt.load() < 2000; }
 };
 static Photo g_photo;
-static bool photo_shaders_in_use() { return g_photo.on && g_photo.running() && g_photoSet.load(std::memory_order_acquire); }
+static bool photo_shaders_in_use()
+{
+	return g_photo.on && g_photo.running() && g_photoSet.load(std::memory_order_acquire);
+}
 
 static std::atomic<bool> g_lightReady{ false };
 static std::atomic<int> g_lightFails{ 0 };

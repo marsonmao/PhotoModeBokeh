@@ -6,7 +6,11 @@ static void *vfunc(void *obj, int index) { return (*reinterpret_cast<void ***>(o
 
 static bool hook(void *target, void *detour, void **orig, const char *what)
 {
-	if (!target) { logf("hook %s: no target", what); return false; }
+	if (!target)
+	{
+		logf("hook %s: no target", what);
+		return false;
+	}
 	MH_STATUS s = MH_CreateHook(target, detour, orig);
 	if (s == MH_OK) s = MH_EnableHook(target);
 	logf("hook %s at %p: %s", what, target, MH_StatusToString(s));

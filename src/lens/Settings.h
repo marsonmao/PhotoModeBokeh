@@ -8,7 +8,10 @@
 #include <variant>
 
 constexpr int kBodies = 8, kBodyParts = 10;
-struct Body { double eye[2][3], head[3], ahead[3], part[kBodyParts][3]; };
+struct Body
+{
+	double eye[2][3], head[3], ahead[3], part[kBodyParts][3];
+};
 
 struct Settings
 {
@@ -100,8 +103,16 @@ static bool json_number(const std::string &json, const char *key, double &out)
 {
 	const char *text = json_value(json, key);
 	if (!text) return false;
-	if (!strncmp(text, "true", 4)) { out = 1; return true; }
-	if (!strncmp(text, "false", 5)) { out = 0; return true; }
+	if (!strncmp(text, "true", 4))
+	{
+		out = 1;
+		return true;
+	}
+	if (!strncmp(text, "false", 5))
+	{
+		out = 0;
+		return true;
+	}
 	char *end = nullptr;
 	out = strtod(text, &end);
 	return end != text;
@@ -132,11 +143,15 @@ static Settings parse_settings(const std::string &json)
 	{
 		double number;
 		if (!json_number(json, one.key, number)) continue;
-		std::visit([&](auto member) {
-			using T = std::decay_t<decltype(s.*member)>;
-			if constexpr (std::is_same_v<T, bool>) s.*member = number != 0;
-			else s.*member = std::clamp((T)number, (T)one.lo, (T)one.hi);
-		}, one.value);
+		std::visit(
+			[&](auto member) {
+				using T = std::decay_t<decltype(s.*member)>;
+				if constexpr (std::is_same_v<T, bool>)
+					s.*member = number != 0;
+				else
+					s.*member = std::clamp((T)number, (T)one.lo, (T)one.hi);
+			},
+			one.value);
 	}
 	if (s.blades < 5) s.blades = 0;
 	read_bodies(json, s);

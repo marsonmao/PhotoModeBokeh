@@ -8,7 +8,7 @@ Mode's blur runs. Building starts when the game first draws, so it doesn't slow 
 shape ...) is not compiled into the shader: the plugin writes it behind the game's own constants of the first and last pass (`set_look`),
 and the first pass hands it to the passes in between in six hidden pixels. So a change shows in the next frame, and a photo right
 after it does not wait. Quality does need other shaders: they are compiled with the system's
-`d3dcompiler_47.dll` and kept. A photo waits for them (6 s at most, `photo_wait` in `src/photo/Photo.h`), then
+`d3dcompiler_47.dll` and kept. A photo waits for them (6 s at most, `photo_wait` in `src/photo/ShaderWait.h`), then
 it takes the shaders of the choice before; new ones are put in after the photo. Settings stay as they are
 while a photo is taken. The plugin reports its state in `status.json` for the panel.
 
