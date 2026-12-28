@@ -4,3 +4,5 @@
 : "${GAME_DIR:=/c/Program Files (x86)/Steam/steamapps/common/Cyberpunk 2077}"
 T="$LLVM_MINGW/bin"
 MH=third_party/minhook
+SHADER_PARTS="settings lens gather fill blur_size hair first_pass last_pass"
+join_shader() { mkdir -p build; for p in $SHADER_PARTS; do cat "src/shaders/$p.hlsl"; done > build/shader.$$; cmp -s build/shader.$$ build/PhotoBokeh.hlsl && rm build/shader.$$ || mv build/shader.$$ build/PhotoBokeh.hlsl; }

@@ -32,6 +32,19 @@ Each pass gets 256 bytes, of which the game uses 14 floats:
 
 ## Passes
 
+| File in `src/shaders` | Job |
+|---|---|
+| `settings` | switches, the constants, the look sent along in the layers |
+| `lens` | shape and brightness of a light disc |
+| `gather` | collects the light of a disc, in front of and behind the focus |
+| `fill` | closes the gaps between taps |
+| `blur_size` | how much a depth is blurred, and where it lands |
+| `hair` | hair share of a pixel, from this frame and the last ones |
+| `first_pass` | the picture into a near and a far layer |
+| `last_pass` | layers and sharp picture together again |
+
+They are joined in this order (`SHADER_PARTS` in `env.sh`); a file only uses the ones above it. An error names a line of `build/PhotoBokeh.hlsl`.
+
 - **Prep:** the game gives a 4x4 block of colour one depth sample, which smears sharp edges into the background. Here every sample has its own
   CoC, and each layer takes only its own samples.
 - **Gather:** rings of 61, 91 or 127 taps, compiled in (a loop of unknown length takes a third longer). One texel per tap: a filtered tap mixes

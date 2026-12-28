@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 . "$(dirname "$0")/env.sh"
 [ -d "${SCENES:-}" ] || { echo "FAIL  no captured scenes: set SCENES in local.env (see README, Build)"; exit 1; }
-LAST="${1:-$(git describe --tags --abbrev=0)}"; mkdir -p build/scenes; rm -f build/scenes/*.bmp build/scenes/*.txt; git show "$LAST:$SHADER" > build/scenes/last.hlsl
+LAST="${1:-$(git describe --tags --abbrev=0)}"; mkdir -p build/scenes; rm -f build/scenes/*.bmp build/scenes/*.txt; { git show "$LAST:src/shaders/PhotoBokeh.hlsl" 2>/dev/null || for p in $SHADER_PARTS; do git show "$LAST:src/shaders/$p.hlsl"; done; } > build/scenes/last.hlsl
 [ build/scenes.exe -nt tests/scenes.cpp ] && [ build/scenes.exe -nt tests/gpu.h ] || compile scenes
 echo "captured game scenes, $LAST against this folder"; bad=0; N=()
 go() { local n="$1_$2_$3${5:+_close}"; N+=("$n"); while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n || true; done; build/scenes.exe build/scenes/last.hlsl $SHADER "$SCENES/$1" "$2" "build/scenes/$n.bmp" "@strength=$3" "@highlights=$4" "${@:5}" > "build/scenes/$n.txt" 2>&1 & }
