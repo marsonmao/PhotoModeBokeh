@@ -55,13 +55,13 @@ check(json.loads(files.get("status.json", "{}")).get("state") == "asked", "a new
 PRESETS = ["Default", "Portrait", "Big discs", "Night lights", "Cinema"]
 frame(); frame(); check(not seen, "nothing on the screen while the overlay is closed")
 L.execute("events.onOverlayOpen()"); frame(); names = dict(seen); print("      %d controls: %s" % (len(names), ", ".join(n.lstrip("#") for n in names)))
-base = saved(); LIM = {"strength": (.25, 6), "max_radius": (16, 96), "blade_rotation": (0, 360), "highlight_gain": (0, 8), "highlight_threshold": (.2, 4), "glow": (0, 1), "sharp_depth": (0, 40), "cat_eye": (0, 1), "anamorphic": (0, 1), "disc_edge": (-1, 1), "fringe": (0, 1)}
+base = saved(); LIM = {"strength": (.25, 6), "max_radius": (16, 96), "blade_rotation": (0, 360), "highlights": (0, 8), "sharp_depth": (0, 40), "cat_eye": (0, 1), "anamorphic": (0, 1), "disc_edge": (-1, 1), "fringe": (0, 1)}
 def fine(s): return all(type(s[k]) is type(v) or {type(s[k]), type(v)} <= {int, float} for k, v in base.items()) and all(lo <= s[k] <= hi for k, (lo, hi) in LIM.items()) and s["blades"] in (0, 5, 6, 7, 8, 9) and s["quality"] in (48, 96, 128)
 do("Aperture shape", 2)
 dead = []
 for n, kind in names.items():
     if n == "Undo" or n in PRESETS: continue
-    tries = {"slider": [lambda lo, hi: lo, lambda lo, hi: hi, lambda lo, hi: 1e9, lambda lo, hi: -1e9], "combo": [0, 1, 2]}.get(kind, [True, True])
+    tries = {"slider": [lambda lo, hi: -1e9, lambda lo, hi: lo, lambda lo, hi: 1e9, lambda lo, hi: hi], "combo": [0, 1, 2]}.get(kind, [True, True])
     seen_values = set()
     for v in tries: s = do(n, v); seen_values.add(json.dumps(s)); fine(s) or check(False, "%s out of range: %s" % (n, s))
     if kind == "checkbox" and n.startswith("Bokeh on") or n == "Reset to defaults" or len(seen_values) > 1 or n.endswith(("_dec", "_inc")): continue
@@ -79,7 +79,6 @@ for p in PRESETS[1:] + PRESETS[:1]:
     if highlighted != [p]: wrong.append((p, list(highlighted)))
 check(not wrong, "the chosen preset is lit, and only that one %s" % wrong); do("##Strength_inc"); check(highlighted == [], "a changed preset is not lit any more")
 own = do("##Fringe_inc" if "##Fringe_inc" in names else "##Colour fringe_inc"); [do(p) for p in PRESETS]; check(do("Undo") == own, "Undo brings your own look back after all presets"); last = do("Undo"); check(last["anamorphic"] == 1, "and once more goes forward again"); do("Undo"); do("Reset to defaults"); check(do("Undo") == own, "Undo after a reset")
-do("Reset to defaults"); check(saved()["glow"] == 0, "Dreamy glow starts at 0"); do("##Highlight boost", lambda lo, hi: 0); frame(); check("##Dreamy glow" in disabled, "no highlight boost: Dreamy glow is greyed out"); do("##Highlight boost", lambda lo, hi: hi); frame(); check("##Dreamy glow" not in disabled, "with it, it can be used"); do("##Dreamy glow", lambda lo, hi: .6); check([do(p)["glow"] for p in PRESETS] == [0] * 5 and [do("Undo")][0]["glow"] == .6, "presets set Dreamy glow to 0, Undo brings it back"); do("Reset to defaults")
 t0 = G.now; act["Portrait"] = True; k = 0; files.clear()
 while "settings.json" not in files and k < 60: frame(); k += 1
 check(k <= 3, "a click is written after %d frames" % k)
@@ -95,13 +94,14 @@ for i in range(6000):
     n = rnd.choice(choices); act.clear(); act[n] = {"slider": lambda lo, hi: rnd.uniform(lo - 1, hi + 1), "combo": rnd.randrange(9)}.get(names[n], True); G.frame(rnd.choice([.004, .017, .05])); ok &= not any(stack.values()) and fine(saved()); seen.clear(); texts.clear(); disabled.clear(); highlighted.clear()
     if i % 100 == 0: samples.append(saved())
 check(ok, "6000 random clicks: always valid settings")
-act.clear(); do("Reset to defaults"); old = saved(); old.pop("glow"); open("build/old_settings.json", "w").write(json.dumps(old)); r = json.loads(subprocess.run([os.path.abspath(sys.argv[2]), "build/old_settings.json"], capture_output=True, text=True, check=True).stdout); check(r["glow"] == 0 and r["strength"] == old["strength"], "settings of an older version, without Dreamy glow: read, glow 0")
-old["strength"] = 2.75; G.py_old = json.dumps(old); L.execute("events.onInit()"); G.py_old = None; check(saved()["glow"] == 0 and saved()["strength"] == 2.75, "the panel reads them too"); do("Reset to defaults")
+act.clear(); do("Reset to defaults"); old = saved(); open("build/old_settings.json", "w").write(json.dumps(old)); r = json.loads(subprocess.run([os.path.abspath(sys.argv[2]), "build/old_settings.json"], capture_output=True, text=True, check=True).stdout); check(r["strength"] == old["strength"], "settings of an older version: read")
+old["strength"] = 2.75; old["glow"] = 1.0; G.py_old = json.dumps(old); L.execute("events.onInit()"); G.py_old = None; check("glow" not in saved() and saved()["strength"] == 2.75, "the panel reads them too"); do("Reset to defaults")
 LOOK = dict(strength=4.0, max_radius=80, blades=0, blade_rotation=0, highlight_gain=8.0, highlight_threshold=.2, cat_eye=0.0, anamorphic=0.0, disc_edge=0.0, fringe=0.0); changed = []
 for name, look in {"Default": {}, "Subtle": dict(strength=1.5, highlight_gain=1.0, highlight_threshold=1.0), "Portrait": dict(strength=3.0, highlight_gain=2.0, highlight_threshold=.6, cat_eye=.4, disc_edge=-.5), "Night lights": dict(strength=5.0, max_radius=96, cat_eye=.5), "Cinema": dict(anamorphic=1.0, cat_eye=.3), "own": dict(strength=3.25, blades=6, fringe=.3)}.items():
-    mine = {**saved(), **LOOK, **look, "sharp_depth": 35, "quality": 96}; mine.pop("glow"); G.py_old = json.dumps(mine); L.execute("events.onInit()"); G.py_old = None; now = saved(); frame()
-    if any(now[k] != mine[k] for k in [*LOOK, "sharp_depth", "quality"]) or now["glow"] != 0 or highlighted != {"Default": ["Big discs"], "Night lights": ["Night lights"]}.get(name, []): changed.append((name, list(highlighted)))
-check(not changed, "settings saved by 1.3.1, each preset and an own look: nothing changes after the update %s" % changed); do("Reset to defaults")
+    mine = {**saved(), **LOOK, **look, "sharp_depth": 35, "quality": 96}; G.py_old = json.dumps(mine); L.execute("events.onInit()"); G.py_old = None; now = saved(); frame()
+    mine["highlights"] = 1 + mine.pop("highlight_gain") * 1.5 / 8; mine.pop("highlight_threshold")
+    if any(now.get(k) != v for k, v in mine.items() if k not in ("bodies", "photo_mode")) or {"highlight_gain", "highlight_threshold"} & {*now} or highlighted != {"Default": ["Big discs"], "Night lights": ["Night lights"]}.get(name, []): changed.append((name, list(highlighted)))
+check(not changed, "settings saved by 1.3.1, each preset and an own look: Highlight boost 0 to 8 becomes Highlights 1 to 2.5, the rest stays %s" % changed); do("Reset to defaults")
 L.execute("added(person(true)); added(person(false))")
 for _ in range(20): frame()
 b = saved().get("bodies", [])
