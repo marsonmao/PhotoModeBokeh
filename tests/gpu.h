@@ -1,4 +1,5 @@
 #pragma once
+#include "card.h"
 #include <d3d11.h>
 struct Gpu
 {
@@ -16,6 +17,7 @@ struct Gpu
 	ID3D11Texture2D *back = nullptr;
 	bool open(bool software)
 	{
+		if (!software) need_free_card();
 		comp = (PFN_Compile)GetProcAddress(LoadLibraryA("d3dcompiler_47.dll"), "D3DCompile");
 		auto mk = (PFN_D3D11_CREATE_DEVICE)GetProcAddress(LoadLibraryA("d3d11.dll"), "D3D11CreateDevice");
 		if (FAILED(mk(nullptr, software ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0,

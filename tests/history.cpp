@@ -3,6 +3,7 @@ static ULONGLONG g_testClock = 1000000;
 static ULONGLONG test_clock() { return g_testClock; }
 #define GetTickCount64 test_clock
 #include "../src/PhotoBokeh.cpp"
+#include "card.h"
 #include "guard.h"
 #include <dxgi1_4.h>
 #include <algorithm>
@@ -51,7 +52,7 @@ int main(int argc, char **argv)
 		__uuidof(IDXGIFactory4), (void **)&f);
 	IDXGIAdapter *ad = nullptr;
 	if (card)
-		f->EnumAdapters(0, &ad);
+		need_free_card(), f->EnumAdapters(0, &ad);
 	else
 		f->EnumWarpAdapter(__uuidof(IDXGIAdapter), (void **)&ad);
 	ID3D12Device *d = nullptr;
