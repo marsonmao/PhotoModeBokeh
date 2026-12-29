@@ -6,7 +6,7 @@ R="$stage/red4ext/plugins/PhotoBokeh"; C="$stage/bin/x64/plugins/cyber_engine_tw
 join_shader; cp build/PhotoBokeh.dll build/PhotoBokeh.hlsl LICENSE "$R/"
 cp $MH/LICENSE.txt "$R/THIRD_PARTY_MinHook_LICENSE.txt"
 cp third_party/COPYING.MinGW-w64-runtime.txt "$R/THIRD_PARTY_MinGW-w64_LICENSE.txt"
-cp src/cet/init.lua "$C/"
+cp -r src/cet/. "$C/"
 out="dist/PhotoModeBokeh_v$ver.zip"; rm -f "$out"
 "$PYTHON" -I - "$stage" "$out" <<'P'
 import os, sys, zipfile

@@ -1,4 +1,4 @@
-import json, os, random, subprocess, sys, lupa
+import glob, json, os, random, subprocess, sys, lupa
 L = lupa.LuaRuntime(unpack_returned_tuples=True); src = open(sys.argv[1], encoding="utf-8").read(); bad = False
 def check(ok, what):
     global bad; print("ok   " if ok else "FAIL ", what); bad |= not ok
@@ -7,7 +7,9 @@ state, files = {"state": "ready", "version": "x"}, {}
 act, seen, disabled, hot, highlighted, texts = {}, {}, [], {}, [], []
 def plain(t): return {k: (list(v.values()) if lupa.lua_type(v) == "table" else v) for k, v in t.items()}
 def write(name, t): files[name] = t
-G = L.globals(); G.py_status = lambda: json.dumps(state); G.py_write = write
+language, glyphs = ["en-us"], [True]
+G = L.globals(); G.py_language = lambda: language[0]; G.py_text = lambda name: open(os.path.join(os.path.dirname(sys.argv[1]), name + ".lua"), encoding="utf-8").read()
+G.py_status = lambda: json.dumps(state); G.py_write = write
 G.json = L.table_from({"decode": lambda t: table(json.loads(t)), "encode": lambda t: json.dumps(plain(t))})
 stack = {"disabled": 0, "color": 0, "width": 0, "repeat": 0, "window": 0}; off = []; photo = [True]; G.py_photo = lambda: photo[0]
 def push(k): stack[k] += 1
@@ -21,7 +23,7 @@ def dis(v): off.append(bool(v)); push("disabled")
 def undis(): off.pop(); pop("disabled")
 real = {"Begin": lambda *a: (push("window"), True)[1], "End": lambda: pop("window"), "Button": button, "ArrowButton": lambda n, d: button(n), "SliderFloat": slider, "SliderInt": slider, "Combo": combo, "Checkbox": checkbox,
         "CollapsingHeader": lambda *a: True, "BeginDisabled": dis, "EndDisabled": undis, "PushStyleColor": lambda *a: push("color"), "PopStyleColor": lambda n=1: [pop("color") for _ in range(int(n))] and None, "PushItemWidth": lambda *a: push("width"), "PopItemWidth": lambda: pop("width"),
-        "PushButtonRepeat": lambda *a: push("repeat"), "PopButtonRepeat": lambda: pop("repeat"), "GetFontSize": lambda: 18, "GetFrameHeight": lambda: 24, "IsItemHovered": lambda *a: True, "SetTooltip": lambda t: None, "Text": texts.append, "TextColored": lambda r, g, b, a, t: texts.append(t),
+        "PushButtonRepeat": lambda *a: push("repeat"), "PopButtonRepeat": lambda: pop("repeat"), "GetFontSize": lambda: 18, "CalcTextSize": lambda t: 18 * len(t) if glyphs[0] else 9, "GetFrameHeight": lambda: 24, "IsItemHovered": lambda *a: True, "SetTooltip": lambda t: None, "Text": texts.append, "TextColored": lambda r, g, b, a, t: texts.append(t),
         "TextDisabled": lambda t: None, "SetNextWindowSizeConstraints": lambda *a: None, "GetWindowPos": lambda: (0, 280), "SameLine": lambda *a: None, "Spacing": lambda: None, "Separator": lambda: None}
 G.ImGui = L.table_from(real); G.py_hot = lambda i, f: hot.__setitem__(i, f)
 L.execute('''
@@ -39,6 +41,9 @@ local slot = { Head = { x = 1, y = 2, z = 3 }, Chest = { x = 10, y = 0, z = 0 },
 function person(head) return { fakePuppet = { FindComponentByName = function() return { GetSlotTransform = function(_, n) if n == "Head" and not head then return false end return slot[n] ~= nil, slot[n] end } end } } end
 GetDisplayResolution = function() return 1920, 1080 end
 GetSingleton = function() return { IsPhotoModeActive = function() return py_photo() end } end
+local loaded = {}
+require = function(name) loaded[name] = loaded[name] or (loadstring or load)(py_text(name))(); return loaded[name] end
+Game = { GetSettingsSystem = function() return { GetVar = function() return { GetValue = function() return { value = py_language() } end } end } end }
 local any = setmetatable({}, { __index = function() return 1 end })
 ImGuiWindowFlags, ImGuiCol, ImGuiDir, ImGuiHoveredFlags = any, any, any, any
 function frame(dt) now = now + dt; events.onUpdate(dt); events.onDraw() end
@@ -117,6 +122,13 @@ got = [json.loads(l) for l in subprocess.run([os.path.abspath(sys.argv[2]), *pat
 def same(a, b): return len(a) == len(b) and all(map(same, a, b)) if isinstance(a, list) else abs(a - b) < 1e-4
 for a, b in zip(samples, got): lost |= {k for k in a if b is None or k not in b or not same(a[k], b[k])}
 check(len(got) == len(samples) and not lost, "the plugin reads all %d values of %d files as the panel wrote them %s" % (len(samples[-1]), len(samples), sorted(lost)))
-import re; named = [q for f in (sys.argv[1], "README.md") for q in re.findall(r"[^\n]*aperture[^\n]*", open(f, encoding="utf-8").read()) if re.search(r"\b(1|1\.0|100) = ", q)]
+import re; named = [q for f in (sys.argv[1], *glob.glob("src/cet/text/*.lua"), "README.md") for q in re.findall(r"[^\n]*aperture[^\n]*", open(f, encoding="utf-8").read()) if re.search(r"\b(1|1\.0|100) = ", q)]
 check(not named, "no text names a fixed end of the game's aperture slider %s" % [q[:60] for q in named])
+def shape(t): return {k: shape(v) for k, v in t.items()} if lupa.lua_type(t) == "table" else type(t).__name__
+def words(t): return [w for v in t.values() for w in words(v)] if lupa.lua_type(t) == "table" else [t]
+def shown_in(name): language[0] = name; L.execute("events.onOverlayClose(); events.onOverlayOpen()"); frame(); return dict(seen), list(texts)
+english, chinese = L.eval('require("text/en")'), L.eval('require("text/zh-tw")'); before = saved(); zh, zh_texts = shown_in("zh-tw"); own_words = set(words(chinese))
+check(shape(english) == shape(chinese), "both languages have the same texts"); check(not [w for w in words(chinese) if w.isascii()], "every text is translated")
+check(list(zh.values()) == list(names.values()) and all(re.sub("^##|_(dec|inc)$", "", n) in own_words for n in zh) and {*zh_texts} <= own_words, "game in Traditional Chinese: the same %d controls, all in Chinese" % len(zh))
+glyphs[0] = False; check(shown_in("zh-tw")[0] == names, "without a Chinese font: English instead of question marks"); glyphs[0] = True; check(shown_in("jp-jp")[0] == names and shown_in("en-us")[0] == names, "any other language: English"); check(saved() == before, "the language changes no setting")
 L.execute("events.onOverlayClose()"); frame(); check(not seen and not saved()["focus_view"], "closed: nothing drawn, no green in photos"); sys.exit(bad)

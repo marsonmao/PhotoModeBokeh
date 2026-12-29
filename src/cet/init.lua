@@ -12,8 +12,8 @@ local SECTIONS = {
         { key = "moving_camera", default = true },
     },
     discs = {
-        { key = "highlights", default = 1.0, lo = 0.0, hi = 8.0, step = 0.1, format = "%.1f", one = "1.0 = real lens", look = true },
-        { key = "bloom", default = 1.0, lo = 0.0, hi = 8.0, step = 0.1, format = "%.1f", one = "1.0 = the game", look = true },
+        { key = "highlights", default = 1.0, lo = 0.0, hi = 8.0, step = 0.1, format = "%.1f", look = true },
+        { key = "bloom", default = 1.0, lo = 0.0, hi = 8.0, step = 0.1, format = "%.1f", look = true },
         { key = "blades", default = 0, values = { 0, 5, 6, 7, 8, 9 }, look = true },
         { key = "blade_rotation", default = 0, lo = 0, hi = 360, step = 5, format = "%.0f deg", needs = "blades", look = true },
         { key = "cat_eye", default = 0.0, lo = 0.0, hi = 1.0, step = 0.1, format = "%.1f", look = true },
@@ -27,42 +27,9 @@ local SECTIONS = {
     },
 }
 
-local TEXT = {
-    enabled = { "Bokeh on  (off = vanilla DoF)",
-        "Off = the game's own depth of field.\nHandy for quick before/after comparisons." },
-    strength = { "Strength",
-        "Blur size compared with vanilla: x1 = vanilla amount, x1.5 = default, above x2 = more than a real lens.\nPhoto Mode's aperture still sets the base (lowest = most blur)." },
-    sharp_depth = { "Sharp depth",
-        "Makes the sharp range around the focus wider or thinner, in the live view and in photos.\nPhoto Mode's aperture sets the range itself: lowest = razor thin with the biggest blur, higher = more in focus,\nslider at its maximum = everything sharp. Raise this if the nose or hair goes soft; 0 = a pure lens at every aperture." },
-    focus_view = { "Show what is in focus",
-        "Shows in green what is in focus.\nOnly visible while this overlay is open, so it never ends up in a photo." },
-    eye_focus = { "Autofocus on the eyes",
-        "Photo Mode's autofocus lands behind V, more so near the edge of the picture. This puts it on the nearest eye,\non the back of the head if V looks away, or on the body if the head is not in the picture.\nWith Photo Mode's autofocus off, your own focus distance is used." },
-    moving_camera = { "Real lens blur in Space photos",
-        "Space photos only: the camera moves a few centimetres between the frames of a photo, like light\nthrough a real lens. Cleaner hair and edges, no extra photo time. The live view stays the same." },
-    highlights = { "Highlights",
-        "How bright lights are in the picture, sharp or blurred.\n1 = like a real lens. More: brighter discs. Less: lights fade into the blur." },
-    bloom = { "Bloom strength",
-        "The soft glow around everything bright, sharp or blurred.\n1 = the game's own glow, 0 = none." },
-    blades = { "Aperture shape",
-        "Shape of the light discs.\nRound = modern lens; blades give polygon discs like a stopped-down lens.",
-        { "Round", "5 blades", "6 blades", "7 blades", "8 blades", "9 blades" } },
-    blade_rotation = { "Blade rotation",
-        "Turns the polygon discs. Only for shapes with blades." },
-    cat_eye = { "Cat-eye",
-        "Squashes the discs towards the corners of the picture, like a fast lens wide open." },
-    anamorphic = { "Anamorphic",
-        "Tall oval discs, the look of anamorphic film lenses. 1 = half as wide as tall." },
-    disc_edge = { "Disc edge",
-        "How each disc is filled.\nBelow 0: fades towards the rim (creamy). Above 0: bright rim (soap bubbles)." },
-    fringe = { "Colour fringe",
-        "Warm rim and bluish centre on the light discs, like an old lens.\nSubtle; pairs well with a bright disc edge. 0 = off." },
-    quality = { "Quality",
-        "Samples per pixel. Higher = smoother discs, slightly slower.\nA new choice takes a few seconds the first time.",
-        { "Fast (48)", "Normal (96)", "High (128)" } },
-    max_radius = { "Blur size limit",
-        "Caps the biggest discs; only matters when blur would exceed it.\nLower it if far lights look too big or grainy." },
-}
+local ENGLISH = require("text/en")
+local LANGUAGES = { ["zh-tw"] = { file = "text/zh-tw", letter = "中" } }
+local TEXT = ENGLISH
 
 local ROWS, DEFAULTS, LOOK_KEYS = {}, {}, {}
 for _, section in pairs(SECTIONS) do
@@ -74,34 +41,30 @@ for _, section in pairs(SECTIONS) do
 end
 
 local GOOD, BUSY, NOTE = { 0.55, 0.85, 0.55 }, { 1.0, 0.85, 0.35 }, { 1.0, 0.65, 0.35 }
-local STATES = {
-    ready       = { "Ready", GOOD },
-    building    = { "Getting ready, a few seconds...", BUSY },
-    asked       = { "Waiting for the plugin...", BUSY },
-    off         = { "Off: this is the game's own blur", NOTE },
-    closed      = { "Open Photo Mode to see changes", NOTE },
-    waiting     = { "Open Photo Mode to see changes", NOTE },
-    no_dof      = { "Turn on depth of field in Photo Mode", NOTE },
-    unsupported = { "Not made for this version of the game", NOTE },
-    blocked     = { "Can't work with this graphics setup", NOTE },
-    error       = { "Error, using the game's own blur", NOTE },
-    stopped     = { "Plugin not running: is RED4ext installed?", NOTE },
+local STATE_COLORS = {
+    ready       = GOOD,
+    building    = BUSY,
+    asked       = BUSY,
+    off         = NOTE,
+    closed      = NOTE,
+    waiting     = NOTE,
+    no_dof      = NOTE,
+    unsupported = NOTE,
+    blocked     = NOTE,
+    error       = NOTE,
+    stopped     = NOTE,
 }
 
 local PRESETS = {
-    { name = "Default",      hint = "Like a fast real lens: soft background, lights keep their colour.", v = {} },
-    { name = "Portrait",     hint = "Creamier background, slight cat-eye, lights stay calm.",
-      v = { strength = 2.5, cat_eye = 0.4, disc_edge = -0.5 } },
-    { name = "Big discs",    hint = "Big, bright, round discs, more than a real lens can do.",
-      v = { strength = 4.0, highlights = 2.5 } },
-    { name = "Night lights", hint = "Maximum discs for neon and city lights.",
-      v = { strength = 5.0, max_radius = 96, highlights = 2.5, cat_eye = 0.5 } },
-    { name = "Cinema",       hint = "Tall oval discs, like an anamorphic film lens.",
-      v = { strength = 2.5, anamorphic = 1.0, cat_eye = 0.3 } },
+    { key = "default", v = {} },
+    { key = "portrait", v = { strength = 2.5, cat_eye = 0.4, disc_edge = -0.5 } },
+    { key = "big_discs", v = { strength = 4.0, highlights = 2.5 } },
+    { key = "night_lights", v = { strength = 5.0, max_radius = 96, highlights = 2.5, cat_eye = 0.5 } },
+    { key = "cinema", v = { strength = 2.5, anamorphic = 1.0, cat_eye = 0.3 } },
 }
 
 local S = {}
-local overlayOpen = false
+local overlayOpen, languageChosen = false, false
 local dirty, lastSave = false, 0
 local before = nil
 local status, lastStatusRead, statusAsked = {}, -10, 0
@@ -259,7 +222,7 @@ local function speedUpFocus(dt)
     focusItem:ForceValue(math.max(FOCUS_MIN, math.min(100.0, v + dir * v * 0.8 * dt)), true)
 end
 
-registerForEvent("onOverlayOpen", function() overlayOpen = true; if live.focus_view then save() end end)
+registerForEvent("onOverlayOpen", function() overlayOpen, languageChosen = true, false; if live.focus_view then save() end end)
 registerForEvent("onOverlayClose", function() overlayOpen = false; if live.focus_view or dirty then save() end end)
 
 local function inPhotoMode()
@@ -319,7 +282,7 @@ local function drawNumber(value, label, row)
     if ImGui.ArrowButton(id .. "_dec", ImGuiDir.Left) then step = -row.step end
     ImGui.SameLine()
     ImGui.PushItemWidth(ImGui.GetFontSize() * 10)
-    if row.format then new, changed = ImGui.SliderFloat(id, value, row.lo, row.hi, value == 1 and row.one or row.format)
+    if row.format then new, changed = ImGui.SliderFloat(id, value, row.lo, row.hi, value == 1 and TEXT.one[row.key] or row.format)
     else new, changed = ImGui.SliderInt(id, value, row.lo, row.hi) end
     ImGui.PopItemWidth()
     ImGui.SameLine()
@@ -333,7 +296,7 @@ local function drawNumber(value, label, row)
 end
 
 local function drawRow(row)
-    local store, text = row.live and live or S, TEXT[row.key]
+    local store, text = row.live and live or S, TEXT.rows[row.key]
     local label, hint, names = text[1], text[2], text[3]
     local value, new = store[row.key], nil
     if row.needs then ImGui.BeginDisabled(S[row.needs] == 0) end
@@ -354,8 +317,22 @@ local function drawSection(name, title)
     for _, row in ipairs(SECTIONS[name]) do drawRow(row) end
 end
 
+local function drawState()
+    local state = STATE_COLORS[status.state] and status.state or "stopped"
+    local color = STATE_COLORS[state]
+    ImGui.TextColored(color[1], color[2], color[3], 1.0, TEXT.states[state])
+end
+
+local function chooseLanguage()
+    local ok, name = pcall(function() return Game.GetSettingsSystem():GetVar("/language", "OnScreen"):GetValue().value end)
+    local language = ok and LANGUAGES[name]
+    local drawable = language and ImGui.CalcTextSize(language.letter) > 0.8 * ImGui.GetFontSize()
+    TEXT = drawable and require(language.file) or ENGLISH
+end
+
 registerForEvent("onDraw", function()
     if not overlayOpen then return end
+    if not languageChosen then chooseLanguage(); languageChosen = true end
     if os.clock() - lastStatusRead > 0.1 then readStatus(); lastStatusRead = os.clock() end
 
     local _, screen = GetDisplayResolution()
@@ -363,9 +340,8 @@ registerForEvent("onDraw", function()
     if ImGui.Begin("3 Background Problem", ImGuiWindowFlags.AlwaysAutoResize) then
         _, panelY = ImGui.GetWindowPos()
         drawSection("switch")
-        local state = STATES[status.state] or STATES.stopped
-        ImGui.TextColored(state[2][1], state[2][2], state[2][3], 1.0, state[1])
-        if status.error and status.error ~= "" then help(status.error .. "\n\nMore in red4ext/plugins/PhotoBokeh/PhotoBokeh.log") end
+        drawState()
+        if status.error and status.error ~= "" then help(status.error .. "\n\n" .. TEXT.details .. " red4ext/plugins/PhotoBokeh/PhotoBokeh.log") end
         ImGui.Separator()
 
         ImGui.BeginDisabled(not S.enabled)
@@ -373,33 +349,32 @@ registerForEvent("onDraw", function()
             if i > 1 then ImGui.SameLine() end
             local active = isActive(p)
             if active then for _, part in ipairs({ ImGuiCol.Button, ImGuiCol.ButtonHovered, ImGuiCol.ButtonActive }) do ImGui.PushStyleColor(part, 0.20, 0.55, 0.35, 1.0) end end
-            if ImGui.Button(p.name) and not active then
+            if ImGui.Button(TEXT.presets[p.key][1]) and not active then
                 remember()
                 for _, k in ipairs(LOOK_KEYS) do S[k] = presetValue(p, k) end
                 dirty = true
             end
             if active then ImGui.PopStyleColor(3) end
-            if hovered() then ImGui.SetTooltip(p.hint) end
+            if hovered() then ImGui.SetTooltip(TEXT.presets[p.key][2]) end
         end
         drawSection("size")
-        drawSection("focus", "Focus")
-        drawSection("discs", "Light discs")
+        drawSection("focus", TEXT.focus)
+        drawSection("discs", TEXT.discs)
         ImGui.Spacing()
-        if ImGui.CollapsingHeader("Advanced") then drawSection("advanced") end
+        if ImGui.CollapsingHeader(TEXT.advanced) then drawSection("advanced") end
         ImGui.EndDisabled()
 
         ImGui.Spacing()
         ImGui.BeginDisabled(before == nil)
-        if ImGui.Button("Undo") then before, S = S, before; dirty = true end
+        if ImGui.Button(TEXT.undo[1]) then before, S = S, before; dirty = true end
         ImGui.EndDisabled()
-        if hovered() then ImGui.SetTooltip("Back to your own settings from before the last preset or reset.\nPress again to compare.") end
+        if hovered() then ImGui.SetTooltip(TEXT.undo[2]) end
         ImGui.SameLine()
-        if ImGui.Button("Reset to defaults") then remember(true); S = copyDefaults(); live.focus_view = false; dirty = true end
+        if ImGui.Button(TEXT.reset) then remember(true); S = copyDefaults(); live.focus_view = false; dirty = true end
 
         ImGui.Separator()
-        if status.state == "building" then ImGui.TextColored(state[2][1], state[2][2], state[2][3], 1.0, state[1])
-        else ImGui.TextDisabled("Photo Mode's aperture still sets the blur: lowest = most.") end
-        ImGui.TextDisabled("For a photo, close this overlay and press Space.")
+        if status.state == "building" then drawState() else ImGui.TextDisabled(TEXT.aperture) end
+        ImGui.TextDisabled(TEXT.photo)
     end
     ImGui.End()
 end)

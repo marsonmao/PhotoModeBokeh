@@ -67,6 +67,7 @@ The code is built in layers. A layer uses only those below it (`tests/layers.sh`
 | `src/base/` | log, version |
 | `src/shaders/` | the blur itself, one file per job; the build joins them into `PhotoBokeh.hlsl`, compiled when the game runs. `light`, `meter` and `near` are built into the DLL |
 | `src/cet/init.lua` | the panel and the focus slider |
+| `src/cet/text` | the panel's texts, one file per language |
 | `tests/` | offline tests |
 
 How it works: [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md). Details: [docs/INTERNALS.md](docs/INTERNALS.md). Why it is built this way: [docs/decisions](docs/decisions). Versions: [CHANGELOG.md](CHANGELOG.md).
