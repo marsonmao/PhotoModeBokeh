@@ -13,6 +13,8 @@ struct Game
 	bool exposureMask;
 
 	int camera, jitter;
+	float firstStep = 0;
+	int still_step() const { return (int)lroundf(-firstStep * 5) * 6; }
 	int turn() const { return camera + 0x10; }
 	int fov() const { return camera + 0x20; }
 	int aspect() const { return camera + 0x28; }
@@ -73,6 +75,7 @@ static const Game kGames[] = {
 		.exposureMask = true,
 		.camera = 0x2c50,
 		.jitter = 0x25c8,
+		.firstStep = -0.4f,
 		.viewRegister = RDI,
 		.viewUpdate = { 0xf3, 0x0f, 0x10, 0x8f, 0xc8, 0x25, 0, 0, 0x41, 0x0f, 0x2e, 0xc8, 0x74, 0x27, 0xf3, 0x0f, 0x10,
 			0x87, 0xcc, 0x25, 0, 0 },
