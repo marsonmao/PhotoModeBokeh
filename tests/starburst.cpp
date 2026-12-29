@@ -1,4 +1,5 @@
 #include "../src/PhotoBokeh.cpp"
+#include "card.h"
 #include "guard.h"
 #include <dxgi1_4.h>
 static const char *kHlsl = R"(
@@ -43,13 +44,14 @@ class Game12
   public:
 	ID3D12Device *d = nullptr;
 	double ms = 0;
-	explicit Game12(bool software)
+	Game12(bool software, bool guarded)
 	{
 		HMODULE dd = GetModuleHandleA("d3d12.dll");
 		IDXGIFactory4 *f = nullptr;
 		((HRESULT(WINAPI *)(REFIID, void **))GetProcAddress(LoadLibraryA("dxgi.dll"), "CreateDXGIFactory1"))(
 			__uuidof(IDXGIFactory4), (void **)&f);
 		IDXGIAdapter *ad = nullptr;
+		if (!software) need_free_card();
 		if (software) f->EnumWarpAdapter(__uuidof(IDXGIAdapter), (void **)&ad);
 		must(((PFN_D3D12_CREATE_DEVICE)GetProcAddress(dd, "D3D12CreateDevice"))(
 				 ad, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), (void **)&d),
@@ -76,8 +78,7 @@ class Game12
 		must(d->CreateComputePipelineState(&cd, __uuidof(ID3D12PipelineState), (void **)&count), "compute");
 		D3D12_COMMAND_QUEUE_DESC qd = {};
 		d->CreateCommandQueue(&qd, __uuidof(ID3D12CommandQueue), (void **)&queue);
-		d->CreateCommandAllocator(
-			D3D12_COMMAND_LIST_TYPE_DIRECT, __uuidof(ID3D12CommandAllocator), (void **)&memory);
+		d->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, __uuidof(ID3D12CommandAllocator), (void **)&memory);
 		d->CreateCommandList(
 			0, D3D12_COMMAND_LIST_TYPE_DIRECT, memory, nullptr, __uuidof(ID3D12GraphicsCommandList), (void **)&cl);
 		cl->Close();
@@ -85,7 +86,7 @@ class Game12
 		D3D12_DESCRIPTOR_HEAP_DESC hd = { D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1, D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0 };
 		d->CreateDescriptorHeap(&hd, __uuidof(ID3D12DescriptorHeap), (void **)&heap);
 		g_device = d;
-		guard::install(d);
+		if (guarded) guard::install(d);
 		counter = light_buffer(d, 256, false);
 	}
 	Image show(const Image &in, DXGI_FORMAT format)
@@ -289,6 +290,21 @@ static float light_at(Image &a, Image &b, float x, float y, float dx, float dy, 
 	}
 	return sum;
 }
+static int full_memory(Game12 &g)
+{
+	for (DXGI_FORMAT format : { DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT })
+		for (auto [w, h] : { std::pair{ 1280, 64 }, { 64, 1024 }, { 2560, 128 } })
+			for (float turn : { 0.f, 20.f, 45.f })
+			{
+				Image lamp(w, h, 0.05f);
+				lamp.lamp(w / 2, h / 2, 4, 400);
+				set_star(8, 5, turn, 16);
+				g.show(lamp, format);
+				must(g.d->GetDeviceRemovedReason(), "graphics card");
+			}
+	puts("ok    pictures that fill their memory to the last byte");
+	return 0;
+}
 static int picture_of(Game12 &g, char **a)
 {
 	FILE *f = fopen(a[1], "rb");
@@ -324,10 +340,12 @@ int main(int argc, char **argv)
 	if (!hooked) return puts("FAIL  hooks"), 1;
 	g_compile = (PFN_Compile)GetProcAddress(LoadLibraryA("d3dcompiler_47.dll"), "D3DCompile");
 	g_noteArgs = true;
-	Game12 g(argc < 7);
+	const bool full = argc == 2;
+	Game12 g(argc < 7, !full);
 	if (!stars_build(g.d, g_compile)) return 1;
 	g_mv = MvSettings();
 	if (argc >= 7) return picture_of(g, argv);
+	if (full) return full_memory(g);
 
 	const int W = 900, H = 720, X = 450, Y = 360;
 	for (DXGI_FORMAT format : { DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT })
@@ -361,8 +379,8 @@ int main(int argc, char **argv)
 						worst = std::max(worst, std::max(got / want, want / fmaxf(got, 1e-9f)));
 					}
 					const float u = t + step / 2;
-					between = fmaxf(between,
-						star.at(X + (int)(200 * cosf(u)), Y + (int)(200 * sinf(u)))[1] - none.at(5, 5)[1]);
+					between = fmaxf(
+						between, star.at(X + (int)(200 * cosf(u)), Y + (int)(200 * sinf(u)))[1] - none.at(5, 5)[1]);
 				}
 				check(worst < (format == DXGI_FORMAT_R11G11B10_FLOAT ? 1.4f : 1.1f) && between < 0.002f,
 					"%d blades turned by %g: %d rays, light off by %.0f %% at worst, %.4f between them", blades, turn,
@@ -373,7 +391,8 @@ int main(int argc, char **argv)
 		set_star(4, 6, 0, 2);
 		Image b = g.show(lamp, format);
 		const float n = light_at(a, none, X + 0.5f, Y + 60, 0, 1), m = light_at(b, none, X + 0.5f, Y + 60, 0, 1);
-		check(fabsf(n / m - 8) < 0.8f || format == DXGI_FORMAT_R11G11B10_FLOAT, "aperture 16 against 2: %.1f times", n / m);
+		check(fabsf(n / m - 8) < 0.8f || format == DXGI_FORMAT_R11G11B10_FLOAT, "aperture 16 against 2: %.1f times",
+			n / m);
 	}
 	for (float r : { 0.1f, 0.3f })
 	{

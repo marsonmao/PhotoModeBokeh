@@ -1,7 +1,7 @@
 #include "../src/PhotoBokeh.cpp"
 #include "guard.h"
 #include <dxgi1_4.h>
-static const int W = 333, H = 77;
+static int W = 333, H = 77;
 static const char *kHlsl = R"(
 cbuffer C : register(b0) { uint n; };
 float4 vs(uint i : SV_VertexID) : SV_Position { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0.5, 1); }
@@ -44,8 +44,10 @@ static HRESULT STDMETHODCALLTYPE same_address(ID3D12Device *d, const D3D12_HEAP_
 	++g_reused;
 	return S_OK;
 }
-int main()
+int main(int argc, char **)
 {
+	const bool full = argc > 1;
+	if (full) W = 1280, H = 64;
 	g_log = stdout;
 	g_mvReady = true;
 	MH_Initialize();
@@ -133,11 +135,12 @@ int main()
 		q->ExecuteCommandLists(1, &l);
 		q->Signal(fe, ++fv);
 		while (fe->GetCompletedValue() < fv) Sleep(0);
+		if (d->GetDeviceRemovedReason() != S_OK) puts("FAIL  the graphics card stopped"), exit(1);
 		al->Reset();
 		cl->Reset(al, nullptr);
 	};
 	g_device = d;
-	guard::install(d);
+	if (!full) guard::install(d);
 	if (!light_build(d, comp)) return 1;
 	int bad = 0;
 	ID3D12Resource *cnt = light_buffer(d, 256, false);
@@ -147,7 +150,7 @@ int main()
 	rb.Type = D3D12_HEAP_TYPE_READBACK;
 	D3D12_RESOURCE_DESC bd = cnt->GetDesc();
 	bd.Flags = D3D12_RESOURCE_FLAG_NONE;
-	bd.Width = 4096 * H;
+	bd.Width = ((UINT64)W * 8 + 255 & ~255ull) * H;
 	ID3D12Resource *back = nullptr;
 	d->CreateCommittedResource(&rb, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
 		__uuidof(ID3D12Resource), (void **)&back);
@@ -239,7 +242,7 @@ int main()
 				cl->SetComputeRoot32BitConstant(0, 3, 2);
 				cl->SetComputeRootUnorderedAccessView(1, cnt->GetGPUVirtualAddress());
 				cl->OMSetRenderTargets(1, &h1, FALSE, nullptr);
-				const D3D12_VIEWPORT vp = { 0, 0, W, H, 0, 1 };
+				const D3D12_VIEWPORT vp = { 0, 0, (float)W, (float)H, 0, 1 };
 				const D3D12_RECT sc = { 0, 0, W, H };
 				cl->RSSetViewports(1, &vp);
 				cl->RSSetScissorRects(1, &sc);
@@ -428,7 +431,7 @@ int main()
 		printf("%s  the photo is the middle value of the last three pictures: off by %.3f\n", ok ? "ok  " : "FAIL", w);
 		bad += !ok;
 	}
-	bad += !guard::report();
+	if (!full) bad += !guard::report();
 	puts(bad ? "FAILED" : "ALL PASS");
 	fflush(stdout);
 	TerminateProcess(GetCurrentProcess(), bad != 0);

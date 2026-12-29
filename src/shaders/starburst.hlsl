@@ -78,21 +78,29 @@ void Gather(uint2 p)
 	const float3 ray = lerp(Ray(first, along), Ray(min(first + 1, LineCount() - 1), along), at - first);
 	sum.Store2(a, Half2(Un(sum.Load2(a)) + float4(ray, 0)));
 }
-float3 Star(int2 p) { return Un(sum.Load2((clamp(p.y, 0, (int)SmallH - 1) * SmallW + clamp(p.x, 0, (int)SmallW - 1)) * 8)).rgb; }
+float3 Star(int2 p)
+{
+	return Un(sum.Load2((clamp(p.y, 0, (int)SmallH - 1) * SmallW + clamp(p.x, 0, (int)SmallW - 1)) * 8)).rgb;
+}
 void Show(uint2 p)
 {
 	if (p.x >= W || p.y >= H) return;
 	const float2 at = (p + 0.5) / Scale - 0.5, f = frac(at);
 	const int2 q = floor(at);
-	const float3 star = lerp(lerp(Star(q), Star(q + int2(1, 0)), f.x), lerp(Star(q + int2(0, 1)), Star(q + 1), f.x), f.y);
+	const float3 star =
+		lerp(lerp(Star(q), Star(q + int2(1, 0)), f.x), lerp(Star(q + int2(0, 1)), Star(q + 1), f.x), f.y);
 	Put(p, min(Get(p) + star * float3(1.11, 1, 0.85) * (Amount / kRoom), 60000));
 }
 [numthreads(64, 1, 1)]
 void main(uint3 group : SV_GroupID, uint i : SV_GroupIndex)
 {
 	const uint2 p = group.xy * 8 + uint2(i & 7, i >> 3);
-	if (Mode == 0) Shrink(p);
-	else if (Mode == 1) Sweep(group.x * 64 + i);
-	else if (Mode == 2) Gather(p);
-	else Show(p);
+	if (Mode == 0)
+		Shrink(p);
+	else if (Mode == 1)
+		Sweep(group.x * 64 + i);
+	else if (Mode == 2)
+		Gather(p);
+	else
+		Show(p);
 }

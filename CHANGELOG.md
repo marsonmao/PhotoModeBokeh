@@ -3,6 +3,8 @@
 ## Next version
 - New slider "Starburst": rays around bright lights, for shapes with blades. 1 = like a real lens, stronger the higher Photo Mode's aperture is.
   Off by default. The same live and in the photo.
+- Fixed: with Color Precision on Medium, a photo could read past the end of its own memory at some render sizes, 2560 x 1440 for example. That
+  could crash the game.
 
 ## 1.5.0
 - One file for game versions 2.31, 2.5 and 2.51.
