@@ -89,8 +89,10 @@ They are joined in this order (`SHADER_PARTS` in `env.sh`); a file only uses the
 
 ## Panel
 
-- A new setting = one field and one row in `Settings.h`, one row in `SECTIONS` and its text in `TEXT` in `init.lua`. `tests/lua.sh` fails if the
-  two sides differ in names, types or defaults.
+- A new setting = one field and one row in `Settings.h`, one row in `SECTIONS` in `init.lua` and its text in every file of
+  `src/cet/text`. `tests/lua.sh` fails if the sides differ in names, types, defaults or texts.
+- **A new language** = one file in `src/cet/text` and one row in `LANGUAGES`. The panel follows the game's own on-screen language. If CET's font cannot
+  draw it, the panel stays English instead of showing question marks.
 - CET has no eye positions: the eyes are at a fixed place on the head slot. There is no knee slot: legs are halfway between hips and foot.
 - The game hides the focus distance row while its autofocus is on. That is how the panel knows.
 - `photo_mode`, `focus_view`, `bodies` and `autofocus` are live state: written to `settings.json`, never restored from it.
