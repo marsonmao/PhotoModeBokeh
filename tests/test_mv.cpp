@@ -151,6 +151,54 @@ static void changed_code(const uint8_t *text, size_t size, const MvSites &s)
 	CHECK(mixed == others && others, "one place from another version: refused (%d of %d)", mixed, others);
 }
 
+static float g_steps[25][2];
+static const float *step_at(int n)
+{
+	static const float rest[2] = {};
+	return n < 0 ? rest : g_steps[n];
+}
+static void aim(float *jitter, int n)
+{
+	jitter[0] = -step_at(n)[0];
+	jitter[1] = step_at(n)[1];
+}
+static void game_steps(uint8_t *text, size_t size)
+{
+	static const Code kCentred = { 0x4c, 0x8b, 0xdc, 0x49, 0x89, 0x6b, 0x18, 0x56, 0x57, 0x41, 0x54, 0x41, 0x56, 0x41,
+		0x57, 0x48, 0x83, 0xec, 0x70, 0x48, 0x8b, 0x41, 8, 0x45, 0x33, 0xe4, 0x45, 0x8b, 0x38 };
+	static const Code kFromZero = { 0x45, 0x8b, 9, 0x48, 0x83, 0xc1, 8, 0x45, 0x8b, 0, 0xe9 };
+	const uint8_t *at = find_unique(text, size, kCentred);
+	if (!at) at = find_unique(text, size, kFromZero);
+	CHECK(at, "the game's own list of photo steps found");
+	if (!at) return;
+	struct
+	{
+		uint16_t across = 5;
+		uint32_t tiles[5] = { 1, 1, 1, 1, 1 };
+		float size = 1, overlap = 0;
+	} grid;
+	static_assert(offsetof(decltype(grid), size) == 0x18);
+	struct
+	{
+		void *pad;
+		const void *grid;
+	} call = { nullptr, &grid };
+	struct
+	{
+		void *steps;
+		uint32_t cap, num;
+	} list = { g_steps, 25, 0 };
+	uint32_t row = 0, column = 0;
+	reinterpret_cast<void (*)(void *, void *, uint32_t *, uint32_t *)>(const_cast<uint8_t *>(at))(
+		&call, &list, &row, &column);
+	bool same = list.num == 25;
+	for (int n = 0; n < 25; ++n)
+		for (int c = 0; c < 2; ++c)
+			same &= fabsf(g_steps[n][c] - g_game->firstStep - 0.2f * (c ? n / 5 : n % 5)) < 1e-5f;
+	CHECK(same, "game %s: its %u photo steps go from %.1f to %.1f, as the mod expects", g_game->name, list.num,
+		g_steps[0][0], g_steps[24][1]);
+}
+
 static void known_game(const char *exe)
 {
 	HMODULE module = nullptr;
@@ -166,6 +214,7 @@ static void known_game(const char *exe)
 		(unsigned long long)(s.view - base), (unsigned long long)(s.add - base), (unsigned long long)(s.fin - base));
 	if (found != g_game) return;
 	changed_code(text, size, s);
+	game_steps(text, size);
 
 	uint8_t head[8];
 	memcpy(head, s.view, 8);
@@ -237,6 +286,8 @@ int main(int argc, char **argv)
 		if (!strcmp(game.name, argv[1])) g_game = &game;
 	stub_rbx = g_game->viewRegister == RBX;
 	MH_Initialize();
+	for (int n = 0; n < 25; ++n)
+		for (int c = 0; c < 2; ++c) g_steps[n][c] = g_game->firstStep + 0.2f * (c ? n / 5 : n % 5);
 	if (argc > 3) known_game(argv[3]);
 	known_shaders();
 	{
@@ -280,8 +331,7 @@ int main(int argc, char **argv)
 		for (int i = 0; i < 33; ++i)
 		{
 			const int n = i < 8 ? 0 : i - 8;
-			F(g_game->jitter)[0] = -0.2f * (n % 5);
-			F(g_game->jitter)[1] = 0.2f * (n / 5);
+			aim(F(g_game->jitter), i - 8);
 			regs &= stub_check(v.data()) == 1;
 			if (i == 20)
 			{
@@ -316,16 +366,15 @@ int main(int argc, char **argv)
 				F(g_game->shift())[1] == 0 && !g_photo.running(),
 			"after the photo: camera exactly restored");
 		g_mv.movingCamera = false;
-		F(g_game->jitter)[0] = F(g_game->jitter)[1] = 0;
+		aim(F(g_game->jitter), -1);
 		g_live.cam = {};
 		stub_check(v.data());
 		CHECK(!memcmp(pos, home, 12) && !g_photo.running() && g_live.cam.at && !memcmp(g_live.cam.pos, home, 12),
 			"switched off: photo frames untouched, camera known for the focus");
-		F(g_game->jitter)[0] = -0.8f;
-		F(g_game->jitter)[1] = 0.8f;
+		aim(F(g_game->jitter), 24);
 		stub_check(v.data());
 		g_mv.movingCamera = true;
-		F(g_game->jitter)[0] = F(g_game->jitter)[1] = 0;
+		aim(F(g_game->jitter), -1);
 		g_live.dofAt = GetTickCount64();
 		stub_check(v.data());
 		CHECK(g_photo.running() && memcmp(pos, home, 12), "on again right after a photo without it");
@@ -333,7 +382,7 @@ int main(int argc, char **argv)
 		stub_check(v.data());
 		CHECK(!memcmp(pos, home, 12), "camera restored again");
 		F(g_game->shift())[0] = 5;
-		F(g_game->jitter)[0] = F(g_game->jitter)[1] = 0;
+		aim(F(g_game->jitter), -1);
 		g_photo.updateAt = 0;
 		stub_check(v.data());
 		CHECK(!g_photo.running() && !memcmp(pos, home, 12) && F(g_game->shift())[0] == 5,
@@ -361,7 +410,7 @@ int main(int argc, char **argv)
 				}
 				g_photoSet = true;
 			});
-			F(g_game->jitter)[0] = F(g_game->jitter)[1] = 0;
+			aim(F(g_game->jitter), -1);
 			stub_check(v.data());
 			slow.join();
 			CHECK(g_photo.running() && g_mv.move < 0.2f,
@@ -442,6 +491,7 @@ int main(int argc, char **argv)
 		g_mv.hdr = true;
 		g_mv.gap = 0.5f;
 		g_lightReady = true;
+		const float low = g_steps[0][0] - 1e-6f, high = g_steps[24][0] + 1e-6f, middle = (low + high) / 2;
 		for (auto &t : cases)
 		{
 			memcpy(pos, home, 12);
@@ -458,8 +508,8 @@ int main(int argc, char **argv)
 			for (int i = 0; i < t.warm + 25; ++i)
 			{
 				const int n = i < t.warm ? 0 : i - t.warm;
-				if (t.writes || i == 0 || n > 0)
-					F(g_game->jitter)[0] = -0.2f * (n % 5), F(g_game->jitter)[1] = 0.2f * (n / 5);
+				const float *was = step_at(i - 1 - t.warm), *want = step_at(i - t.warm);
+				if (t.writes || !i || memcmp(was, want, sizeof *g_steps)) aim(F(g_game->jitter), i - t.warm);
 				bad += stub_check(v.data()) != 1;
 				const int m = g_photo.frames.idx[(g_photo.frames.num - 1) & 63];
 				const float x = F(g_game->jitter)[0], y = F(g_game->jitter)[1];
@@ -471,7 +521,7 @@ int main(int argc, char **argv)
 					if (n > 0) bad += m != n || photo_sample(GameView{ v.data() }) != n;
 					continue;
 				}
-				bad += m != (n < kLens ? n : kShow) || x < -0.8f || x > 0 || y < 0 || y > 0.8f;
+				bad += m != (n < kLens ? n : kShow) || -x < low || -x > high || y < low || y > high;
 				if (n == 0)
 					g_photo.lightFrames = 1, jx = x, jy = y, all = 1;
 				else if (n < kLens)
@@ -486,8 +536,8 @@ int main(int argc, char **argv)
 			}
 			const bool ok = !bad &&
 				(!t.runs ||
-					(all == kLens && shows == 3 && fabsf(jx / kLens + 0.4f) < 0.001f &&
-						fabsf(jy / kLens - 0.4f) < 0.001f));
+					(all == kLens && shows == 3 && fabsf(jx / kLens + middle) < 0.001f &&
+						fabsf(jy / kLens - middle) < 0.001f));
 			F(g_game->jitter)[0] = F(g_game->jitter)[1] = 1;
 			stub_check(v.data());
 			CHECK(ok && !memcmp(pos, home, 12) && F(g_game->jitter)[0] == 1 && !g_photo.running(),
@@ -504,8 +554,7 @@ int main(int argc, char **argv)
 		for (auto &t : twice)
 		{
 			auto sample = [&](int n) {
-				F(g_game->jitter)[0] = -0.2f * (n % 5);
-				F(g_game->jitter)[1] = 0.2f * (n / 5);
+				aim(F(g_game->jitter), n);
 				stub_check(v.data());
 				return hypotf((pos[0] - home[0]) / 131072.f, (pos[2] - home[2]) / 131072.f);
 			};
@@ -516,7 +565,7 @@ int main(int argc, char **argv)
 			stub_check(v.data());
 			g_live.nearOver = 0.81f;
 			g_live.nearAt = g_live.dofAt = GetTickCount64();
-			for (int i = 0; i < 33; ++i) sample(i < 8 ? 0 : i - 8);
+			for (int i = 0; i < 33; ++i) sample(i - 8);
 			const bool gaveUp = !g_photo.lit;
 			const float slowed = g_mv.move;
 			{
@@ -593,13 +642,11 @@ int main(int argc, char **argv)
 							if (trouble == 4) *F(g_game->fov()) = 999;
 							if (trouble == 5) g_complete = g_photoSet = false;
 						}
-						const int n = i < 0 ? 0 : i;
 						memcpy(pos, home, 12);
 						F(g_game->shift())[0] = F(g_game->shift())[1] = 0;
-						F(g_game->jitter)[0] = -0.2f * (n % 5);
-						F(g_game->jitter)[1] = 0.2f * (n / 5);
+						aim(F(g_game->jitter), i);
 						broken += stub_check(v.data()) != 1;
-						if (r == rounds - 1) g_photo.lightFrames = n + 1;
+						if (r == rounds - 1) g_photo.lightFrames = std::max(i, 0) + 1;
 						const bool moving = g_photo.on && g_photo.frames.num > 0;
 						halfAlone += photo_shaders_in_use() && !moving;
 						gameBlur += g_photo.on && !active();

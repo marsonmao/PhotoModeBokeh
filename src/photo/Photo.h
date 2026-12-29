@@ -46,7 +46,7 @@ struct Photo
 	std::atomic<ULONGLONG> shadersGivenAt{ 0 };
 	ULONGLONG updateAt = 0;
 	int updates = 0;
-	int lastSample = 0;
+	std::atomic<int> lastSample{ 0 };
 
 	float focus = 0;
 	float coc = 0;

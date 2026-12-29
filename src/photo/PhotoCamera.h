@@ -38,10 +38,13 @@ static ViewState *find_view(const uint8_t *at)
 
 static int photo_sample(const GameView &view)
 {
-	const float a = -view.jitter()[0] * 5, b = view.jitter()[1] * 5;
+	const float a = (-view.jitter()[0] - g_game->firstStep) * 5, b = (view.jitter()[1] - g_game->firstStep) * 5;
 	const int i = (int)lroundf(a), j = (int)lroundf(b);
 	const bool on_grid = fabsf(a - i) < 0.02f && fabsf(b - j) < 0.02f;
-	return on_grid && i >= 0 && i <= 4 && j >= 0 && j <= 4 ? i + 5 * j : -1;
+	if (!on_grid || i < 0 || i > 4 || j < 0 || j > 4) return -1;
+	const int sample = i + 5 * j, still = g_game->still_step(), last = g_photo.lastSample;
+	const bool warm_up = sample == still && last != still - 1 && last != still;
+	return warm_up ? 0 : sample;
 }
 static bool starts_photo(int sample, ULONGLONG now)
 {
@@ -123,6 +126,7 @@ static void end_photo()
 	drop_photo();
 	g_photo.seenAt = 0;
 	g_photo.updateAt = 0;
+	g_photo.lastSample = 0;
 	g_photo.focus = 0;
 	for (auto &v : g_views) v.view = nullptr;
 }
@@ -149,8 +153,8 @@ static int light_frame(int sample, const GameView &view)
 	}
 	if (!p.lit) return sample;
 	const int frame = sample < kLens ? sample : kShow;
-	view.jitter()[0] = -lens_jitter(frame, 7);
-	view.jitter()[1] = lens_jitter(frame, 3);
+	view.jitter()[0] = -g_game->firstStep - lens_jitter(frame, 7);
+	view.jitter()[1] = g_game->firstStep + lens_jitter(frame, 3);
 	return frame;
 }
 

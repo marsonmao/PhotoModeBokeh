@@ -9,3 +9,6 @@ after the values we read. The camera code was moved and compiled differently; th
 and the mod changes nothing.
 
 **Trade-off:** one entry per version to keep. A new version is first checked offline, on its program file and its shader cache.
+
+**Photo steps:** 2.51 spreads the 25 frames of a photo around the middle of a pixel (-0.4 to 0.4), 2.31 and 2.5 start at its corner (0 to 0.8).
+`tests/run.sh` runs each game's own step list and compares it with `firstStep`.
