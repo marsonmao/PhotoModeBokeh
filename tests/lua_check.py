@@ -9,7 +9,7 @@ def plain(t): return {k: (list(v.values()) if lupa.lua_type(v) == "table" else v
 def write(name, t): files[name] = t
 G = L.globals(); G.py_status = lambda: json.dumps(state); G.py_write = write
 G.json = L.table_from({"decode": lambda t: table(json.loads(t)), "encode": lambda t: json.dumps(plain(t))})
-stack = {"disabled": 0, "color": 0, "width": 0, "repeat": 0, "window": 0}; off = []; photo = [True]; G.py_photo = lambda: photo[0]
+stack = {"disabled": 0, "color": 0, "width": 0, "repeat": 0, "window": 0}; off = []; photo = [True]; asked = []; G.py_photo = lambda: (asked.append(1), photo[0])[1]
 def push(k): stack[k] += 1
 def pop(k): stack[k] -= 1; assert stack[k] >= 0, k
 def control(kind, name): seen[name] = kind; (disabled.append(name) if any(off) else None); return act.pop(name, None) if not any(off) else None
@@ -87,7 +87,7 @@ t0 = G.now; act["Portrait"] = True; k = 0; files.clear()
 while "settings.json" not in files and k < 60: frame(); k += 1
 check(k <= 3, "a click is written after %d frames" % k)
 s = do([n for n in names if n.startswith("Bokeh on")][0]); check(not s["enabled"] and "Strength" .join(["##", ""]) in disabled and "Portrait" in disabled, "off: the look is greyed out"); check(not any(n.startswith("Bokeh on") for n in disabled), "but it can be switched on again"); do([n for n in names if n.startswith("Bokeh on")][0])
-photo[0] = False; [frame() for _ in range(9)]; a = saved(); [f() for f in hot.values()]; [frame() for _ in range(3)]; check(saved() == a, "keys do nothing outside Photo Mode"); photo[0] = True; [frame() for _ in range(9)]; a = saved(); [f() for f in hot.values()]; check(saved()["enabled"] != a["enabled"], "and work in it"); hot["pb_toggle"]()
+photo[0] = False; [frame() for _ in range(9)]; a = saved(); [f() for f in hot.values()]; [frame() for _ in range(3)]; check(saved() == a, "keys do nothing outside Photo Mode"); photo[0] = True; [frame() for _ in range(60)]; a = saved(); [f() for f in hot.values()]; check(saved()["enabled"] != a["enabled"], "and work in it"); hot["pb_toggle"]()
 for _ in range(50): hot["pb_stronger"]()
 check(saved()["strength"] == 6, "stronger stops at the end"); lines = {}
 for st in ("ready", "building", "off", "closed", "waiting", "no_dof", "unsupported", "blocked", "error", "stopped", "???"): state["state"] = st; [frame() for _ in range(8)]; lines[st] = texts[0]
@@ -119,4 +119,10 @@ for a, b in zip(samples, got): lost |= {k for k in a if b is None or k not in b 
 check(len(got) == len(samples) and not lost, "the plugin reads all %d values of %d files as the panel wrote them %s" % (len(samples[-1]), len(samples), sorted(lost)))
 import re; named = [q for f in (sys.argv[1], "README.md") for q in re.findall(r"[^\n]*aperture[^\n]*", open(f, encoding="utf-8").read()) if re.search(r"\b(1|1\.0|100) = ", q)]
 check(not named, "no text names a fixed end of the game's aperture slider %s" % [q[:60] for q in named])
+def frames_until(on):
+    photo[0] = on; n = 0
+    while saved()["photo_mode"] != on and n < 200: frame(); n += 1
+    return n * .017
+out = frames_until(False); [frame() for _ in range(150)]; asked.clear(); [frame() for _ in range(600)]; calls = len(asked); alone = frames_until(True); frames_until(False); [frame() for _ in range(60)]; L.execute("added(person(false))"); told = frames_until(True)
+check(calls <= 11, "outside Photo Mode the panel asks the game %d times in 10 s" % calls); check(out < .15 and told < .15 and alone < 1.1, "leaving Photo Mode is noticed after %.2f s, entering after %.2f s, without the game's sign after %.2f s" % (out, told, alone))
 L.execute("events.onOverlayClose()"); frame(); check(not seen and not saved()["focus_view"], "closed: nothing drawn, no green in photos"); sys.exit(bad)

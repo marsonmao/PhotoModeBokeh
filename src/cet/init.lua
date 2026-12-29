@@ -107,6 +107,7 @@ local before = nil
 local status, lastStatusRead, statusAsked = {}, -10, 0
 local live = { photo_mode = false, focus_view = false, autofocus = true, bodies = {} }
 local lastModeCheck = -10
+local openingUntil = -10
 local panelY = 0
 
 local characters = {}
@@ -238,6 +239,7 @@ registerForEvent("onInit", function()
     askStatus()
 
     ObserveAfter("PhotoModePlayerEntityComponent", "SetupInventory", function(component)
+        openingUntil = os.clock() + 2
         for _, c in ipairs(characters) do if c == component then return end end
         characters[#characters + 1] = component
     end)
@@ -268,7 +270,8 @@ local function inPhotoMode()
 end
 
 registerForEvent("onUpdate", function(dt)
-    if os.clock() - lastModeCheck > 0.1 then
+    local expected = live.photo_mode or os.clock() < openingUntil
+    if os.clock() - lastModeCheck > (expected and 0.1 or 1) then
         lastModeCheck = os.clock()
         local on = inPhotoMode()
         if on ~= live.photo_mode then
