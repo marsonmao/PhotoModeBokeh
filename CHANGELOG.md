@@ -1,9 +1,8 @@
 # Changelog
 
-## 1.5.0 (beta)
+## 1.5.0
 - One file for game versions 2.31, 2.5 and 2.51.
 - On a game version the mod does not know, it no longer touches the graphics functions at all.
-- Beta 2, fixed on game 2.51: photos now use the real lens blur, and the "Shaking...hold up" message no longer pops up again and again.
 
 ## 1.4.1
 - New slider "Bloom strength": the soft glow around everything bright. 1 = the game's own glow, 0 = none. The same live and in the photo.
