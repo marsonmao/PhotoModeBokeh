@@ -10,7 +10,10 @@ The part of a light that lands further than r away is 2 x wavelength x f-number 
 spreads a little further than blue.
 
 **How it is drawn:** 1 / r^2 is the sum of five fading trails, 4 % off up to the full width of the picture. A trail needs one step per
-pixel however long the ray is.
+pixel however long the ray is. Lines are cut into blocks of 64 steps that run side by side: first each block alone, then the light arriving from the
+blocks before it. The rays are drawn at about 720 lines, live and in photos: 1080 lines look the same.
+
+**Cost** on an RX 7900 XTX: 1.4 ms per frame at 2560 x 1440 with 6 blades, 2.8 ms with 9. Nothing at 0.
 
 **Rejected:**
 - The game's own glow as the source: its first step cuts lights off at 7, so a lamp and the sun would get the same star.

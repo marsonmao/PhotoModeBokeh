@@ -13,7 +13,7 @@ static const char kStarInputs[] = "uint SmallW, SmallH, Scale, Mode, Steep; floa
 struct StarGpu
 {
 	PictureShader shader;
-	ID3D12Resource *pic = nullptr, *lamps = nullptr, *rays = nullptr, *sum = nullptr;
+	ID3D12Resource *pic = nullptr, *lamps = nullptr, *rays = nullptr, *sum = nullptr, *blocks = nullptr;
 	UINT64 size = 0;
 	ULONGLONG used = 0;
 	bool broken = false;
@@ -50,14 +50,15 @@ static bool stars_build(ID3D12Device *dev, PFN_Compile compile)
 	const auto UAV = D3D12_ROOT_PARAMETER_TYPE_UAV;
 	const bool ok = build_picture_shader(dev, compile,
 		{ "starburst", kStarShader, kStarInputs, 11,
-			{ root_buffer(UAV, 0), root_buffer(UAV, 1), root_buffer(UAV, 2), root_buffer(UAV, 3) } },
+			{ root_buffer(UAV, 0), root_buffer(UAV, 1), root_buffer(UAV, 2), root_buffer(UAV, 3),
+				root_buffer(UAV, 4) } },
 		g_stars.shader);
 	g_stars.broken = !ok;
 	return ok;
 }
 static void stars_drop()
 {
-	for (ID3D12Resource **buffer : { &g_stars.pic, &g_stars.lamps, &g_stars.rays, &g_stars.sum })
+	for (ID3D12Resource **buffer : { &g_stars.pic, &g_stars.lamps, &g_stars.rays, &g_stars.sum, &g_stars.blocks })
 		retire(std::exchange(*buffer, nullptr), 2000);
 	g_stars.size = 0;
 }
@@ -72,7 +73,7 @@ class StarPass
   public:
 	StarPass(ID3D12GraphicsCommandList *cl, const Picture &to) : cl(cl), to(to)
 	{
-		const uint32_t scale = std::max(1u, (to.height + 540) / 1080);
+		const uint32_t scale = std::max(1u, (to.height + 360) / 720);
 		c = { to.width, to.height, to.pitch, (uint32_t)to.format, to.width / scale, to.height / scale, scale };
 	}
 
@@ -86,9 +87,10 @@ class StarPass
 		ID3D12Device *dev = g_device.load();
 		g.pic = light_buffer(dev, to.bytes(), false);
 		g.lamps = light_buffer(dev, small, false);
-		g.rays = light_buffer(dev, pixel * longest * (c.smallW + c.smallH + 2), false);
+		g.rays = light_buffer(dev, pixel * longest * line_count(), false);
 		g.sum = light_buffer(dev, small, false);
-		if (!g.pic || !g.lamps || !g.rays || !g.sum) return "no memory";
+		g.blocks = light_buffer(dev, kBlockBytes * blocks(longest) * line_count(), false);
+		if (!g.pic || !g.lamps || !g.rays || !g.sum || !g.blocks) return "no memory";
 		g.size = size;
 		logf("starburst: %u x %u, stars at 1/%u", to.width, to.height, c.scale);
 		return nullptr;
@@ -102,23 +104,30 @@ class StarPass
 		change_states(cl, { { to.texture, TARGET, COPY_FROM }, { g.pic, COMMON, COPY_TO } });
 		copy_picture(cl, to, g.pic, false);
 		change_states(cl, { { to.texture, COPY_FROM, COPY_TO }, { g.pic, COPY_TO, ACCESS } });
-		change_states(cl, { { g.lamps, COMMON, ACCESS }, { g.rays, COMMON, ACCESS }, { g.sum, COMMON, ACCESS } });
-		run(kShrink, c.smallW, c.smallH);
+		change_states(cl,
+			{ { g.lamps, COMMON, ACCESS }, { g.rays, COMMON, ACCESS }, { g.sum, COMMON, ACCESS },
+				{ g.blocks, COMMON, ACCESS } });
+		run(kShrink, across(c.smallW), across(c.smallH));
 		for (const StarLine &line : lines)
 		{
 			c.line = line;
-			run(kSweep, c.smallW + c.smallH + 2, 1);
-			run(kGather, c.smallW, c.smallH);
+			const UINT along = blocks(line.steep ? c.smallH : c.smallW);
+			run(kMeasure, line_count() / 64 + 1, along);
+			run(kJoin, line_count() / 64 + 1, 2);
+			run(kSweep, line_count() / 64 + 1, along);
+			run(kGather, across(c.smallW), across(c.smallH));
 		}
-		run(kShow, to.width, to.height);
-		change_states(cl, { { g.lamps, ACCESS, COMMON }, { g.rays, ACCESS, COMMON }, { g.sum, ACCESS, COMMON } });
+		run(kShow, across(to.width), across(to.height));
+		change_states(cl,
+			{ { g.lamps, ACCESS, COMMON }, { g.rays, ACCESS, COMMON }, { g.sum, ACCESS, COMMON },
+				{ g.blocks, ACCESS, COMMON } });
 		change_states(cl, { { g.pic, ACCESS, COPY_FROM } });
 		copy_picture(cl, to, g.pic, true);
 		change_states(cl, { { to.texture, COPY_TO, TARGET }, { g.pic, COPY_FROM, COMMON } });
 	}
 
   private:
-	enum Mode : uint32_t { kShrink, kSweep, kGather, kShow };
+	enum Mode : uint32_t { kShrink, kMeasure, kJoin, kSweep, kGather, kShow };
 	struct Constants
 	{
 		uint32_t width, height, pitch, format, smallW, smallH, scale;
@@ -130,6 +139,11 @@ class StarPass
 	const Picture &to;
 	Constants c;
 
+	static constexpr UINT kBlock = 64, kBlockBytes = 2 * 5 * 12;
+	static UINT blocks(UINT64 steps) { return (UINT)((steps + kBlock - 1) / kBlock); }
+	static UINT across(UINT pixels) { return (pixels + 7) / 8; }
+	UINT line_count() const { return c.smallW + c.smallH + 2; }
+
 	void run(Mode mode, UINT x, UINT y)
 	{
 		const StarGpu &g = g_stars;
@@ -138,15 +152,12 @@ class StarPass
 		o_RootSig(cl, g.shader.rs);
 		o_Consts(cl, 0, sizeof c / 4, &c, 0);
 		UINT i = 0;
-		for (ID3D12Resource *buffer : { g.pic, g.lamps, g.rays, g.sum })
+		for (ID3D12Resource *buffer : { g.pic, g.lamps, g.rays, g.sum, g.blocks })
 			o_RootBuf[2](cl, ++i, buffer->GetGPUVirtualAddress());
-		if (mode == kSweep)
-			o_Dispatch(cl, (x + 63) / 64, 1, 1);
-		else
-			o_Dispatch(cl, (x + 7) / 8, (y + 7) / 8, 1);
+		o_Dispatch(cl, x, y, 1);
 		change_states(cl,
 			{ { g.pic, ACCESS, ACCESS }, { g.lamps, ACCESS, ACCESS }, { g.rays, ACCESS, ACCESS },
-				{ g.sum, ACCESS, ACCESS } });
+				{ g.sum, ACCESS, ACCESS }, { g.blocks, ACCESS, ACCESS } });
 	}
 };
 

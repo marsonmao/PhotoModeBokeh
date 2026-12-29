@@ -44,6 +44,7 @@ class Game12
   public:
 	ID3D12Device *d = nullptr;
 	double ms = 0;
+	int draws = 1;
 	Game12(bool software, bool guarded)
 	{
 		HMODULE dd = GetModuleHandleA("d3d12.dll");
@@ -151,7 +152,7 @@ class Game12
 		cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 		cl->SetGraphicsRootSignature(drawn);
 		cl->SetPipelineState(pso);
-		cl->DrawInstanced(3, 1, 0, 0);
+		for (int i = 0; i < draws; ++i) cl->DrawInstanced(3, 1, 0, 0);
 		cl->SetPipelineState(count);
 		cl->Dispatch(1, 1, 1);
 		++shown;
@@ -322,8 +323,9 @@ static int picture_of(Game12 &g, char **a)
 	fclose(f);
 	set_star(atof(a[3]), atoi(a[4]), atof(a[5]), atof(a[6]));
 	Image o = g.show(in, DXGI_FORMAT_R16G16B16A16_FLOAT);
-	g.show(in, DXGI_FORMAT_R16G16B16A16_FLOAT);
-	printf("%d x %d: %.2f ms\n", in.w, in.h, g.ms);
+	double ms[2];
+	for (int k = 0; k < 2; ++k) g.draws = k ? 41 : 1, g.show(in, DXGI_FORMAT_R16G16B16A16_FLOAT), ms[k] = g.ms;
+	printf("%d x %d: %.2f ms a frame\n", in.w, in.h, (ms[1] - ms[0]) / 40);
 	f = fopen(a[2], "wb");
 	fwrite(o.rgb.data(), 4, o.rgb.size(), f);
 	fclose(f);

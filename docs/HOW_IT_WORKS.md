@@ -23,7 +23,7 @@ shader). The blur itself only averages, as a lens does. At 1 the rule changes no
 **Bloom strength.** The game adds its glow in the tone mapping pass, after the blur. The slider multiplies that one value
 (`src/passes/Bloom.h`, [why](decisions/20261228-bloom.md)).
 
-**Starburst.** Right after the last pass, everything brighter than white is copied into a smaller picture. For each blade direction one sweep
+**Starburst.** Right after the last pass, everything brighter than white is copied into a picture of about 720 lines. For each blade direction one sweep
 forward and one back along every line carries that light on and lets it fade as a real aperture does; the result is added to the picture
 (`src/passes/Starburst.h`, [why](decisions/20261229-starburst.md)). At 0, or with a round aperture, nothing runs.
 

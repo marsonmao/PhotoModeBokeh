@@ -1,7 +1,8 @@
 RWByteAddressBuffer lamps : register(u1);
 RWByteAddressBuffer rays : register(u2);
 RWByteAddressBuffer sum : register(u3);
-static const uint kTrails = 5;
+RWByteAddressBuffer blocks : register(u4);
+static const uint kTrails = 5, kBlock = 64;
 static const float kFade[kTrails] = { 0.62056281, 0.15945272, 0.042011483, 0.010881871, 0.0023050477 },
 				   kPart[kTrails] = { 0.15516835, 0.02473839, 0.0021678986, 0.00016057857, 0.0000099935621 };
 static const float kRoom = 64;
@@ -37,23 +38,56 @@ struct Trails
 		for (uint i = 0; i < kTrails; ++i)
 			light[i] = (light[i] + lamp * (kPart[i] * kRoom * each)) * exp(-kFade[i] * each);
 	}
+	void Cross(Trails block, float each)
+	{
+		for (uint i = 0; i < kTrails; ++i) light[i] = light[i] * exp(-kFade[i] * each * kBlock) + block.light[i];
+	}
 };
-void Sweep(uint row)
+float Each() { return sqrt(1 + Slope * Slope); }
+uint BlockCount() { return (Along() + kBlock - 1) / kBlock; }
+uint BlockAt(uint row, uint block, bool back) { return ((row * BlockCount() + block) * 2 + back) * kTrails * 12; }
+Trails Saved(uint row, uint block, bool back)
+{
+	Trails t;
+	for (uint i = 0; i < kTrails; ++i) t.light[i] = asfloat(blocks.Load3(BlockAt(row, block, back) + i * 12));
+	return t;
+}
+void Save(uint row, uint block, bool back, Trails t)
+{
+	for (uint i = 0; i < kTrails; ++i) blocks.Store3(BlockAt(row, block, back) + i * 12, asuint(t.light[i]));
+}
+void SweepBlock(uint row, uint block, bool draw)
+{
+	if (row >= LineCount() || block >= BlockCount()) return;
+	const uint first = block * kBlock, last = min(first + kBlock, Along());
+	uint i;
+	Trails t = (Trails)0;
+	if (draw) t = Saved(row, block, false);
+	for (i = first; i < last; ++i)
+	{
+		if (draw) rays.Store2((row * Along() + i) * 8, Half2(float4(t.Sum(), 0)));
+		t.Take(LampOnLine(row, i), Each());
+	}
+	if (!draw) Save(row, block, false, t);
+	t = (Trails)0;
+	if (draw) t = Saved(row, block, true);
+	for (i = last; i-- > first;)
+	{
+		if (draw) rays.Store2((row * Along() + i) * 8, Half2(float4(Ray(row, i) + t.Sum(), 0)));
+		t.Take(LampOnLine(row, i), Each());
+	}
+	if (!draw) Save(row, block, true, t);
+}
+void JoinBlocks(uint row, bool back)
 {
 	if (row >= LineCount()) return;
-	const float each = sqrt(1 + Slope * Slope);
-	Trails t = (Trails)0;
-	uint i;
-	for (i = 0; i < Along(); ++i)
+	Trails arriving = (Trails)0;
+	for (uint i = 0; i < BlockCount(); ++i)
 	{
-		rays.Store2((row * Along() + i) * 8, Half2(float4(t.Sum(), 0)));
-		t.Take(LampOnLine(row, i), each);
-	}
-	t = (Trails)0;
-	for (i = Along(); i-- > 0;)
-	{
-		rays.Store2((row * Along() + i) * 8, Half2(float4(Ray(row, i) + t.Sum(), 0)));
-		t.Take(LampOnLine(row, i), each);
+		const uint block = back ? BlockCount() - 1 - i : i;
+		const Trails own = Saved(row, block, back);
+		Save(row, block, back, arriving);
+		arriving.Cross(own, Each());
 	}
 }
 void Shrink(uint2 p)
@@ -95,11 +129,16 @@ void Show(uint2 p)
 void main(uint3 group : SV_GroupID, uint i : SV_GroupIndex)
 {
 	const uint2 p = group.xy * 8 + uint2(i & 7, i >> 3);
+	const uint row = group.x * 64 + i;
 	if (Mode == 0)
 		Shrink(p);
 	else if (Mode == 1)
-		Sweep(group.x * 64 + i);
+		SweepBlock(row, group.y, false);
 	else if (Mode == 2)
+		JoinBlocks(row, group.y);
+	else if (Mode == 3)
+		SweepBlock(row, group.y, true);
+	else if (Mode == 4)
 		Gather(p);
 	else
 		Show(p);

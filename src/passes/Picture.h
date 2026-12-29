@@ -55,7 +55,7 @@ struct Change
 };
 static void change_states(ID3D12GraphicsCommandList *cl, std::initializer_list<Change> changes)
 {
-	D3D12_RESOURCE_BARRIER b[4] = {};
+	D3D12_RESOURCE_BARRIER b[5] = {};
 	UINT n = 0;
 	for (const Change &c : changes)
 	{
