@@ -1,5 +1,9 @@
 # Changelog
 
+## Next version
+- Fixed: with Color Precision on Medium, a photo could read past the end of its own memory at some render sizes, 2560 x 1440 for example. That
+  could crash the game.
+
 ## 1.5.0
 - One file for game versions 2.31, 2.5 and 2.51.
 - On a game version the mod does not know, it no longer touches the graphics functions at all.

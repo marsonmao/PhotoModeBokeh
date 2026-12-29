@@ -8,13 +8,10 @@ RWByteAddressBuffer sum : register(u1);
 ByteAddressBuffer grid : register(t0);
 float3 Get(uint2 p)
 {
-	if (Fmt == 10)
-	{
-		const uint2 v = pic.Load2(p.y * Pitch + p.x * 8);
-		return clamp(float3(f16tof32(v.x), f16tof32(v.x >> 16), f16tof32(v.y)), 0, 60000);
-	}
-	const uint v = pic.Load(p.y * Pitch + p.x * 4);
-	return float3(f16tof32((v & 0x7ff) << 4), f16tof32((v >> 11 & 0x7ff) << 4), f16tof32((v >> 22) << 5));
+	const bool wide = Fmt == 10;
+	const uint at = p.y * Pitch + p.x * (wide ? 8 : 4), v = pic.Load(at), blue = pic.Load(wide ? at + 4 : at);
+	return wide ? clamp(float3(f16tof32(v), f16tof32(v >> 16), f16tof32(blue)), 0, 60000)
+				: float3(f16tof32((v & 0x7ff) << 4), f16tof32((v >> 11 & 0x7ff) << 4), f16tof32((v >> 22) << 5));
 }
 uint2 Half2(float4 v)
 {
