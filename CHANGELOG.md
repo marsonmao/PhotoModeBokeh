@@ -1,5 +1,9 @@
 # Changelog
 
+## Next version
+- New slider "Starburst": rays around bright lights, for shapes with blades. 1 = like a real lens, stronger the higher Photo Mode's aperture is.
+  Off by default. The same live and in the photo.
+
 ## 1.5.0
 - One file for game versions 2.31, 2.5 and 2.51.
 - On a game version the mod does not know, it no longer touches the graphics functions at all.

@@ -4,6 +4,7 @@
 #include "../passes/Light.h"
 #include "../passes/Meter.h"
 #include "../passes/Near.h"
+#include "../passes/Starburst.h"
 
 struct BoundPass
 {
@@ -36,7 +37,7 @@ static void choose_twin(BoundPass &b)
 	const Slot &slot = g_slots[b.target];
 	b.twin = slot.twin[photo_shaders_in_use()].load(std::memory_order_acquire);
 	b.light = b.twin && b.is(COMPOSITE) && b.twin == slot.twin[1].load(std::memory_order_relaxed) &&
-		g_light.cs.load(std::memory_order_acquire);
+		g_light.shader.cs.load(std::memory_order_acquire);
 }
 
 static std::atomic<bool> g_gameDraws{ false };
@@ -64,8 +65,8 @@ static void STDMETHODCALLTYPE h_Draw(ID3D12GraphicsCommandList *cl, UINT vc, UIN
 	const BoundPass &b = tl_bound;
 	if (b.bloom) bloom_draw();
 	if (b.twin && b.is(COMPOSITE) && meter_wanted()) meter_draw(cl, b.target, b.twin, vc, ic, sv, si);
-	if (b.light && draw_light(cl, { vc, ic, sv, si })) return;
-	o_Draw(cl, vc, ic, sv, si);
+	if (!b.light || !draw_light(cl, { vc, ic, sv, si })) o_Draw(cl, vc, ic, sv, si);
+	if (b.twin && b.is(COMPOSITE)) stars_draw(cl, b.twin, g_slots[b.target].g.RTVFormats[0]);
 }
 
 static std::atomic<bool> g_logFrameTime{ false };

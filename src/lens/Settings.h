@@ -20,6 +20,7 @@ struct Settings
 	float maxRadius = 80;
 	float highlights = 1;
 	float bloom = 1;
+	float starburst = 0;
 	int blades = 0;
 	float bladeRotation = 0;
 	int quality = 128;
@@ -61,6 +62,7 @@ constexpr Setting kSettings[] = {
 	{ "max_radius", &Settings::maxRadius, 8, 96 },
 	{ "highlights", &Settings::highlights, 0, 8 },
 	{ "bloom", &Settings::bloom, 0, 8 },
+	{ "starburst", &Settings::starburst, 0, 8 },
 	{ "blades", &Settings::blades, 0, 9 },
 	{ "blade_rotation", &Settings::bladeRotation, 0, 360 },
 	{ "quality", &Settings::quality, 16, 128 },

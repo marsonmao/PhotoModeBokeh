@@ -1,28 +1,5 @@
-cbuffer C : register(b0)
-{
-	uint W, H, Pitch, Fmt, Mode, First, GridAt;
-	float Reach;
-};
-RWByteAddressBuffer pic : register(u0);
 RWByteAddressBuffer sum : register(u1);
 ByteAddressBuffer grid : register(t0);
-float3 Get(uint2 p)
-{
-	if (Fmt == 10)
-	{
-		const uint2 v = pic.Load2(p.y * Pitch + p.x * 8);
-		return clamp(float3(f16tof32(v.x), f16tof32(v.x >> 16), f16tof32(v.y)), 0, 60000);
-	}
-	const uint v = pic.Load(p.y * Pitch + p.x * 4);
-	return float3(f16tof32((v & 0x7ff) << 4), f16tof32((v >> 11 & 0x7ff) << 4), f16tof32((v >> 22) << 5));
-}
-uint2 Half2(float4 v)
-{
-	v = min(v * (1 + 1.0 / 4096), 65000);
-	return uint2(f32tof16(v.x) | f32tof16(v.y) << 16, f32tof16(v.z) | f32tof16(v.w) << 16);
-}
-float4 Un(uint2 v) { return float4(f16tof32(v.x), f16tof32(v.x >> 16), f16tof32(v.y), f16tof32(v.y >> 16)); }
-float Top(float3 c) { return max(c.r, max(c.g, c.b)); }
 float Weight(uint2 p)
 {
 	const float2 g = (float2(p) + 0.5) / float2(W, H) * float2(64, 36);
@@ -130,11 +107,5 @@ void main(uint3 id : SV_DispatchThreadID)
 	x = x * (sharp.w / max(last.y, 1e-5) / max(1 - Top(x), 1e-4)) +
 		(fw.x > 1e-9 ? front.rgb * (fw.y / (max(last.y, 1e-5) * fw.x)) : 0);
 	x = min(x, 60000);
-	if (Fmt == 10)
-		pic.Store2(p.y * Pitch + p.x * 8, Half2(float4(x, 1)));
-	else
-	{
-		const uint3 h = f32tof16(x * (1 + 1.0 / float3(128, 128, 64)));
-		pic.Store(p.y * Pitch + p.x * 4, (h.x >> 4) | (h.y >> 4) << 11 | (h.z >> 5) << 22);
-	}
+	Put(p, x);
 }
