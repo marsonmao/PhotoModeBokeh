@@ -3,10 +3,7 @@
 #include "../base/Log.h"
 #include "../lens/Focus.h"
 #include "../photo/Photo.h"
-#include "../game/Commands.h"
-#include "Buffers.h"
-#include "RenderTargets.h"
-#include "RootArgs.h"
+#include "Picture.h"
 
 struct LightSum
 {
@@ -84,14 +81,15 @@ static void light_near(const LightSum *l, int W, int H, int x, int y, float reac
 }
 
 static const char kLightShader[] = {
+#embed "../shaders/picture.hlsl"
+	,
 #embed "../shaders/light.hlsl"
 	, 0
 };
 
 struct LightGpu
 {
-	std::atomic<ID3D12PipelineState *> cs{ nullptr };
-	ID3D12RootSignature *rs = nullptr;
+	PictureShader shader;
 	ID3D12Resource *pic = nullptr, *sum = nullptr, *grid = nullptr;
 	uint8_t *gridCpu = nullptr;
 	UINT64 picSize = 0, sumSize = 0;
@@ -103,53 +101,13 @@ struct LightGpu
 static LightGpu g_light;
 static std::mutex g_lightMx;
 
-static bool light_build2(ID3D12Device *dev,
-	HRESULT(WINAPI *compile)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR, LPCSTR, UINT,
-		UINT, ID3DBlob **, ID3DBlob **))
+static bool light_build(ID3D12Device *dev, PFN_Compile compile)
 {
-	if (g_light.cs.load()) return true;
-	ID3DBlob *code = nullptr, *err = nullptr, *sig = nullptr;
-	ID3D12PipelineState *cs = nullptr;
-	HRESULT hr = compile(kLightShader, sizeof kLightShader - 1, "light", nullptr, nullptr, "main", "cs_5_0",
-		D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &err);
-	if (FAILED(hr))
-	{
-		logf("light: shader failed: %s", err ? (const char *)err->GetBufferPointer() : "?");
-		return false;
-	}
-	D3D12_ROOT_PARAMETER p[4] = {};
-	p[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-	p[0].Constants.Num32BitValues = 8;
-	p[1].ParameterType = p[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
-	p[2].Descriptor.ShaderRegister = 1;
-	p[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
-	D3D12_ROOT_SIGNATURE_DESC rd = { 4, p, 0, nullptr, D3D12_ROOT_SIGNATURE_FLAG_NONE };
-	auto ser = (PFN_D3D12_SERIALIZE_ROOT_SIGNATURE)GetProcAddress(
-		GetModuleHandleW(L"d3d12.dll"), "D3D12SerializeRootSignature");
-	hr = ser ? ser(&rd, D3D_ROOT_SIGNATURE_VERSION_1, &sig, nullptr) : E_FAIL;
-	if (SUCCEEDED(hr))
-		hr = dev->CreateRootSignature(
-			0, sig->GetBufferPointer(), sig->GetBufferSize(), __uuidof(ID3D12RootSignature), (void **)&g_light.rs);
-	if (SUCCEEDED(hr))
-	{
-		D3D12_COMPUTE_PIPELINE_STATE_DESC d = {};
-		d.pRootSignature = g_light.rs;
-		d.CS = { code->GetBufferPointer(), code->GetBufferSize() };
-		hr = dev->CreateComputePipelineState(&d, __uuidof(ID3D12PipelineState), (void **)&cs);
-	}
-	if (sig) sig->Release();
-	if (code) code->Release();
-	if (FAILED(hr))
-	{
-		logf("light: setup failed: %08lx", (unsigned long)hr);
-		return false;
-	}
-	g_light.cs = cs;
-	return true;
-}
-template <class F> static bool light_build(ID3D12Device *dev, F compile)
-{
-	const bool ok = light_build2(dev, compile);
+	const bool ok = build_picture_shader(dev, compile,
+		{ "light", kLightShader, "uint Mode, First, GridAt; float Reach;", 8,
+			{ root_buffer(D3D12_ROOT_PARAMETER_TYPE_UAV, 0), root_buffer(D3D12_ROOT_PARAMETER_TYPE_UAV, 1),
+				root_buffer(D3D12_ROOT_PARAMETER_TYPE_SRV, 0) } },
+		g_light.shader);
 	if (!ok) g_lightBroken = true;
 	return ok;
 }
@@ -203,83 +161,30 @@ static LightFrame light_frame()
 	return f;
 }
 
-struct LightTarget
-{
-	ID3D12Resource *picture = nullptr;
-	DXGI_FORMAT format;
-	UINT width = 0, height = 0, pitch = 0;
-
-	UINT64 picture_bytes() const { return (UINT64)pitch * height; }
-	UINT64 sum_bytes() const { return (UINT64)width * height * 56; }
-};
-static const char *find_light_target(ID3D12GraphicsCommandList *cl, DXGI_FORMAT format, LightTarget &to)
-{
-	if (tl_rt.cl != cl || !tl_rt.rtv) return "no render target seen";
-	if (tl_rt.pass) return "inside a render pass";
-	ID3D12Resource *picture = target_now().res;
-	if (!picture) return "render target unknown";
-	const bool wide = format == DXGI_FORMAT_R16G16B16A16_FLOAT;
-	if (!wide && format != DXGI_FORMAT_R11G11B10_FLOAT) return "other colour format";
-	const D3D12_RESOURCE_DESC d = picture->GetDesc();
-	if (d.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || d.SampleDesc.Count != 1 || d.MipLevels != 1 ||
-		d.DepthOrArraySize != 1)
-		return "unexpected render target";
-	to = { picture, format, (UINT)d.Width, d.Height, ((UINT)d.Width * (wide ? 8 : 4) + 255) & ~255u };
-	return nullptr;
-}
-static const char *check_args(const RootArgs *args)
-{
-	if (!args || !args->fresh) return "command list older than the photo";
-	for (auto &a : args->a)
-		if (a.kind == 9) return "too many root constants";
-	return nullptr;
-}
-static const char *make_light_buffers(const LightTarget &to, int index)
+static UINT64 sum_bytes(const Picture &p) { return (UINT64)p.width * p.height * 56; }
+static const char *make_light_buffers(const Picture &to, int index)
 {
 	LightGpu &gpu = g_light;
-	if (gpu.picSize == to.picture_bytes() && gpu.sumSize == to.sum_bytes() && gpu.grid) return nullptr;
+	if (gpu.picSize == to.bytes() && gpu.sumSize == sum_bytes(to) && gpu.grid) return nullptr;
 	if (index > 0) return "picture size changed";
 	light_drop();
 	ID3D12Device *dev = g_device.load();
-	gpu.pic = light_buffer(dev, to.picture_bytes(), false);
-	gpu.sum = light_buffer(dev, to.sum_bytes(), false);
+	gpu.pic = light_buffer(dev, to.bytes(), false);
+	gpu.sum = light_buffer(dev, sum_bytes(to), false);
 	gpu.grid = light_buffer(dev, kGridBytes * kFrames, true);
-	gpu.sumSize = to.sum_bytes();
+	gpu.sumSize = sum_bytes(to);
 	gpu.filled = false;
 	if (!gpu.pic || !gpu.sum || !gpu.grid || FAILED(gpu.grid->Map(0, nullptr, (void **)&gpu.gridCpu)))
 		return "no memory";
-	gpu.picSize = to.picture_bytes();
+	gpu.picSize = to.bytes();
 	return nullptr;
-}
-
-struct Change
-{
-	ID3D12Resource *what;
-	D3D12_RESOURCE_STATES from, to;
-};
-static void change_states(ID3D12GraphicsCommandList *cl, std::initializer_list<Change> changes)
-{
-	D3D12_RESOURCE_BARRIER b[3] = {};
-	UINT n = 0;
-	for (const Change &c : changes)
-	{
-		if (c.from != c.to)
-			b[n].Transition = { c.what, 0, c.from, c.to };
-		else
-		{
-			b[n].Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
-			b[n].UAV.pResource = c.what;
-		}
-		++n;
-	}
-	cl->ResourceBarrier(n, b);
 }
 
 enum LightMode { kAddSharpness, kAddBehind, kAddSharp, kAddFront, kShowSum };
 class LightPass
 {
   public:
-	LightPass(ID3D12GraphicsCommandList *cl, const LightTarget &to, const LightFrame &frame) : cl(cl), to(to)
+	LightPass(ID3D12GraphicsCommandList *cl, const Picture &to, const LightFrame &frame) : cl(cl), to(to)
 	{
 		const bool shown = frame.index == kShow;
 		const float texels = lens_texels(frame.set, frame.dof) * frame.dof.ndcPerTexel;
@@ -288,19 +193,14 @@ class LightPass
 		const uint32_t c[8] = { to.width, to.height, to.pitch, (uint32_t)to.format, 0, frame.index == 0, grid,
 			std::bit_cast<uint32_t>(reach) };
 		memcpy(constants, c, sizeof c);
-		texture.pResource = to.picture;
-		texture.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-		buffer.pResource = pic;
-		buffer.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-		buffer.PlacedFootprint.Footprint = { to.format, to.width, to.height, 1, to.pitch };
 		change_states(cl, { { pic, COMMON, COPY_TO }, { sum, COMMON, ACCESS } });
 	}
 
 	void add(LightMode mode)
 	{
-		change_states(cl, { { to.picture, TARGET, COPY_FROM } });
-		cl->CopyTextureRegion(&buffer, 0, 0, 0, &texture, nullptr);
-		change_states(cl, { { to.picture, COPY_FROM, TARGET }, { pic, COPY_TO, ACCESS }, { sum, ACCESS, ACCESS } });
+		change_states(cl, { { to.texture, TARGET, COPY_FROM } });
+		copy_picture(cl, to, pic, false);
+		change_states(cl, { { to.texture, COPY_FROM, TARGET }, { pic, COPY_TO, ACCESS }, { sum, ACCESS, ACCESS } });
 		run(mode);
 		change_states(cl, { { pic, ACCESS, COPY_TO } });
 	}
@@ -309,26 +209,22 @@ class LightPass
 	{
 		change_states(cl, { { pic, COPY_TO, ACCESS }, { sum, ACCESS, ACCESS } });
 		run(kShowSum);
-		change_states(cl, { { pic, ACCESS, COPY_FROM }, { to.picture, TARGET, COPY_TO } });
-		cl->CopyTextureRegion(&texture, 0, 0, 0, &buffer, nullptr);
-		change_states(cl, { { to.picture, COPY_TO, TARGET }, { pic, COPY_FROM, COMMON }, { sum, ACCESS, COMMON } });
+		change_states(cl, { { pic, ACCESS, COPY_FROM }, { to.texture, TARGET, COPY_TO } });
+		copy_picture(cl, to, pic, true);
+		change_states(cl, { { to.texture, COPY_TO, TARGET }, { pic, COPY_FROM, COMMON }, { sum, ACCESS, COMMON } });
 	}
 
   private:
-	static constexpr auto TARGET = D3D12_RESOURCE_STATE_RENDER_TARGET, COPY_FROM = D3D12_RESOURCE_STATE_COPY_SOURCE,
-						  COPY_TO = D3D12_RESOURCE_STATE_COPY_DEST, ACCESS = D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-						  COMMON = D3D12_RESOURCE_STATE_COMMON;
 	ID3D12GraphicsCommandList *cl;
-	const LightTarget &to;
+	const Picture &to;
 	ID3D12Resource *pic = g_light.pic, *sum = g_light.sum;
-	D3D12_TEXTURE_COPY_LOCATION texture = {}, buffer = {};
 	uint32_t constants[8];
 
 	void run(LightMode mode)
 	{
 		constants[4] = mode;
-		o_SetPSO(cl, g_light.cs.load());
-		o_RootSig(cl, g_light.rs);
+		o_SetPSO(cl, g_light.shader.cs.load());
+		o_RootSig(cl, g_light.shader.rs);
 		o_Consts(cl, 0, 8, constants, 0);
 		o_RootBuf[2](cl, 1, pic->GetGPUVirtualAddress());
 		o_RootBuf[2](cl, 2, sum->GetGPUVirtualAddress());
@@ -345,12 +241,12 @@ static bool give_up_light(int index, const char *why)
 	if (++g_lightFails >= 3) g_lightBroken = true;
 	return false;
 }
-static void start_light(const LightFrame &frame, const LightTarget &to)
+static void start_light(const LightFrame &frame, const Picture &to)
 {
 	light_grids(frame.set, g_light.gridCpu);
 	if (GetTickCount64() - g_light.used.load() > 2000)
 		logf("light: averaging real light, %u x %u, format %d, memory %llu MB", to.width, to.height, (int)to.format,
-			(to.picture_bytes() + to.sum_bytes()) >> 20);
+			(to.bytes() + sum_bytes(to)) >> 20);
 }
 static void note_light(int index)
 {
@@ -376,9 +272,9 @@ static bool light_draw(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *const
 	else if (!g_photo.lightFrames)
 		return false;
 
-	LightTarget to;
+	Picture to;
 	const RootArgs *args = args_of(cl, false);
-	const char *problem = find_light_target(cl, format, to);
+	const char *problem = find_picture(cl, format, to);
 	if (!problem) problem = check_args(args);
 	if (!problem) problem = make_light_buffers(to, n);
 	if (problem) return give_up_light(n, problem);
@@ -394,12 +290,7 @@ static bool light_draw(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *const
 		pass.add((LightMode)k);
 	}
 	pass.show();
-	o_SetPSO(cl, whole);
-	if (args->rs)
-	{
-		o_RootSig(cl, args->rs);
-		put_args(cl, *args);
-	}
+	give_back(cl, *args, whole);
 	if (!known) note_light(n);
 	return true;
 }

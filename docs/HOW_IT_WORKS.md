@@ -23,6 +23,10 @@ shader). The blur itself only averages, as a lens does. At 1 the rule changes no
 **Bloom strength.** The game adds its glow in the tone mapping pass, after the blur. The slider multiplies that one value
 (`src/passes/Bloom.h`, [why](decisions/20261228-bloom.md)).
 
+**Starburst.** Right after the last pass, everything brighter than white is copied into a picture of about 720 lines. For each blade direction one sweep
+forward and one back along every line carries that light on and lets it fade as a real aperture does; the result is added to the picture
+(`src/passes/Starburst.h`, [why](decisions/20261229-starburst.md)). At 0, or with a round aperture, nothing runs.
+
 **Autofocus.** The game's autofocus uses the straight-line distance to the head bone, but blur goes by depth, so it lands behind V,
 more so away from the middle of the picture. The panel writes where the characters' eyes, head and body are, and the plugin takes
 the depth of what the picture shows: the nearest eye, else the head, else the body (`photo_focus` in `src/lens/Focus.h`). Without
@@ -53,6 +57,7 @@ finished pictures are averaged instead. The rules, and what the tests in `tests/
 | Bright spots on glinting hair in photos, against a calculated lens | 1 % of the picture more | none more |
 | Light on a blurred object in front | 94 to 106 % of the live view | 98 to 102 % |
 | Light much nearer than the focus: full round disc | 250 everywhere in it | 255 |
+| Starburst rays against a calculated lens (Color Precision High; Medium rounds faint light) | 10 % off (40 %) | 7 % (37 %) |
 | Exposure with strong blur against no blur | 0.03 stops | 0.004 |
 | A ray-tracing spark in one frame, far out of focus | 60 on a base of 48 | 52 |
 | The same on something sharp or nearly sharp | 80 (120 nearly sharp) on a base of 48 | 79 |

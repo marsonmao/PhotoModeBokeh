@@ -62,9 +62,10 @@ class Worker
 		if (dev) build(dev);
 		write_status(failed ? "error" : state_text(chosen), g_blocked ? g_blocked.load() : error);
 		if (dev && g_complete) build_helpers(dev);
-		g_noteArgs = meter_wanted() || past_wanted() || g_nearPass.ready;
+		g_noteArgs = meter_wanted() || past_wanted() || g_nearPass.ready || stars_wanted(chosen);
 		if (failed) g_canPhoto = false;
 		light_idle();
+		stars_idle();
 		free_retired();
 		return g_photoWait ? 1 : g_gate ? 15 : 100;
 	}
@@ -161,6 +162,7 @@ class Worker
 					return compile_variant(source, live, field, kind, why, false, 0, true);
 				});
 		near_build(dev, wanted && chosen.movingCamera, g_compile);
+		if (stars_wanted(chosen) && !g_stars.broken) stars_build(dev, g_compile);
 	}
 };
 
