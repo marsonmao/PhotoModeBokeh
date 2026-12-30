@@ -1,8 +1,8 @@
 # Changelog
 
 ## Next version
-- Fixed: with Color Precision on Medium, a photo could read past the end of its own memory at some render sizes, 2560 x 1440 for example. That
-  could crash the game.
+- Fixed: if the game keeps the picture in its small 4-byte colour format, a photo could read past the end of its own memory at some render sizes,
+  2560 x 1440 for example. Not seen in a real game so far.
 
 ## 1.5.0
 - One file for game versions 2.31, 2.5 and 2.51.
