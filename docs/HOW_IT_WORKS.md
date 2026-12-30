@@ -57,7 +57,7 @@ finished pictures are averaged instead. The rules, and what the tests in `tests/
 | Bright spots on glinting hair in photos, against a calculated lens | 1 % of the picture more | none more |
 | Light on a blurred object in front | 94 to 106 % of the live view | 98 to 102 % |
 | Light much nearer than the focus: full round disc | 250 everywhere in it | 255 |
-| Starburst rays against a calculated lens (Color Precision High; Medium rounds faint light) | 10 % off (40 %) | 7 % (37 %) |
+| Starburst rays against a calculated lens (8-byte colour; the 4-byte format rounds faint light) | 10 % off (40 %) | 7 % (37 %) |
 | Exposure with strong blur against no blur | 0.03 stops | 0.004 |
 | A ray-tracing spark in one frame, far out of focus | 60 on a base of 48 | 52 |
 | The same on something sharp or nearly sharp | 80 (120 nearly sharp) on a base of 48 | 79 |
