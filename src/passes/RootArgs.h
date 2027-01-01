@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../base/Log.h"
+#include "../game/Commands.h"
 #include "../photo/Photo.h"
 
 static std::atomic<bool> g_noteArgs{ false };
@@ -151,6 +152,7 @@ static HRESULT STDMETHODCALLTYPE h_Reset(
 		clear_args(*e);
 		e->fresh = on;
 	}
+	++list_starts(cl);
 	return o_Reset(cl, a, p);
 }
 

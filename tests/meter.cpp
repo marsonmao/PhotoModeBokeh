@@ -7,7 +7,7 @@ SamplerState smp : register(s0);
 #ifdef PICTURE
 Texture2D<float4> scene : register(t2); Texture2D<float4> soft : register(t1);
 float4 vs(uint id : SV_VertexID) : SV_Position { const float2 p[3] = { float2(-1, 3), float2(3, -1), float2(-1, -1) }; return float4(p[id % 3], 0.5, 1); }
-float4 ps(float4 q : SV_Position) : SV_Target { return PICTURE ? soft.Load(int3(q.xy, 0)) : scene.Load(int3(q.xy, 0)); }
+float4 ps(float4 q : SV_Position) : SV_Target { return PICTURE == 2 ? 0.25 : PICTURE ? soft.Load(int3(q.xy, 0)) : scene.Load(int3(q.xy, 0)); }
 #else
 cbuffer COM : register(b6) { float2 Scale, Offset; float Warp, Gain; };
 Texture2D<float4> pic : register(t0); Texture2D<float> factor : register(t1);
@@ -297,7 +297,7 @@ int main(int argc, char **argv)
 	D3D12_DESCRIPTOR_HEAP_DESC hd = { D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 16,
 		D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0 };
 	d->CreateDescriptorHeap(&hd, __uuidof(ID3D12DescriptorHeap), (void **)&hs);
-	hd = { D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1, D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0 };
+	hd = { D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 2, D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0 };
 	d->CreateDescriptorHeap(&hd, __uuidof(ID3D12DescriptorHeap), (void **)&hr);
 	const UINT step = d->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 	const D3D12_CPU_DESCRIPTOR_HANDLE c0 = hs->GetCPUDescriptorHandleForHeapStart(),
@@ -431,6 +431,132 @@ int main(int argc, char **argv)
 	test(fabs(stale - blurred) < 1e-6 && fabs(off - blurred) < 1e-6,
 		"without a sharp picture, or switched off: the game's pass");
 	test(fabs(again - blurred) < 1e-6 && z5 == z1, "the game's root arguments are back");
+	(void)worst;
+	{
+		ID3D12PipelineState *foreign = pso("2");
+		s.twin[1] = pso("1");
+		ID3D12Resource *screen = texture(W, H, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+			D3D12_RESOURCE_STATE_RENDER_TARGET);
+		ID3D12Resource *whole = host(W * 8 * H, false);
+		const D3D12_CPU_DESCRIPTOR_HANDLE onScreen = { rtv.ptr +
+			d->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV) };
+		d->CreateRenderTargetView(screen, nullptr, onScreen);
+		auto red = [&](ID3D12Resource *t) {
+			turn(t, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+			D3D12_TEXTURE_COPY_LOCATION a = {}, b = {};
+			a.pResource = whole;
+			a.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+			a.PlacedFootprint.Footprint = { DXGI_FORMAT_R16G16B16A16_FLOAT, W, H, 1, W * 8 };
+			b.pResource = t;
+			b.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+			cl->CopyTextureRegion(&a, 0, 0, 0, &b, nullptr);
+			turn(t, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+			run();
+			uint16_t *m;
+			whole->Map(0, nullptr, (void **)&m);
+			m += (500 * W + 900) * 4;
+			const float v = m[0] ? ldexpf(1 + (m[0] & 1023) / 1024.f, (m[0] >> 10 & 31) - 15) : 0;
+			whole->Unmap(0, nullptr);
+			return v;
+		};
+		auto draw = [&](ID3D12GraphicsCommandList *l, ID3D12PipelineState *bind, D3D12_CPU_DESCRIPTOR_HANDLE to) {
+			const D3D12_VIEWPORT vp = { 0, 0, (float)W, (float)H, 0, 1 };
+			const D3D12_RECT sc = { 0, 0, W, H };
+			l->SetDescriptorHeaps(1, &hs);
+			l->RSSetViewports(1, &vp);
+			l->RSSetScissorRects(1, &sc);
+			l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+			l->OMSetRenderTargets(1, &to, FALSE, nullptr);
+			l->SetGraphicsRootSignature(sig);
+			l->SetGraphicsRootDescriptorTable(0, gat(8));
+			if (bind) l->SetPipelineState(bind);
+			l->DrawInstanced(3, 1, 0, 0);
+		};
+		auto execute = [&](ID3D12GraphicsCommandList *l) {
+			must(l->Close(), "close");
+			ID3D12CommandList *x = l;
+			q->ExecuteCommandLists(1, &x);
+			q->Signal(fe, ++fv);
+			while (fe->GetCompletedValue() < fv) Sleep(0);
+		};
+		ID3D12CommandAllocator *al2 = nullptr;
+		d->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, __uuidof(ID3D12CommandAllocator), (void **)&al2);
+		auto create = [&](ID3D12PipelineState *first) {
+			ID3D12GraphicsCommandList *l = nullptr;
+			al2->Reset();
+			must(d->CreateCommandList(
+					 0, D3D12_COMMAND_LIST_TYPE_DIRECT, al2, first, __uuidof(ID3D12GraphicsCommandList), (void **)&l),
+				"list");
+			return l;
+		};
+		auto after = [&](const char *how, auto other) {
+			for (const bool photo : { false, true })
+			{
+				g_photoSet = g_photo.on = photo;
+				g_photo.frameAt = photo ? GetTickCount64() : 0;
+				g_noteArgs = true;
+				run();
+				other();
+				al->Reset();
+				cl->Reset(al, nullptr);
+				const float scene = red(rt), seen = red(screen);
+				printf("%s, %s: scene %.3f, screen %.3f\n", how, photo ? "photo" : "live", scene, seen);
+				test(scene > 0 && scene != 0.25f && seen == 0.25f, how);
+			}
+			g_photoSet = g_photo.on = false;
+			g_photo.frameAt = 0;
+		};
+		after("the same list, started again with a pipeline, draws its own picture", [&] {
+			draw(cl, orig, rtv);
+			execute(cl);
+			al->Reset();
+			cl->Reset(al, foreign);
+			Picture to;
+			test(find_picture(cl, DXGI_FORMAT_R16G16B16A16_FLOAT, to) != nullptr, "and has no render target yet");
+			draw(cl, nullptr, onScreen);
+			execute(cl);
+		});
+		after("the same list, cleared with a pipeline, draws its own picture", [&] {
+			draw(cl, orig, rtv);
+			cl->ClearState(foreign);
+			draw(cl, nullptr, onScreen);
+			execute(cl);
+		});
+		after("a new list, made with a pipeline, draws its own picture", [&] {
+			draw(cl, orig, rtv);
+			execute(cl);
+			ID3D12GraphicsCommandList *l = create(foreign);
+			draw(l, nullptr, onScreen);
+			execute(l);
+			l->Release();
+		});
+		after("a new list at the address of the old one draws its own picture", [&] {
+			ID3D12GraphicsCommandList *l = create(nullptr), *was = l;
+			draw(l, orig, rtv);
+			execute(l);
+			l->Release();
+			l = nullptr;
+			for (int i = 0; i < 200 && l != was; ++i)
+			{
+				if (l) l->Close();
+				l = create(foreign);
+			}
+			printf("(%s address)\n", l == was ? "the same" : "another");
+			draw(l, nullptr, onScreen);
+			execute(l);
+			l->Release();
+			execute(cl);
+		});
+		after("two lists recorded in turns on one thread draw their own pictures", [&] {
+			ID3D12GraphicsCommandList *l = create(nullptr);
+			l->SetPipelineState(foreign);
+			draw(cl, orig, rtv);
+			draw(l, nullptr, onScreen);
+			execute(cl);
+			execute(l);
+			l->Release();
+		});
+	}
 	if (iq)
 	{
 		int e = 0;
@@ -445,7 +571,6 @@ int main(int argc, char **argv)
 		}
 		test(!e, "no Direct3D errors");
 	}
-	(void)worst;
 	bad += !guard::report();
 	puts(bad ? "FAILED" : "ALL PASS");
 	fflush(stdout);
