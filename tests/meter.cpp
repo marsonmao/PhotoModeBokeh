@@ -1,4 +1,5 @@
 #include "../src/PhotoBokeh.cpp"
+#include "card.h"
 #include "guard.h"
 #include <dxgi1_4.h>
 static const int W = 1920, H = 1080;
@@ -37,6 +38,8 @@ static void must(HRESULT hr, const char *what)
 }
 int main(int argc, char **argv)
 {
+	const bool card = argc > 2 && !strcmp(argv[2], "card");
+	if (card) need_free_card();
 	static Game game;
 	for (const Game &known : kGames)
 		if (!strcmp(known.name, argv[1])) game = known;
@@ -68,7 +71,10 @@ int main(int argc, char **argv)
 	((HRESULT(WINAPI *)(REFIID, void **))GetProcAddress(dx, "CreateDXGIFactory1"))(
 		__uuidof(IDXGIFactory4), (void **)&f);
 	IDXGIAdapter *ad = nullptr;
-	f->EnumWarpAdapter(__uuidof(IDXGIAdapter), (void **)&ad);
+	if (card)
+		f->EnumAdapters(0, &ad);
+	else
+		f->EnumWarpAdapter(__uuidof(IDXGIAdapter), (void **)&ad);
 	ID3D12Device *d = nullptr;
 	must(((PFN_D3D12_CREATE_DEVICE)GetProcAddress(dd, "D3D12CreateDevice"))(
 			 ad, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), (void **)&d),
