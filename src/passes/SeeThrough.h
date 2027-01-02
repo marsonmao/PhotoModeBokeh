@@ -99,7 +99,7 @@ static bool see_steps(ID3D12GraphicsCommandList *cl, const SeeCanvas &c, ID3D12P
 static void see_apart(
 	ID3D12GraphicsCommandList *cl, ID3D12PipelineState *orig, ID3D12PipelineState *back, UINT x, UINT y, UINT z)
 {
-	g_see.blurred = GetTickCount64();
+	g_see.blurred = g_gameClock.now();
 	tl_seeApart = {};
 	if (!see_wanted() || z != 1 || !back) return;
 	tl_seeApart.list = cl;
@@ -135,7 +135,7 @@ static void see_taken(ID3D12GraphicsCommandList *cl, const Picture &to)
 {
 	if (!see_wanted() || !tl_seeApart.list.holds(cl) || to.format != DXGI_FORMAT_R16G16B16A16_FLOAT) return;
 	g_see.full = pack_size(to.width, to.height);
-	if (g_seeOver.cs.load()) g_see.taken = GetTickCount64();
+	if (g_seeOver.cs.load()) g_see.taken = g_gameClock.now();
 }
 static bool see_whole(
 	ID3D12GraphicsCommandList *cl, int target, ID3D12PipelineState *twin, DXGI_FORMAT format, const DrawCall &draw)

@@ -16,6 +16,8 @@ holograms do this. Glass and coloured filters use another blend, cloaks write th
 2. Background = picture - layer, divided by what comes through. The picture is finer than the layer, so both parts stay within what the 3 x 3
    layer pixels around allow (`src/shaders/see_through.hlsl`).
 3. The game's near and far layers get the background, the thing itself is blurred on its own and goes on top. Solid things in front hide it.
+4. A photo that has to wait for its shaders waits for the layer's too, and what the layer last saw does not grow old meanwhile. So a wait
+   never costs the photo its layer.
 
 **When anything is unknown, the frame stays as it was:** unknown pipeline, target or distance, another program drawing inside one of these
 calls (rain mods do), a new size. Before a pipeline is used for the first time, its copy is compared with what the game drew; if they differ by

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../lens/Lens.h"
-#include "../photo/Photo.h"
+#include "../photo/ShaderWait.h"
 #include "Picture.h"
 #include <memory>
 
@@ -137,6 +137,7 @@ static void repeat(ID3D12GraphicsCommandList *cl, const IndexedDraw &d)
 	o_DrawIndexed(cl, d.indices, d.instances, d.firstIndex, d.firstVertex, d.firstInstance);
 }
 
+static bool lately(const std::atomic<ULONGLONG> &at, ULONGLONG most = 250) { return g_gameClock.now() <= at + most; }
 struct OwnDistance
 {
 	std::atomic<uint64_t> key;
@@ -155,14 +156,14 @@ static void note_distance(const SeePipeline &p, UINT indices)
 	const uint64_t key = own_key(p, indices);
 	OwnDistance &e = own_distance(key);
 	e.depth.store(depth, std::memory_order_relaxed);
-	e.at.store(GetTickCount64(), std::memory_order_relaxed);
+	e.at.store(g_gameClock.now(), std::memory_order_relaxed);
 	e.key.store(key, std::memory_order_release);
 }
 static OwnDistance *own_distance_lately(const SeePipeline &p, UINT indices)
 {
 	const uint64_t key = own_key(p, indices);
 	OwnDistance &e = own_distance(key);
-	return e.key.load(std::memory_order_acquire) == key && GetTickCount64() - e.at <= kOwnLately ? &e : nullptr;
+	return e.key.load(std::memory_order_acquire) == key && lately(e.at, kOwnLately) ? &e : nullptr;
 }
 
 struct SeeHead
@@ -225,7 +226,6 @@ static SeeCanvasRef see_canvas(bool photo)
 	std::lock_guard<std::mutex> lk(g_see.mx);
 	return g_see.canvas[photo];
 }
-static bool lately(const std::atomic<ULONGLONG> &at, ULONGLONG most = 250) { return GetTickCount64() - at <= most; }
 static uint64_t pack_size(UINT w, UINT h) { return (uint64_t)w << 32 | h; }
 static bool fills_the_picture(UINT w, UINT h)
 {
@@ -288,7 +288,7 @@ static void close_see_set(ID3D12GraphicsCommandList *cl)
 	change_states(cl,
 		{ { s.picture, COPY_FROM, TARGET }, { c.layer, COPY_FROM, TARGET }, { c.distance, COPY_FROM, DEPTH_WRITE },
 			{ c.data, COPY_TO, COMMON } });
-	g_see.caught[photo_shaders_in_use()] = GetTickCount64();
+	g_see.caught[photo_shaders_in_use()] = g_gameClock.now();
 }
 static void open_see_set(ID3D12GraphicsCommandList *cl, ID3D12Resource *picture, const SeeCanvasRef &canvas)
 {
@@ -308,7 +308,7 @@ static SeeCanvasRef canvas_for(ID3D12GraphicsCommandList *cl, SeePipeline &p, UI
 	if (!active() || g_see.broken || !lately(g_see.blurred, 1000)) return nullptr;
 	const OwnDistance *own = own_distance_lately(p, indices);
 	if (!own) return nullptr;
-	g_see.noticed = GetTickCount64();
+	g_see.noticed = g_gameClock.now();
 	const bool known = !tl_rt.pass && tl_rt.list.holds(cl);
 	ID3D12Resource *depth = known ? depth_now() : nullptr;
 	const Rtv to = known ? target_now() : Rtv{};
@@ -374,7 +374,7 @@ static bool see_draw(ID3D12GraphicsCommandList *cl, SeePipeline &p, ID3D12Pipeli
 	const int proof = p.proof;
 	const bool proving = proof < kExact && !(proof == kUnseen && lately(c->askedAt, 2000)) &&
 		c->asked.compare_exchange_strong(nobody, &p);
-	if (proving) c->askedAt = GetTickCount64();
+	if (proving) c->askedAt = g_gameClock.now();
 	open_see_set(cl, picture, c);
 	if (proof == kUnknown) lose_see_set(cl);
 	if (proving) note_proof(cl, *c, picture, kPictureBefore);

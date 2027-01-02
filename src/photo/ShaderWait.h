@@ -34,6 +34,25 @@ static bool photo_set_before()
 	g_photo.shadersGivenAt = GetTickCount64();
 	return g_photoSet = true;
 }
+class GameClock
+{
+  public:
+	ULONGLONG now() const
+	{
+		const ULONGLONG since = stopped;
+		return (since ? since : GetTickCount64()) - skipped;
+	}
+	void stop() { stopped = GetTickCount64(); }
+	void go()
+	{
+		skipped += GetTickCount64() - stopped;
+		stopped = 0;
+	}
+
+  private:
+	std::atomic<ULONGLONG> stopped{ 0 }, skipped{ 0 };
+};
+static GameClock g_gameClock;
 static ULONGLONG photo_wait()
 {
 	if (!g_workerOn) return 0;
@@ -43,6 +62,7 @@ static ULONGLONG photo_wait()
 	auto ready = [&] { return g_readStamp == now && !file_young(now) && (!g_canPhoto || g_photoSet); };
 	if (ready()) return 0;
 	g_photoWait = true;
+	g_gameClock.stop();
 	while ((t = GetTickCount64() - t0) < 6000)
 	{
 		SetEvent(g_wake);
@@ -51,6 +71,7 @@ static ULONGLONG photo_wait()
 		if (t > 40 && g_canPhoto) photo_step(1);
 	}
 	const bool before = photo_set_before();
+	g_gameClock.go();
 	g_photoWait = false;
 	if (t > 60)
 		logf("photo: waited %d ms for its shaders%s", (int)t,

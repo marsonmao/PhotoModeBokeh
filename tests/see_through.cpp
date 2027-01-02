@@ -102,23 +102,28 @@ static bool warm_up(SeeGame &g, const View &v, const LensBlock &k)
 	return false;
 }
 
+static Image one_view(SeeGame &g, const Scene &s, int i, bool read)
+{
+	const LensPoint p = lens_point(g_mv, i);
+	const float sx = p.x * REACH, sy = -p.y * REACH;
+	const View v = view_of(s, 3, sx, sy, lens_jitter(i, 7), lens_jitter(i, 3), 1);
+	g_photo.frameAt = GetTickCount64();
+	g_photo.frames.idx[g_photo.frames.num++ & 63] = i;
+	return g.frame(v, LensBlock(g_mv, i, sx, sy).c, read);
+}
+static void photo_over()
+{
+	g_photo.on = false;
+	g_photo.frameAt = 0;
+	g_photo.frames.num = 0;
+}
 static Image one_photo(SeeGame &g, const Scene &s, bool off)
 {
 	g_see.broken = off;
 	g_photo.on = true;
 	Image o;
-	for (int k = -8; k < kLens; ++k)
-	{
-		const int i = std::max(k, 0);
-		const LensPoint p = lens_point(g_mv, i);
-		const float sx = p.x * REACH, sy = -p.y * REACH;
-		const View v = view_of(s, 3, sx, sy, lens_jitter(i, 7), lens_jitter(i, 3), 1);
-		g_photo.frameAt = GetTickCount64();
-		g_photo.frames.idx[g_photo.frames.num++ & 63] = i;
-		o = g.frame(v, LensBlock(g_mv, i, sx, sy).c, k == kLens - 1);
-	}
-	g_photo.on = false;
-	g_photo.frames.num = 0;
+	for (int k = -8; k < kLens; ++k) o = one_view(g, s, std::max(k, 0), k == kLens - 1);
+	photo_over();
 	g_see.broken = false;
 	return o;
 }
@@ -263,6 +268,41 @@ static void troubles(SeeGame &g)
 	}
 }
 
+static void wait_for_photo()
+{
+	g_workerOn = g_canPhoto = true;
+	g_photoSet = false;
+	std::thread slow([] {
+		Sleep(20);
+		g_testClock += 3300;
+		g_photoSet = true;
+	});
+	photo_wait();
+	slow.join();
+	photo_step(0);
+	g_workerOn = g_canPhoto = false;
+}
+static void late_photo(SeeGame &g)
+{
+	const Scene &s = kScenes[0];
+	F = s.focus;
+	bool has[2] = {};
+	for (bool &first : has)
+	{
+		const bool again = &first != has;
+		g.set_lens(settings(false, s.body));
+		warm_up(g, view_of(s, 3, 0, 0, 0, 0, 16), LensBlock(g_mv, -1, 0, 0));
+		if (again) wait_for_photo();
+		g.set_lens(settings(true, s.body));
+		g_photo.on = true;
+		for (int n = 0; n < (again ? 1 : 8); ++n) one_view(g, s, 0, false);
+		first = g.layered();
+		photo_over();
+	}
+	g.set_lens(settings(false, s.body));
+	check(has[0] && has[1], "a photo that waited 3.3 s for its shaders has the layer from its first view on");
+}
+
 static Image larger(const Image &from, int w, int h, int toW, int toH, int parts)
 {
 	Image o((size_t)toW * toH * parts);
@@ -357,6 +397,7 @@ int main(int argc, char **argv)
 	if (!light_build(g.d, g_compile)) return 1;
 	if (mode == "live" || mode == "photo") scenes(g, mode == "photo");
 	if (mode == "live" || mode == "flicker") flicker(g);
+	if (mode == "same" || mode == "late") late_photo(g);
 	if (mode == "same") time_per_draw(g), troubles(g);
 	g_bad += !guard::report();
 	return g_bad != 0;
