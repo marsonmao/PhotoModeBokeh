@@ -9,11 +9,21 @@ static PFN_Dispatch o_Dispatch = nullptr;
 using PFN_Draw = void(STDMETHODCALLTYPE *)(ID3D12GraphicsCommandList *, UINT, UINT, UINT, UINT);
 static PFN_Draw o_Draw = nullptr;
 
-static std::atomic<uint32_t> g_listStarts[4096];
-static std::atomic<uint32_t> &list_starts(ID3D12GraphicsCommandList *cl)
+constexpr uint32_t kLists = 4096, kListProbes = 64;
+static std::atomic<ID3D12GraphicsCommandList *> g_lists[kLists];
+static std::atomic<uint32_t> g_listStarts[kLists];
+static uint32_t list_slot(ID3D12GraphicsCommandList *cl)
 {
-	return g_listStarts[(uint32_t)((size_t)cl >> 4) * 2654435761u >> 20];
+	const uint32_t first = (uint32_t)((size_t)cl >> 4) * 2654435761u >> 20;
+	for (uint32_t k = 0; k < kListProbes; ++k)
+	{
+		const uint32_t i = (first + k) % kLists;
+		ID3D12GraphicsCommandList *owner = g_lists[i].load(std::memory_order_acquire);
+		if (owner == cl || (!owner && (g_lists[i].compare_exchange_strong(owner, cl) || owner == cl))) return i;
+	}
+	return first;
 }
+static std::atomic<uint32_t> &list_starts(ID3D12GraphicsCommandList *cl) { return g_listStarts[list_slot(cl)]; }
 struct OnList
 {
 	ID3D12GraphicsCommandList *cl = nullptr;

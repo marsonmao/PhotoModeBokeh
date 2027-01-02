@@ -563,6 +563,30 @@ int main(int argc, char **argv)
 			l->Release();
 		});
 	}
+	{
+		std::atomic<int> wrong{ 0 };
+		std::vector<std::thread> recorders;
+		for (size_t r = 0; r < 4; ++r)
+			recorders.emplace_back([&, r] {
+				ID3D12GraphicsCommandList *lists[500];
+				OnList seen[500];
+				for (uint32_t i = 0; i < 500; ++i)
+				{
+					uint32_t at = (i * 4 + (uint32_t)r + 1) * 2654435769u;
+					at = (at ^ at >> 15) * 2246822519u;
+					lists[i] = (ID3D12GraphicsCommandList *)((size_t)(at ^ at >> 13) << 4);
+				}
+				for (int round = 0; round < 20; ++round)
+				{
+					for (size_t i = 0; i < 500; ++i) seen[i] = lists[i];
+					for (size_t i = 1; i < 500; i += 2) ++list_starts(lists[i]);
+					for (size_t i = 0; i < 500; ++i) wrong += seen[i].holds(lists[i]) != (i % 2 == 0);
+				}
+			});
+		for (auto &r : recorders) r.join();
+		printf("2000 lists on 4 threads: %d taken for another one\n", wrong.load());
+		test(!wrong, "a list that starts does not end another one");
+	}
 	if (iq)
 	{
 		int e = 0;
