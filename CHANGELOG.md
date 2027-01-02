@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.6.1
+- Fixed: a picture the game or another program draws right after the blur could be replaced by the mod's own. Not seen in a real game so far.
+
 ## 1.6.0
 - New slider "Starburst": rays around bright lights, for shapes with blades. 1 = like a real lens, stronger the higher Photo Mode's aperture is.
   Off by default. The same live and in the photo.

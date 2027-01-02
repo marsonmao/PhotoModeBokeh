@@ -91,6 +91,8 @@ static bool place_hooks()
 		{
 			install_constant_hooks(dev);
 			ok &= hook(vfunc(cl, 12), (void *)h_Draw, (void **)&o_Draw, "ID3D12GraphicsCommandList::DrawInstanced");
+			hook(vfunc(dev, 12), (void *)h_CreateList, (void **)&o_CreateList, "CreateCommandList");
+			hook(vfunc(cl, 11), (void *)h_ClearState, (void **)&o_ClearState, "ClearState");
 			hook(vfunc(cl, 10), (void *)h_Reset, (void **)&o_Reset, "Reset");
 			ok &= hook(vfunc(cl, 46), (void *)h_SetRts, (void **)&o_SetRts, "OMSetRenderTargets");
 			ok &= hook(vfunc(cl, 29), (void *)h_RootSig, (void **)&o_RootSig, "SetComputeRootSignature");

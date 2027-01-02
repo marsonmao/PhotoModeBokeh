@@ -237,7 +237,7 @@ static void meter_draw(
 {
 	Meter &m = g_meter;
 	ID3D12PipelineState *q = m.draw[t].load(std::memory_order_acquire);
-	if (!q || m.drawFor[t] != g_slots[t].orig.load() || tl_rt.cl != cl || !tl_rt.rtv || tl_rt.pass) return;
+	if (!q || m.drawFor[t] != g_slots[t].orig.load() || !tl_rt.list.holds(cl) || !tl_rt.rtv || tl_rt.pass) return;
 	{
 		const Rtv v = target_now();
 		if (!v.res) return;

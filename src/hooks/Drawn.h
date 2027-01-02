@@ -8,6 +8,7 @@
 
 struct BoundPass
 {
+	OnList list;
 	int target = -1;
 	ID3D12PipelineState *orig = nullptr, *twin = nullptr;
 	bool exposure = false, bloom = false, light = false;
@@ -22,9 +23,15 @@ static int target_of(ID3D12PipelineState *pso)
 		if (g_slots[t].orig.load(std::memory_order_relaxed) == pso) return t;
 	return -1;
 }
-static BoundPass bound_pass(ID3D12PipelineState *pso)
+static const BoundPass &bound_on(ID3D12GraphicsCommandList *cl)
+{
+	static const BoundPass none;
+	return tl_bound.list.holds(cl) ? tl_bound : none;
+}
+static BoundPass bound_pass(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *pso)
 {
 	BoundPass b;
+	b.list = cl;
 	b.orig = pso;
 	b.target = target_of(pso);
 	b.exposure = pso && pso == g_meter.orig.load(std::memory_order_relaxed);
@@ -45,27 +52,27 @@ static void STDMETHODCALLTYPE h_SetPSO(ID3D12GraphicsCommandList *cl, ID3D12Pipe
 {
 	if (!g_gameDraws.load(std::memory_order_relaxed) && !g_gameDraws.exchange(true))
 		logf("the game draws: its shaders are ready, building ours");
-	BoundPass &b = tl_bound = bound_pass(pso);
+	BoundPass &b = tl_bound = bound_pass(cl, pso);
 	if (b.is(PREP)) past_frame();
 	if (b.target >= 0) read_dof_constants();
 	choose_twin(b);
 	o_SetPSO(cl, b.twin ? b.twin : pso);
 }
 
-static bool draw_light(ID3D12GraphicsCommandList *cl, const DrawCall &draw)
+static bool draw_light(ID3D12GraphicsCommandList *cl, const BoundPass &b, const DrawCall &draw)
 {
-	const Slot &slot = g_slots[tl_bound.target];
+	const Slot &slot = g_slots[b.target];
 	ID3D12PipelineState *part[4];
 	for (int i = 0; i < 4; ++i)
 		if (!(part[i] = slot.part[i].load(std::memory_order_acquire))) return false;
-	return light_draw(cl, part, tl_bound.twin, slot.g.RTVFormats[0], draw);
+	return light_draw(cl, part, b.twin, slot.g.RTVFormats[0], draw);
 }
 static void STDMETHODCALLTYPE h_Draw(ID3D12GraphicsCommandList *cl, UINT vc, UINT ic, UINT sv, UINT si)
 {
-	const BoundPass &b = tl_bound;
+	const BoundPass &b = bound_on(cl);
 	if (b.bloom) bloom_draw();
 	if (b.twin && b.is(COMPOSITE) && meter_wanted()) meter_draw(cl, b.target, b.twin, vc, ic, sv, si);
-	if (!b.light || !draw_light(cl, { vc, ic, sv, si })) o_Draw(cl, vc, ic, sv, si);
+	if (!b.light || !draw_light(cl, b, { vc, ic, sv, si })) o_Draw(cl, vc, ic, sv, si);
 	if (b.twin && b.is(COMPOSITE)) stars_draw(cl, b.twin, g_slots[b.target].g.RTVFormats[0]);
 }
 
@@ -98,7 +105,7 @@ static void log_new_size(int target, UINT x, UINT y)
 }
 static void STDMETHODCALLTYPE h_Dispatch(ID3D12GraphicsCommandList *cl, UINT x, UINT y, UINT z)
 {
-	const BoundPass &b = tl_bound;
+	const BoundPass &b = bound_on(cl);
 	if (b.exposure && meter_dispatch(cl, x, y, z)) return;
 	if (b.target >= 0)
 	{

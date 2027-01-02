@@ -165,7 +165,8 @@ static void dispatch(ID3D12GraphicsCommandList *, UINT x, UINT y, UINT z)
 
 static void draw(ID3D12GraphicsCommandList *cl, UINT, UINT, UINT, UINT)
 {
-	if (tl_rt.cl == cl && tl_rt.to.res) expect(tl_rt.to.res, tl_rt.to.mip, D3D12_RESOURCE_STATE_RENDER_TARGET, "draw");
+	if (tl_rt.list.holds(cl) && tl_rt.to.res)
+		expect(tl_rt.to.res, tl_rt.to.mip, D3D12_RESOURCE_STATE_RENDER_TARGET, "draw");
 }
 
 static void execute(ID3D12CommandQueue *, UINT, ID3D12CommandList *const *)

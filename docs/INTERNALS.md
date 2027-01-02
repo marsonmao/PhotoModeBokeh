@@ -84,6 +84,7 @@ They are joined in this order (`SHADER_PARTS` in `env.sh`); a file only uses the
 - A game shader is recognised by bytes 4 to 19 of its container. All passes are replaced, or none.
 - Replaced pipelines are released later, the graphics card may still use them.
 - File times move in steps of up to 16 ms. A settings file younger than that is read again, or the second of two fast clicks is lost.
+- What the plugin remembers about a command list (pipeline, render target) ends when that list starts again: `OnList` in `Commands.h`.
 - Averaging and exposure run between the game's own compute passes and put its root arguments back.
 - If averaging in real light fails, that photo uses the game's averaging. After three failures in a row it stays off until the next start.
 

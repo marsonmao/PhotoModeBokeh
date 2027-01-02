@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../game/Commands.h"
 #include "../game/Targets.h"
 
 struct Rtv
@@ -76,7 +77,7 @@ static void STDMETHODCALLTYPE h_Copy(ID3D12Device *d, UINT nd, const D3D12_CPU_D
 }
 static thread_local struct
 {
-	ID3D12GraphicsCommandList *cl;
+	OnList list;
 	SIZE_T rtv;
 	bool pass, one, hasDs;
 	UINT n;

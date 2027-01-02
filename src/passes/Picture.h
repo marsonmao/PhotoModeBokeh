@@ -17,7 +17,7 @@ struct Picture
 };
 static const char *find_picture(ID3D12GraphicsCommandList *cl, DXGI_FORMAT format, Picture &to)
 {
-	if (tl_rt.cl != cl || !tl_rt.rtv) return "no render target seen";
+	if (!tl_rt.list.holds(cl) || !tl_rt.rtv) return "no render target seen";
 	if (tl_rt.pass) return "inside a render pass";
 	ID3D12Resource *texture = target_now().res;
 	if (!texture) return "render target unknown";

@@ -39,6 +39,7 @@ exact files of a release. `unchecked`: never looked at in the game. `tests/relea
 | people | Other characters and male V: autofocus only tested offline | | | unchecked |
 | close-up | Autofocus very close to the face aimed behind the eyes | run: close-up at 12 cm | close-up | fixed |
 | wrong-shaders | Game code known, but its blur shaders are not: the panel asks to open Photo Mode, also inside it (never seen in the game) | run: known code with shaders of another version | | fixed |
+| foreign-draw | A command list that gets its first pipeline at its start, recorded after the last pass on the same thread: our last pass is drawn instead of its own, live and in photos. Maybe the black live view of one player (RTX 4060 Laptop, ReShade), not confirmed | meter: five ways a list can start | | unchecked |
 | hotkeys | The three hotkeys: only tested offline | | | unchecked |
 | real-rr | A ray reconstruction photo on a real NVIDIA card: only imitated on AMD | | | unchecked |
 
