@@ -71,19 +71,7 @@ template <class C> static void near_build(ID3D12Device *dev, bool want, C compil
 		n.ready = false;
 		return;
 	}
-	ID3D12PipelineState *orig = nullptr;
-	ID3D12RootSignature *game = nullptr;
-	UINT node = 0;
-	{
-		std::lock_guard<std::mutex> lk(g_slotMx);
-		for (int t = 0; t < kNumTargets; ++t)
-			if (kTargets[t].kind == PREP)
-			{
-				orig = g_slots[t].orig;
-				game = g_slots[t].rootSig;
-				node = g_slots[t].nodeMask;
-			}
-	}
+	const auto [orig, game, node] = prep_pass();
 	if (!orig || !game) return;
 	if (n.ready && n.pass.orig.load() == orig && n.pass.game == game) return;
 	auto fail = [&](const char *why) {
@@ -96,17 +84,8 @@ template <class C> static void near_build(ID3D12Device *dev, bool want, C compil
 	{
 		n.sum = light_buffer(dev, kNearSize, false);
 		bool ok = n.sum != nullptr;
-		D3D12_HEAP_PROPERTIES hp = {};
-		hp.Type = D3D12_HEAP_TYPE_READBACK;
-		D3D12_RESOURCE_DESC d = {};
-		d.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-		d.Width = kNearSize;
-		d.Height = d.DepthOrArraySize = d.MipLevels = 1;
-		d.SampleDesc.Count = 1;
-		d.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
 		for (int i = 0; ok && i < 4; ++i)
-			ok = SUCCEEDED(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_COPY_DEST,
-					 nullptr, __uuidof(ID3D12Resource), (void **)&n.back[i])) &&
+			ok = (n.back[i] = read_back_buffer(dev, kNearSize)) &&
 				SUCCEEDED(n.back[i]->Map(0, nullptr, (void **)&n.p[i]));
 		if (!ok) return fail("no memory");
 	}

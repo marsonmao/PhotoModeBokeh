@@ -94,7 +94,10 @@ static bool place_hooks()
 			hook(vfunc(dev, 12), (void *)h_CreateList, (void **)&o_CreateList, "CreateCommandList");
 			hook(vfunc(cl, 11), (void *)h_ClearState, (void **)&o_ClearState, "ClearState");
 			hook(vfunc(cl, 10), (void *)h_Reset, (void **)&o_Reset, "Reset");
-			ok &= hook(vfunc(cl, 46), (void *)h_SetRts, (void **)&o_SetRts, "OMSetRenderTargets");
+			ok &= hook(vfunc(cl, 46), (void *)h_Targets, (void **)&o_SetRts, "OMSetRenderTargets");
+			ok &= hook(vfunc(cl, 13), (void *)h_DrawIndexed, (void **)&o_DrawIndexed, "DrawIndexedInstanced");
+			ok &= hook(vfunc(cl, 26), (void *)h_Barrier, (void **)&o_Barrier, "ResourceBarrier");
+			ok &= hook(vfunc(cl, 9), (void *)h_Close, (void **)&o_Close, "Close");
 			ok &= hook(vfunc(cl, 29), (void *)h_RootSig, (void **)&o_RootSig, "SetComputeRootSignature");
 			ok &= hook(vfunc(cl, 31), (void *)h_Table, (void **)&o_Table, "SetComputeRootDescriptorTable");
 			ok &= hook(vfunc(cl, 33), (void *)h_Const, (void **)&o_Const, "SetComputeRoot32BitConstant");
@@ -104,12 +107,13 @@ static bool place_hooks()
 			ok &=
 				hook(vfunc(cl, 41), (void *)h_RootBuf<2>, (void **)&o_RootBuf[2], "SetComputeRootUnorderedAccessView");
 			hook(vfunc(dev, 20), (void *)h_CreateRtv, (void **)&o_CreateRtv, "CreateRenderTargetView");
+			hook(vfunc(dev, 21), (void *)h_CreateDsv, (void **)&o_CreateDsv, "CreateDepthStencilView");
 			hook(vfunc(dev, 23), (void *)h_Copy, (void **)&o_Copy, "CopyDescriptors");
 			hook(vfunc(dev, 24), (void *)h_CopySimple, (void **)&o_CopySimple, "CopyDescriptorsSimple");
 			ID3D12GraphicsCommandList4 *c4 = nullptr;
 			if (SUCCEEDED(cl->QueryInterface(__uuidof(ID3D12GraphicsCommandList4), (void **)&c4)) && c4)
 			{
-				hook(vfunc(c4, 68), (void *)h_BeginPass, (void **)&o_BeginPass, "BeginRenderPass");
+				hook(vfunc(c4, 68), (void *)h_StartPass, (void **)&o_BeginPass, "BeginRenderPass");
 				c4->Release();
 			}
 		}

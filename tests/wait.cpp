@@ -274,6 +274,18 @@ int main(int, char **argv)
 	}
 	g_past.broken = false;
 	until([] { return g_past.prep.twin.load() && g_past.fill.orig.load(); }, 30000);
+	g_see.noticed = g_gameClock.now();
+	until([] { return g_seeShaders[1].ready.load(); }, 30000);
+	const std::string seeWas = g_seeShaders[1].key;
+	g_see.noticed = g_gameClock.now();
+	g_quality = 96;
+	write_settings(4);
+	photo_wait();
+	test(!seeWas.empty() && g_seeShaders[1].ready && g_seeShaders[1].key != seeWas,
+		"a hologram in view: its photo shaders are ready when the photo starts");
+	photo_step(0);
+	g_see.noticed = 0;
+	until([] { return status() == "ready" && g_past.on.load(); }, 30000);
 	g_fast = g_compile;
 	g_compile = slow_compile;
 	for (int k = 1; k <= 2; ++k)

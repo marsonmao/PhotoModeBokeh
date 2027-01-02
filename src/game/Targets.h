@@ -41,6 +41,19 @@ struct Slot
 };
 static Slot g_slots[kNumTargets];
 static std::mutex g_slotMx;
+struct PrepPass
+{
+	ID3D12PipelineState *orig = nullptr;
+	ID3D12RootSignature *game = nullptr;
+	UINT node = 0;
+};
+static PrepPass prep_pass()
+{
+	std::lock_guard<std::mutex> lk(g_slotMx);
+	for (int t = 0; t < kNumTargets; ++t)
+		if (kTargets[t].kind == PREP) return { g_slots[t].orig, g_slots[t].rootSig, g_slots[t].nodeMask };
+	return {};
+}
 static std::atomic<ID3D12Device *> g_device{ nullptr };
 static std::atomic<bool> g_enabled{ true };
 static std::atomic<bool> g_gate{ true };

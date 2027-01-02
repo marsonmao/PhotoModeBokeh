@@ -227,12 +227,12 @@ static void install(ID3D12Device *d)
 	g_on = hook(vfunc(d, 27), (void *)create, (void **)&o_Create, "CreateCommittedResource") &&
 		Watch<execute>::on(vfunc(g_own.queue, 10), "ExecuteCommandLists") &&
 		Watch<copy_buffer>::on(vfunc(g_own.list, 15), "CopyBufferRegion") &&
-		Watch<copy_texture>::on(vfunc(g_own.list, 16), "CopyTextureRegion") &&
-		Watch<barrier>::on(vfunc(g_own.list, 26), "ResourceBarrier");
+		Watch<copy_texture>::on(vfunc(g_own.list, 16), "CopyTextureRegion");
 	Watch<signature>::over(o_RootSig);
 	Watch<root_buffer<0>>::over(o_RootBuf[0]);
 	Watch<root_buffer<1>>::over(o_RootBuf[1]);
 	Watch<root_buffer<2>>::over(o_RootBuf[2]);
+	Watch<barrier>::over(o_Barrier);
 	Watch<dispatch>::over(o_Dispatch);
 	Watch<draw>::over(o_Draw);
 }

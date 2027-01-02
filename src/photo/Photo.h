@@ -72,6 +72,15 @@ struct Photo
 	bool holds_shaders() const { return running() || GetTickCount64() - shadersGivenAt.load() < 2000; }
 };
 static Photo g_photo;
+static int photo_frame_locked()
+{
+	return g_photo.on && g_photo.frames.num ? g_photo.frames.idx[g_photo.frames.drawn(g_mv.lag)] : -1;
+}
+static int photo_frame()
+{
+	std::lock_guard<std::mutex> lk(g_mvMx);
+	return photo_frame_locked();
+}
 static bool photo_shaders_in_use()
 {
 	return g_photo.on && g_photo.running() && g_photoSet.load(std::memory_order_acquire);

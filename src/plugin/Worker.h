@@ -62,10 +62,11 @@ class Worker
 		if (dev) build(dev);
 		write_status(failed ? "error" : state_text(chosen), g_blocked ? g_blocked.load() : error);
 		if (dev && g_complete) build_helpers(dev);
-		g_noteArgs = meter_wanted() || past_wanted() || g_nearPass.ready || stars_wanted(chosen);
+		g_noteArgs = meter_wanted() || past_wanted() || g_nearPass.ready || stars_wanted(chosen) || see_wanted();
 		if (failed) g_canPhoto = false;
 		light_idle();
 		stars_idle();
+		see_idle();
 		free_retired();
 		return g_photoWait ? 1 : g_gate ? 15 : 100;
 	}
@@ -138,6 +139,7 @@ class Worker
 			photo_outdated())
 		{
 			photo_unset();
+			if (g_gate) build_see_through(dev, photo_settings(chosen));
 			build_set(dev, photo_settings(chosen));
 			photoKey = photo_key();
 			photoBuilt = gen == g_rebuildGen.load();
@@ -163,6 +165,20 @@ class Worker
 				});
 		near_build(dev, wanted && chosen.movingCamera, g_compile);
 		if (stars_wanted(chosen) && !g_stars.broken) stars_build(dev, g_compile);
+		if (!wanted || failed) return;
+		build_see_through(dev, live);
+		if (g_photoSet) build_see_through(dev, photo_settings(chosen));
+	}
+
+	void build_see_through(ID3D12Device *dev, const MvSettings &set)
+	{
+		see_build(dev, set, shader_key(set) + std::to_string(sourceNumber),
+			[&](Kind kind, bool vertex, int part, const char *entry) {
+				std::string why;
+				ID3DBlob *code = compile_variant(source, set, 0, kind, why, vertex, part, false, entry);
+				if (!code) logf("see-through: %s", why.c_str());
+				return code;
+			});
 	}
 };
 

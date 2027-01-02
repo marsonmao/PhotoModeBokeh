@@ -4,6 +4,7 @@
 #include "../game/PipelineStream.h"
 #include "../passes/Bloom.h"
 #include "../passes/Meter.h"
+#include "../passes/SeeThroughDraws.h"
 
 using PFN_CreateGraphics = HRESULT(STDMETHODCALLTYPE *)(
 	ID3D12Device *, const D3D12_GRAPHICS_PIPELINE_STATE_DESC *, REFIID, void **);
@@ -51,6 +52,7 @@ static HRESULT STDMETHODCALLTYPE h_CreateGraphics(
 	const HRESULT hr = o_CreateGraphics(dev, d, riid, pp);
 	if (SUCCEEDED(hr) && d && pp && *pp)
 	{
+		see_pipeline(*d, as_pso(riid, *pp));
 		bloom_see(d->PS, as_pso(riid, *pp));
 		const int t = match_target(d->PS.pShaderBytecode, d->PS.BytecodeLength);
 		if (t >= 0 && kTargets[t].kind == COMPOSITE)
@@ -65,6 +67,7 @@ static HRESULT STDMETHODCALLTYPE h_LoadGraphics(
 	const HRESULT hr = o_LoadGraphics(lib, name, d, riid, pp);
 	if (SUCCEEDED(hr) && d && pp && *pp)
 	{
+		see_pipeline(*d, as_pso(riid, *pp));
 		bloom_see(d->PS, as_pso(riid, *pp));
 		const int t = match_target(d->PS.pShaderBytecode, d->PS.BytecodeLength);
 		if (t >= 0 && kTargets[t].kind == COMPOSITE)
@@ -94,8 +97,9 @@ static void check_stream(
 		const int t = match_target(cs.pShaderBytecode, cs.BytecodeLength);
 		if (t >= 0 && kTargets[t].kind != COMPOSITE) register_pipeline(t, dev, as_pso(riid, pso), rs, nm, via);
 	}
-	else if (g.PS.BytecodeLength)
+	else
 	{
+		see_pipeline(g, as_pso(riid, pso));
 		bloom_see(g.PS, as_pso(riid, pso));
 		const int t = match_target(g.PS.pShaderBytecode, g.PS.BytecodeLength);
 		if (t >= 0 && kTargets[t].kind == COMPOSITE) register_graphics(t, dev, as_pso(riid, pso), g, via);
