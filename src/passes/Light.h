@@ -2,8 +2,7 @@
 
 #include "../base/Log.h"
 #include "../lens/Focus.h"
-#include "../photo/Photo.h"
-#include "Picture.h"
+#include "SeeThrough.h"
 
 struct LightSum
 {
@@ -157,7 +156,7 @@ static LightFrame light_frame()
 {
 	std::lock_guard<std::mutex> lk(g_mvMx);
 	LightFrame f{ -1, g_mv, g_live.dof };
-	if (g_photo.on && g_photo.frames.num) f.index = g_photo.frames.idx[g_photo.frames.drawn(f.set.lag)];
+	f.index = photo_frame_locked();
 	return f;
 }
 
@@ -181,6 +180,7 @@ static const char *make_light_buffers(const Picture &to, int index)
 }
 
 enum LightMode { kAddSharpness, kAddBehind, kAddSharp, kAddFront, kShowSum };
+constexpr SeePart kSeePartOf[] = { kBehindPart, kBehindPart, kSharpPart, kFrontPart };
 class LightPass
 {
   public:
@@ -201,6 +201,7 @@ class LightPass
 		change_states(cl, { { to.texture, TARGET, COPY_FROM } });
 		copy_picture(cl, to, pic, false);
 		change_states(cl, { { to.texture, COPY_FROM, TARGET }, { pic, COPY_TO, ACCESS }, { sum, ACCESS, ACCESS } });
+		if (mode != kAddSharpness) see_over(cl, to, pic, kSeePartOf[mode]);
 		run(mode);
 		change_states(cl, { { pic, ACCESS, COPY_TO } });
 	}
@@ -280,6 +281,7 @@ static bool light_draw(ID3D12GraphicsCommandList *cl, ID3D12PipelineState *const
 	if (problem) return give_up_light(n, problem);
 	if (n == 0) start_light(frame, to);
 	g_light.used = GetTickCount64();
+	see_taken(cl, to);
 
 	const bool known = n > 0 && (n == g_light.last || n == kShow);
 	LightPass pass(cl, to, frame);

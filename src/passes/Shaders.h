@@ -22,6 +22,7 @@ static std::string shader_key(const MvSettings &s)
 	return b;
 }
 
+constexpr int kSharePart = 5;
 static std::mutex g_codeMx;
 static std::map<std::string, ID3DBlob *> g_code;
 static void clear_code_locked()
@@ -47,15 +48,22 @@ static void run_jobs(const std::vector<std::function<void()>> &jobs)
 	for (auto &t : th) t.join();
 }
 static ID3DBlob *compile_variant(const std::string &src, const MvSettings &st, int field, Kind kind, std::string &err,
-	bool vertex = false, int part = 0, bool past = false)
+	bool vertex = false, int part = 0, bool past = false, const char *own = nullptr)
 {
 	auto num = [](int v) { return std::to_string(v); };
-	const std::string pa = num(part), f = num(field), sc = num(kind == GATHER || kind == FILL ? st.quality : 128);
+	const std::string pa = num(part == kSharePart ? 0 : part), f = num(field),
+					  sc = num(kind == GATHER || kind == FILL ? st.quality : 128);
 	const D3D_SHADER_MACRO macros[] = { { "HISTORY", past ? "1" : "0" }, { "PART", pa.c_str() },
-		{ "POINTS", lens_points(st) == kLens ? "22" : "25" }, { "CELLS", photo_cells(st) ? "1" : "0" },
-		{ "LENS_COC", st.photo ? "1" : "0" }, { "FIELD", f.c_str() }, { "SAMPLE_COUNT", sc.c_str() },
-		{ nullptr, nullptr } };
-	std::string key = std::string(kind == GATHER ? "g" : kind == FILL ? "f" : kind == PREP ? "p" : vertex ? "v" : "c");
+		{ "SHARE", part == kSharePart ? "1" : "0" }, { "POINTS", lens_points(st) == kLens ? "22" : "25" },
+		{ "CELLS", photo_cells(st) ? "1" : "0" }, { "LENS_COC", st.photo ? "1" : "0" }, { "FIELD", f.c_str() },
+		{ "SEE", own ? "1" : "0" }, { "SAMPLE_COUNT", sc.c_str() }, { nullptr, nullptr } };
+	const char *entry = own ? own
+		: kind == GATHER    ? "main_gather"
+		: kind == FILL      ? "main_fill"
+		: kind == PREP      ? "main_prep"
+		: vertex            ? "main_composite_vs"
+							: "main_composite";
+	std::string key = entry;
 	for (const auto *m = macros; m->Name; ++m)
 	{
 		key += m->Definition;
@@ -71,12 +79,7 @@ static ID3DBlob *compile_variant(const std::string &src, const MvSettings &st, i
 		}
 	}
 	ID3DBlob *code = nullptr, *errs = nullptr;
-	const HRESULT hr = g_compile(src.data(), src.size(), "PhotoBokeh.hlsl", macros, nullptr,
-		kind == GATHER     ? "main_gather"
-			: kind == FILL ? "main_fill"
-			: kind == PREP ? "main_prep"
-			: vertex       ? "main_composite_vs"
-						   : "main_composite",
+	const HRESULT hr = g_compile(src.data(), src.size(), "PhotoBokeh.hlsl", macros, nullptr, entry,
 		kind == COMPOSITE ? (vertex ? "vs_5_1" : "ps_5_1") : "cs_5_1", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errs);
 	if (errs)
 	{

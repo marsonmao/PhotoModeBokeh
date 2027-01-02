@@ -1,5 +1,9 @@
 # Changelog
 
+## Next
+- Holograms you look through, such as glowing cat ears or wings, are now in focus when they are at the focus distance, and blur by their own
+  distance otherwise. Before, they always got the blur of what is behind them. The same live and in the photo.
+
 ## 1.6.1
 - Fixed: a picture the game or another program draws right after the blur could be replaced by the mod's own. Not seen in a real game so far.
 

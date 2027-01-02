@@ -42,6 +42,7 @@ Each pass gets 256 bytes, of which the game uses 14 floats:
 | `hair` | hair share of a pixel, from this frame and the last ones |
 | `first_pass` | the picture into a near and a far layer |
 | `last_pass` | layers and sharp picture together again |
+| `see_through` | holograms: apart from the background, blurred on their own |
 
 They are joined in this order (`SHADER_PARTS` in `env.sh`); a file only uses the ones above it. An error names a line of `build/PhotoBokeh.hlsl`.
 
@@ -114,4 +115,7 @@ For tests, added by hand to `settings.json`:
 `local.env` can point to files of the game versions, then the tests use those too: `METER_SHADER_25` and `METER_SHADER_231` (exposure shaders,
 `tests/meter.sh`), `GAME_231_EXE` and `GAME_251_EXE` (program files, `tests/run.sh`).
 
-`tests/guard.h` checks the Direct3D calls of the `light`, `meter` and `history` tests: states, barriers, copies, ends of buffers.
+`tests/see_through.sh photo card` compares photos with a calculated lens, `tests/see_through.sh card` measures the time at 4K (a number after it: how
+much smaller the game's picture is). Both need the graphics card and the game closed.
+
+`tests/guard.h` checks the Direct3D calls of the `light`, `meter`, `history` and `see_through` tests: states, barriers, copies, ends of buffers.

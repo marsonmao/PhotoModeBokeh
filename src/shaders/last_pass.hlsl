@@ -93,16 +93,18 @@ float4 main_composite(CompVSOut i) : SV_Target
 #if PART
 	const float4 fg = float4(nearL.rgb, saturate(nearL.a));
 #if PART == 1
-	return float4(farL, 1.0);
+	return float4(farL, 0.0);
 #elif PART == 2
-	return float4(lerp(scene, farL, m.x * (1.0 - big) / max(1.0 - m.x * big, 1e-4)), 1.0);
+	const float blurred = m.x * (1.0 - big) / max(1.0 - m.x * big, 1e-4);
+	return float4(lerp(scene, farL, blurred), 1.0 - blurred);
 #elif PART == 3
-	return float4(fg.rgb, 1.0);
+	return fg;
 #else
 	return float4(m.x * big, fg.a, max(farA.a, UNSEEN * saturate(4.0 - 4.0 * Move)), 1.0);
 #endif
 #endif
 	float3 o = lerp(scene, farL, m.x);
+	float share = (1.0 - m.x) * (1.0 - saturate(nearL.a));
 #if HAIR
 	[branch]
 	if (dsz.x < ssz.x * 0.9 && (step > 0.0 || any(nearL != 0.0)))
@@ -115,14 +117,18 @@ float4 main_composite(CompVSOut i) : SV_Target
 		const float over = saturate(dot(w, CoverOf(g))), under = saturate(dot(w, HairCoverOf(g))),
 					a = min(over + under, 1.0), hair = under / max(1.0 - over, 1e-3);
 		const float3 near = nearL.rgb / max(a, 1e-3), front = near / (1.0 + max(near.r, max(near.g, near.b)));
-		const float3 mixed = o / (1.0 + max(o.r, max(o.g, o.b))),
+		const float3 o_ = o, mixed = o / (1.0 + max(o.r, max(o.g, o.b))),
 					 s = scene / (1.0 + max(scene.r, max(scene.g, scene.b))),
 					 b = farL / (1.0 + max(farL.r, max(farL.g, farL.b)));
 		const float shown = saturate(hair) * m.x;
 		const float3 t =
 			lerp(lerp(mixed, front, shown), lerp(s, lerp(b, front, saturate(hair)), m.x), step) * (1.0 - over) +
 			front * over;
-		o = t / max(1.0 - max(t.r, max(t.g, t.b)), 1e-4);
+		const float rest = max(1.0 - max(t.r, max(t.g, t.b)), 1e-4);
+		o = t / rest;
+		share = lerp((1.0 - shown) * (1.0 - m.x) / (1.0 + max(o_.r, max(o_.g, o_.b))),
+					(1.0 - m.x) / (1.0 + max(scene.r, max(scene.g, scene.b))), step) *
+			(1.0 - over) / rest;
 	}
 	else
 #endif
@@ -135,5 +141,9 @@ float4 main_composite(CompVSOut i) : SV_Target
 		const float l = dot(o, float3(0.2126, 0.7152, 0.0722));
 		o = lerp(o, l * float3(0.35, 1.6, 0.5) + float3(0.0, 0.03, 0.005), 0.65 * sharp);
 	}
+#if SHARE
+	return float4(o, share);
+#else
 	return float4(o, 1.0);
+#endif
 }
